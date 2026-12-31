@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <sstream>
 #include <cctype>
+#include <cstdlib>
 #include <stdexcept>
 #include <iomanip>
 
@@ -13,13 +14,19 @@ class JsonParser {
 public:
     explicit JsonParser(std::string_view input) : m_src(input) {}
 
+    /// Parses with an explicit stack, never the native one: a document nests as
+    /// deeply as its text is long, and the browser takes a million levels —
+    /// Phase 1573, finding 1573.
     JsValue parse() {
         skip_whitespace();
         if (m_pos >= m_src.size()) {
             throw std::runtime_error("Unexpected end of JSON input");
         }
-        JsValue res = parse_value();
+        JsValue res = parse_loop();
+        // The grammar admits one value and nothing after it: `1 2`, `[1]x` and
+        // `nulll` are not JSON, and `JSON.parse` refuses them.
         skip_whitespace();
+        if (m_pos < m_src.size()) throw std::runtime_error("Unexpected content after the JSON value");
         return res;
     }
 
@@ -42,17 +49,100 @@ private:
         }
     }
 
-    JsValue parse_value() {
-        js_check_stack();
-        skip_whitespace();
-        char c = peek();
-        if (c == '"') return parse_string();
-        if (c == '{') return parse_object();
-        if (c == '[') return parse_array();
-        if (c == 't' || c == 'f') return parse_boolean();
-        if (c == 'n') return parse_null();
-        if (c == '-' || std::isdigit(static_cast<unsigned char>(c))) return parse_number();
-        throw std::runtime_error(std::string("Unexpected character in JSON: '") + c + "'");
+    /// The whole grammar, with the containers under construction kept in a
+    /// `Frame` vector: `[`×1,000,000 + `]`×1,000,000 is a document Chromium
+    /// parses, and it is deeper than the native stack.
+    JsValue parse_loop() {
+        struct Frame {
+            JsValue holder;
+            char kind;          // '{' or '['
+            std::string key;    // the object's pending key
+            bool has_key{false};
+        };
+        std::vector<Frame> stack;
+        JsValue result;
+        bool done = false;
+
+        const auto attach = [&](const JsValue& value) {
+            if (stack.empty()) {
+                result = value;
+                done = true;
+                return;
+            }
+            Frame& frame = stack.back();
+            if (frame.kind == '[') {
+                frame.holder.object_val->array_elements.push_back(value);
+            } else {
+                // Define, not set: `__proto__` is a key like any other in JSON.
+                frame.holder.define_property(frame.key, value, PropertyMap::Default);
+            }
+        };
+
+        while (!done) {
+            skip_whitespace();
+            if (m_pos >= m_src.size()) throw std::runtime_error("Unexpected end of JSON input");
+            // An object's key, and its colon, come before its value.
+            if (!stack.empty() && stack.back().kind == '{' && !stack.back().has_key) {
+                if (m_src[m_pos] != '"') throw std::runtime_error("Expected string key in JSON object");
+                stack.back().key = parse_string().string_val.str();
+                stack.back().has_key = true;
+                skip_whitespace();
+                if (m_pos >= m_src.size() || m_src[m_pos] != ':')
+                    throw std::runtime_error("Expected ':' after key in JSON object");
+                ++m_pos;
+                skip_whitespace();
+                if (m_pos >= m_src.size()) throw std::runtime_error("Unexpected end of JSON input");
+            }
+            const char first = m_src[m_pos];
+            if (first == '[' || first == '{') {
+                JsValue holder = first == '[' ? JsValue::make_array() : JsValue::make_object();
+                ++m_pos;
+                skip_whitespace();
+                if (m_pos >= m_src.size()) throw std::runtime_error("Unexpected end of JSON input");
+                if ((first == '[' && m_src[m_pos] == ']') || (first == '{' && m_src[m_pos] == '}')) {
+                    ++m_pos;            // `[]` and `{}` are complete values at once
+                } else {
+                    stack.push_back(Frame{holder, first, {}, false});
+                    continue;           // the value is the container's first child
+                }
+                attach(holder);
+            } else if (first == '"') {
+                attach(parse_string());
+            } else if (first == 't' || first == 'f') {
+                attach(parse_boolean());
+            } else if (first == 'n') {
+                attach(parse_null());
+            } else if (first == '-' || std::isdigit(static_cast<unsigned char>(first))) {
+                attach(parse_number());
+            } else {
+                throw std::runtime_error(std::string("Unexpected character in JSON: '") + first + "'");
+            }
+            if (done) break;
+            // A value is in place: take what follows it, ending every container
+            // that ends here — `[[[]]]` ends three.
+            while (true) {
+                skip_whitespace();
+                if (m_pos >= m_src.size()) throw std::runtime_error("Unexpected end of JSON input");
+                const char next = m_src[m_pos];
+                if (next == ',') {
+                    ++m_pos;
+                    if (stack.back().kind == '{') stack.back().has_key = false;
+                    break;
+                }
+                const char kind = stack.back().kind;
+                if ((kind == '[' && next == ']') || (kind == '{' && next == '}')) {
+                    ++m_pos;
+                    JsValue finished = stack.back().holder;
+                    stack.pop_back();
+                    attach(finished);
+                    if (done) break;
+                    continue;
+                }
+                throw std::runtime_error(kind == '[' ? "Expected ',' or ']' in JSON array"
+                                                     : "Expected ',' or '}' in JSON object");
+            }
+        }
+        return result;
     }
 
     /// The four hexadecimal digits of a `\u` escape, or the syntax the string
@@ -111,36 +201,54 @@ private:
                         js_append_code_point(s, cp);
                         break;
                     }
-                    default: s += esc; break;
+                    default:
+                    // An escape the grammar does not name is a syntax error,
+                    // not the character after the backslash.
+                    throw std::runtime_error("Invalid escape in JSON string");
                 }
             } else {
+                // A raw control character cannot appear in a JSON string; it
+                // has to be written as an escape.
+                if (static_cast<unsigned char>(c) < 0x20)
+                    throw std::runtime_error("Control character in JSON string");
                 s += c;
             }
         }
         throw std::runtime_error("Unterminated JSON string");
     }
 
+    // JSON's number: `-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?`. No
+    // leading zero, no bare `.`, no exponent without its digits — `01`, `1.`
+    // and `1e` are not numbers, and `JSON.parse` refuses all three. A value
+    // too large for a double is the infinity it names, not a refusal: `1e400`
+    // is `Infinity` in Chromium, which a JSON string then writes as `null`.
     JsValue parse_number() {
-        size_t start = m_pos;
+        const size_t start = m_pos;
         if (peek() == '-') advance();
-        while (std::isdigit(static_cast<unsigned char>(peek()))) advance();
+        if (peek() == '0') {
+            advance();
+        } else if (peek() >= '1' && peek() <= '9') {
+            while (std::isdigit(static_cast<unsigned char>(peek()))) advance();
+        } else {
+            throw std::runtime_error("Invalid number in JSON");
+        }
         if (peek() == '.') {
             advance();
+            if (!std::isdigit(static_cast<unsigned char>(peek())))
+                throw std::runtime_error("Invalid number in JSON");
             while (std::isdigit(static_cast<unsigned char>(peek()))) advance();
         }
         if (peek() == 'e' || peek() == 'E') {
             advance();
             if (peek() == '+' || peek() == '-') advance();
+            if (!std::isdigit(static_cast<unsigned char>(peek())))
+                throw std::runtime_error("Invalid number in JSON");
             while (std::isdigit(static_cast<unsigned char>(peek()))) advance();
         }
-
-        std::string num_str(m_src.substr(start, m_pos - start));
-        try {
-            double val = std::stod(num_str);
-            return JsValue::make_number(val);
-        } catch (...) {
-            throw std::runtime_error("Invalid number in JSON: " + num_str);
-        }
+        const std::string num_str(m_src.substr(start, m_pos - start));
+        // `strtod` puts the infinity of an out-of-range exponent in the value
+        // and ERANGE in `errno`; that is the number, not a failure.
+        return JsValue::make_number(std::strtod(num_str.c_str(), nullptr));
     }
 
     JsValue parse_boolean() {
@@ -163,68 +271,6 @@ private:
         throw std::runtime_error("Invalid null literal in JSON");
     }
 
-    JsValue parse_array() {
-        advance(); // skip '['
-        skip_whitespace();
-        std::vector<JsValue> elements;
-        if (peek() == ']') {
-            advance();
-            return JsValue::make_array(elements);
-        }
-
-        while (true) {
-            elements.push_back(parse_value());
-            skip_whitespace();
-            if (peek() == ']') {
-                advance();
-                break;
-            }
-            if (peek() == ',') {
-                advance();
-                skip_whitespace();
-            } else {
-                throw std::runtime_error("Expected ',' or ']' in JSON array");
-            }
-        }
-        return JsValue::make_array(elements);
-    }
-
-    JsValue parse_object() {
-        advance(); // skip '{'
-        skip_whitespace();
-        JsValue obj = JsValue::make_object();
-        if (peek() == '}') {
-            advance();
-            return obj;
-        }
-
-        while (true) {
-            skip_whitespace();
-            if (peek() != '"') throw std::runtime_error("Expected string key in JSON object");
-            JsValue key_val = parse_string();
-            std::string key = key_val.string_val.str();
-
-            skip_whitespace();
-            if (peek() != ':') throw std::runtime_error("Expected ':' after key in JSON object");
-            advance(); // skip ':'
-
-            JsValue val = parse_value();
-            obj.set_property(key, val);
-
-            skip_whitespace();
-            if (peek() == '}') {
-                advance();
-                break;
-            }
-            if (peek() == ',') {
-                advance();
-                skip_whitespace();
-            } else {
-                throw std::runtime_error("Expected ',' or '}' in JSON object");
-            }
-        }
-        return obj;
-    }
 };
 
 JsValue Json::parse(std::string_view json_str) {

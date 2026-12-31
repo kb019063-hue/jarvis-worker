@@ -135,7 +135,19 @@ void queue_delivery(Realm& realm, const JsValue& observer) {
     part.microtask_queued = true;
     Realm* r = &realm;
     EventLoop::default_loop().post_microtask([r]() {
-        if (r->alive) deliver_records(*r);
+        if (!r->alive) return;
+        // A document the window's tree has let go of runs none of its tasks.
+        // Chromium 158, whose copy of this frame is discarded when the frame
+        // leaves the tree, never calls an observer's callback for it: the
+        // records go with the realm (Phase 1739). A realm this engine keeps
+        // standing (Phase 1182) has to be told, and this is the delivery.
+        if (r->document && document_is_detached_frame(*r->document)) {
+            ObserverPart& part = r->part<ObserverPart>();
+            part.microtask_queued = false;
+            part.pending.clear();
+            return;
+        }
+        deliver_records(*r);
     });
 }
 
@@ -309,6 +321,130 @@ void setup_mutation_observer(Iface& I) {
 // Custom elements
 // ---------------------------------------------------------------------------
 
+// ElementInternals' attachment is a wrapper-owned, collector-traced graph:
+// host -> hidden internals slot -> target wrapper. No native ownership cycle
+// or process-wide roots are introduced for the attachment or defaults.
+struct InternalsState : JsExotic {
+    JsValue target;
+    std::unordered_map<std::string, std::string> defaults;
+    void trace(Heap& heap) override { heap.mark_value(target); }
+};
+
+struct InternalsRoots {
+    explicit InternalsRoots(std::initializer_list<const JsValue*> values) : values(values) {
+        for (const JsValue* value : this->values) Heap::default_heap().register_root(const_cast<JsValue*>(value));
+    }
+    ~InternalsRoots() {
+        for (auto it = values.rbegin(); it != values.rend(); ++it) Heap::default_heap().unregister_root(const_cast<JsValue*>(*it));
+    }
+    InternalsRoots(const InternalsRoots&) = delete;
+    InternalsRoots& operator=(const InternalsRoots&) = delete;
+    std::vector<const JsValue*> values;
+};
+
+void setup_element_internals(Iface& I) {
+    static constexpr const char* properties[] = {
+        "role",
+        "ariaAtomic",
+        "ariaAutoComplete",
+        "ariaBrailleLabel",
+        "ariaBrailleRoleDescription",
+        "ariaBusy",
+        "ariaChecked",
+        "ariaColCount",
+        "ariaColIndex",
+        "ariaColIndexText",
+        "ariaColSpan",
+        "ariaCurrent",
+        "ariaDescription",
+        "ariaDisabled",
+        "ariaExpanded",
+        "ariaHasPopup",
+        "ariaHidden",
+        "ariaInvalid",
+        "ariaKeyShortcuts",
+        "ariaLabel",
+        "ariaLevel",
+        "ariaLive",
+        "ariaModal",
+        "ariaMultiLine",
+        "ariaMultiSelectable",
+        "ariaOrientation",
+        "ariaPlaceholder",
+        "ariaPosInSet",
+        "ariaPressed",
+        "ariaReadOnly",
+        "ariaRelevant",
+        "ariaRequired",
+        "ariaRoleDescription",
+        "ariaRowCount",
+        "ariaRowIndex",
+        "ariaRowIndexText",
+        "ariaRowSpan",
+        "ariaSelected",
+        "ariaSetSize",
+        "ariaSort",
+        "ariaValueMax",
+        "ariaValueMin",
+        "ariaValueNow",
+        "ariaValueText",
+    };
+    for (const char* property : properties) {
+        I.accessor(property,
+            [property](Realm&) {
+                const auto& values = this_state<InternalsState>("ElementInternals").defaults;
+                const auto it = values.find(property);
+                return it == values.end() ? null() : str(it->second);
+            },
+            [property](Realm&, const JsValue& value) {
+                const JsValue receiver = JsValue::current_this();
+                InternalsRoots roots{&receiver, &value};
+                auto& state = this_state<InternalsState>("ElementInternals");
+                if (value.is_nullish()) state.defaults.erase(property);
+                else {
+                    // ToString may run script, collect, reenter or throw. The
+                    // brand is checked first, but the old default is untouched
+                    // until conversion succeeds. Host attributes are never set.
+                    std::string text = to_str(value);
+                    state.defaults[property] = std::move(text);
+                }
+            });
+    }
+}
+
+bool converts_disable_internals(const JsValue& input) {
+    if (input.is_undefined()) return false;
+    if (!input.is_object_like()) js_throw_type_error("disabledFeatures must be an iterable object.");
+    JsValue method, iterator, next, step, item;
+    InternalsRoots roots{&input, &method, &iterator, &next, &step, &item};
+    bool disabled = false;
+    const auto convert = [&] {
+        // Convert every entry, even after finding internals: later accessors
+        // and conversion failures still run before a definition is installed.
+        if (to_str(item) == "internals") disabled = true;
+    };
+    if (input.is_array() && input.object_val->klass == ObjectClass::Array) {
+        for (std::size_t i = 0; i < static_cast<std::size_t>(js_to_number(input.get_property("length"))); ++i) {
+            item = js_array_get(input, i);
+            convert();
+        }
+    } else {
+        if (!js_iterator_method(input, method)) js_throw_type_error("disabledFeatures must be an iterable object.");
+        iterator = method.call_with_this(input, {});
+        if (!iterator.is_object_like()) js_throw_type_error("Iterator result must be an object.");
+        next = iterator.get_property("next");
+        if (!next.is_callable()) js_throw_type_error("Iterator next must be callable.");
+        for (;;) {
+            step = next.call_with_this(iterator, {});
+            if (!step.is_object_like()) js_throw_type_error("Iterator result must be an object.");
+            if (step.get_property("done").is_truthy()) break;
+            item = step.get_property("value");
+            convert();
+        }
+    }
+    return disabled;
+}
+
 struct Definition {
     std::string name;
     /// The element name its instances have: `name` itself, or the built-in
@@ -321,6 +457,7 @@ struct Definition {
     JsValue disconnected;
     JsValue adopted;
     JsValue attribute_changed;
+    bool disable_internals{false};
 
     /// The HTML standard's construction stack, innermost last: the elements an
     /// upgrade is building right now. The interface's constructor takes the
@@ -589,6 +726,7 @@ void setup_registry(Iface& I) {
                 }
             }
         }
+        definition->disable_internals = converts_disable_internals(constructor.get_property("disabledFeatures"));
         part.definitions.push_back(definition);
         part.defining = false;
 
@@ -754,6 +892,41 @@ std::shared_ptr<Element> create_custom_element(Realm& realm, Document& document,
         return nullptr;
     }
     return made;
+}
+
+JsValue attach_element_internals(Realm& realm, Element& element) {
+    Realm* home = realm_if_any(element);
+    if (!home || !home->alive) home = &realm;
+    // Look up an autonomous definition by local name, not the mutable `is`
+    // content attribute. Element::is_value() has a legacy attribute fallback
+    // for other CE readers; a later setAttribute('is', ...) is not this gate.
+    std::shared_ptr<Definition> definition;
+    const auto owner_document = element.owner_document();
+    if (!element.is_foreign() && (!owner_document || owner_document == home->document)) {
+        if (auto* part = home->find_part<CustomPart>()) definition = part->find(element.tag_name());
+    }
+    if (!definition || definition->local_name != definition->name || definition->disable_internals) {
+        throw_dom(realm, "NotSupportedError", "This custom element cannot attach internals.");
+    }
+    const JsValue owner = wrap(*home, element);
+    InternalsRoots roots{&owner};
+    static const std::string key = "%element-internals";
+    if (slot(owner, key)) throw_dom(realm, "NotSupportedError", "Internals are already attached.");
+    bool constructing = false;
+    for (const auto& entry : definition->construction) {
+        if (entry.element.get() == &element && entry.taken) { constructing = true; break; }
+    }
+    // Upgrades are marked FailedUpgrade until successful completion. The
+    // taken construction-stack entry is precisely the precustomized window;
+    // a permanently failed upgrade, or an unupgraded element, is not admitted.
+    if (element.custom_state() != CustomElementState::Custom && !constructing) {
+        throw_dom(realm, "NotSupportedError", "This element has not been constructed successfully.");
+    }
+    auto state = std::make_shared<InternalsState>();
+    state->target = owner;
+    JsValue internals = home->make("ElementInternals", std::move(state));
+    set_slot(owner, key, internals);
+    return internals;
 }
 
 JsValue construct_custom_element(Realm& realm, const InterfaceDef& def, Args, const JsValue* derived) {
@@ -974,6 +1147,7 @@ void note_connected(Element& element, bool connected) {
 }
 
 void register_observer_interfaces() {
+    register_interface({"ElementInternals", nullptr, setup_element_internals, nullptr, 0, nullptr});
     register_interface({"MutationObserver", nullptr, setup_mutation_observer, construct_observer, 1, nullptr});
     register_interface({"MutationRecord", nullptr, setup_mutation_record, nullptr, 0, nullptr});
     register_interface({"CustomElementRegistry", nullptr, setup_registry, nullptr, 0, nullptr});

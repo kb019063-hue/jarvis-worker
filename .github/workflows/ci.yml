@@ -127,6 +127,14 @@ jobs:
         shell: bash tools/ci/logged.sh {0}
     steps:
       - uses: actions/checkout@v4
+      - name: Every source in the tree is in the build's list
+        # `SRCS` in the Makefile is hand-maintained, and until now nothing compared
+        # it with `src/`. A merge that took one side of the Makefile whole dropped six
+        # sources and the run died in the linker naming none of them (lot 52141293196);
+        # a file added without a line here is built by nobody and tested only by whoever
+        # wrote it, which is the worse failure. It costs a second and it runs before the
+        # compile, so the answer arrives before the objects do.
+        run: make check-srcs
       - name: Compile through ccache, with the objects of main's last run
         uses: ./.github/actions/ccache
         with:
@@ -225,6 +233,10 @@ jobs:
         run: make shaping-oracle-self-test
       - name: Bidi conformance (Unicode's own two suites)
         run: make bidi-conformance
+      - name: Sentence boundaries (Unicode's own SentenceBreakTest.txt)
+        # The 512 cases in tests/sentence, run against the UAX #29 rules and the
+        # generated Sentence_Break table. Offline, and a second.
+        run: make sentence-conformance
       - name: Encoding tables match whatwg/encoding's own index files
         # The tool behind `verify-encoding-tables` asks each decoder whether it
         # agrees with the table it reads, and a decoder and its table can be
@@ -367,11 +379,42 @@ jobs:
           fetch-depth: 0
       - name: Fetch the base branch
         run: git fetch --no-tags --depth=1 origin "${{ github.base_ref || 'main' }}"
+      - name: text added here cannot make GitHub answer a read unreadable
+        # A body, a comment or a committed line carrying a backslash before a `u` has twice made
+        # GitHub return JSON that no client can parse, and the second time it was this repository's
+        # own pull-request files payload -- so the check that reports whether a pull request may
+        # merge was disabled by the pull request it was asked about. Only the lines this change
+        # adds are policed: 41 tracked documents already discuss the escape in prose, and failing
+        # those would be noise, not a guard. See tools/ci/ghsanity.py.
+        if: github.event_name == 'pull_request'
+        run: python3 tools/ci/ghsanity.py --check-diff FETCH_HEAD
+      - name: ghsanity reads the shapes that broke the board
+        # Both the run that poisoned a pull request's files payload and the comment that blinded
+        # the board for a few minutes are fixtures here, so the rule cannot quietly narrow again.
+        run: python3 tools/ci/ghsanity.py --self-test
+      - name: ghpost checks what it sends and guards the review state
+        # The commands the rules tell an agent to run are now behind one verb: it refuses the
+        # shape that has made GitHub answer a read with unreadable JSON, and it restores the
+        # review state if a body or title edit moved it. These are the rules, on a transport
+        # that sends nothing.
+        run: python3 tools/ci/ghpost.py --self-test
       - name: next_ids parses what it is trusted for
         # The allocator reads phase and finding numbers out of prose that was
         # not written for it. These are the cases it is trusted for, and the
         # claim protocol is only as good as they are.
         run: python3 tools/next_ids.py --self-test
+      - name: ghjson reads a response GitHub returns unparseable
+        # One comment or commit message can make GitHub's own JSON invalid, and
+        # then every tool that reads the board dies: on 29 December 2026 that blinded
+        # the fleet for 38 minutes. These are the payload shapes the reader must
+        # survive -- and the ones it must refuse rather than read as empty. No network.
+        run: python3 tools/ci/ghjson.py --self-test
+      - name: check_srcs reads the source list the Makefile writes
+        # The guard is worth nothing if its own parse of a backslash-continuation
+        # block silently stops seeing files. These are the trees it must answer
+        # right on: a lost file, a lost name, a duplicate, a source built by a rule
+        # of its own, and a comment that only looks like a rule. No build, no network.
+        run: python3 tools/ci/check_srcs.py --self-test
       - name: check_pr reads a claim the way AGENTS.md writes one
         # The lines a pull request opens with are read by the tool that says
         # "ready" before a merge. These are the forms it is trusted for, and
@@ -989,7 +1032,7 @@ jobs:
   sanitizers-unit:
     name: "Sanitizers: unit suites"
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     # Not in the short run of a pull request. After the last merge of a lot it
     # builds and keeps the objects, and leaves the suites out (the top of this
     # file).

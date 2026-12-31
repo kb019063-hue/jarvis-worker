@@ -25,7 +25,7 @@ enum class ObjectClass : uint8_t {
     Plain, Array, Function, Error, DOMException, Date, RegExp, Map, Set, WeakMap, WeakSet,
     WeakRef, FinalizationRegistry,
     Boolean, Number, String, Symbol, Arguments, Promise, Generator, Iterator,
-    ModuleImportEnvironment, BigInt
+    ModuleImportEnvironment, BigInt, DisposableStack, AsyncDisposableStack
 };
 
 /// What a host object does beyond storing properties.

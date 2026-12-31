@@ -76,6 +76,49 @@ PRIORITIES = ("important", "IMPORTANT", "nonsense", "")
 #: Values no property takes, to see what a refused value leaves behind.
 INVALID = ("nonsense", "7px 7px", "calc(", "-1px", "url(")
 
+#: Values whose semicolon sits inside a `var()` call, and calls that name nothing
+#: to substitute. CSS Variables 1 §3 makes either one the end of a value rather
+#: than a fallback written inside it, so no declaration comes of it: which is
+#: what jsdom 31.0.0 and Chromium 158.0.0 answer here, where the engine used to
+#: store the text verbatim (docs/findings/1514-a-var-argument-list-was-stored-verbatim.md).
+#:
+#: `func(a; b)`, `{a; b}` and `var(--a,)` are the controls: a plain function, a
+#: block and an empty fallback all keep the semicolon, because none of them is a
+#: variable's argument list. `red; blue`, `red !important` and `a} b` are the
+#: value door's own rules — the same text in a declaration list is two
+#: declarations, and both references keep them.
+VARIABLES = (
+    "var(--y, 1px; 2px)", "calc(var(a; b))", "url(var(a;b))", "var(a;b",
+    "VAR(a; b)", "Var(a;b)", "func(a; b)", "{a; b}", "var(--a,)",
+    "()", "url(x);", "var()", "var(,)", "[var()]", "var( )",
+    "red; blue", "red !important", "a} b; color: red", "{a}; color: red",
+    # What an escape does to the name before a bracket (CSS Syntax 3 §4.3.4): the
+    # value is written into a JS string literal by `_op`, so the doubled backslash
+    # here is the one backslash the page ends up handing CSS. `a\\var()` is the
+    # function `avar` and `foo\\2d var()` is `foo-var`, neither a variable, while
+    # `\\76 ar(a; b)` really is `var(a; b)` — and the second space of
+    # `foo\\2d  var()` is the boundary the hex escape did not take.
+    # `foo\\2d var()` is in since Phase 1555. It was held back by the half of the
+    # cause finding 1514 left open: the declaration was always written as both
+    # references write it, and what answered nothing was the `computed` question,
+    # because the substitution scanner found the variable by the substring `var(`
+    # and so read the name `var` after the whitespace a hex escape took. The
+    # scanner reads the function token now, and the four values after the first
+    # four are what that answers at this door. `var` inside a longer token is not a
+    # reference: `1var(--y)` is one dimension with the unit `var`, `#var(--y)` a
+    # hash and `@var(--y)` an at-keyword, and none of the three opened a function
+    # block, so the `;` after one ends the declaration; both references refuse them
+    # at a regular property and keep them at a custom one, which is the difference
+    # between this door and the parser's. A spelling that is a reference *because*
+    # of an escape (`\\76 ar(--y)`, `var(--\\79)`) is asked at the parse door in
+    # `declarations.py` instead: at this door the two references write the
+    # declaration back with the escape as the page wrote it and this engine writes
+    # the character it stands for, which is a rule of the serialiser and not of the
+    # scanner, and finding 1514 is not about it.
+    "a\\\\var()", "a\\\\var(--y; 1px)", "\\\\76 ar(a; b)", "foo\\\\2d  var()",
+    "foo\\\\2d var()", "1var(--y)", "#var(--y)", "@var(--y)",
+)
+
 #: Whole `cssText` assignments.
 CSS_TEXTS = (
     "padding-left: 4px; color: blue",
@@ -293,6 +336,13 @@ def vocabulary() -> list[dict]:
     for value in INVALID:
         out.append(_plain("width", value))
         out.append(_plain("margin-top", value))
+    # The value door, on both kinds of property name: a custom one keeps what it
+    # is handed and an ordinary one has to take the value, and both references
+    # refuse these before either of those questions is asked.
+    for value in VARIABLES:
+        out.append(_plain("--x", value, "var(--a)"))
+        out.append(_plain("margin-top", value, "7px"))
+        out.append(_camel("marginTop", "margin-top", value, "7px"))
     return out
 
 

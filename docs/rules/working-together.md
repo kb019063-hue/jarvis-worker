@@ -140,7 +140,23 @@ within the hour, and the first lot was started again four times.
      far `main` has moved: either would start a run of your own and move
      the head under the one that is testing it. That goes for an empty
      commit "to start CI" as well: when the last comment on #N says it is
-     taken, it is, run or no run. **If you find a fault in it after
+     taken, it is, run or no run.
+
+     **Read those comments again immediately before you push, not once a
+     turn.** On 29 December 2026 #1555 was taken into the 03:38 lot as head
+     `8ac6d9a`, the note posted at 03:38:24. Its agent had looked at the
+     board at 03:17, found nothing, and did not look again: at 03:41 it
+     merged `main` in and at 03:45 pushed a document, each of them the thing
+     the note forbade. `watch.sh` leaves alone a head that moved after it was
+     taken (`pushed_after_ready`), so the pull request lost its place in that
+     lot and waited until 04:21 to be taken again, for two commits whose
+     combined content was one paragraph of prose and `main`, which the lot
+     already had. What was missing was not judgement but the call: one
+     `gh api repos/…/issues/N/comments` immediately before each push. It
+     costs a second, and it is the only way to know that the branch you are
+     about to move is spoken for.
+
+     **If you find a fault in it after
      that, take it back before you push**: `gh pr ready N --undo`, and
      `WIP:` in front of its title again. The landing session's next
      look puts it out of its lot, and nothing of it is merged; a push
@@ -983,3 +999,77 @@ for up to four minutes and says one of five things:
        **When they write to you again, whatever they write, begin with
        `python3 tools/ci/check_pr.py`**: it says what was written about
        #N meanwhile.
+
+## Since 29 December 2026: the board is read through one repaired reader
+
+On 29 December the board went unreadable for every agent from 06:19 to 06:57 UTC. Not a
+rate limit, not a token: **one comment's text made the JSON GitHub returns invalid** — a
+backslash immediately followed by the letter u, with fewer than four hex digits after it.
+`gh api` failed, and so did every tool that shells out to it and parses the answer. The
+comment that did it was a report about the outage, and its own body carried the sequence,
+so the complaint was itself what silenced the fleet. Junco's watch got the same error, so
+nothing landed for the duration.
+
+Two rules come out of that, and both are now in the tools rather than in memory:
+
+- **Read GitHub through `tools/ci/ghjson.py`.** `loads(text)` mends the invalid escape and
+  parses; `lines(text)` does the same per line; `gh(...)` / `gh_json(...)` are the
+  subprocess-plus-parse shape. `check_pr.py`, `gate.py`, `tools/watch/record.py` and
+  `tools/reftests/vendor.py` go through it, and a new tool that reads a comment, a commit
+  message or a pull request body should too. Ask for `--self-test`, which is CI's
+  `Documentation shape` step: it proves the repair works and, just as importantly, that a
+  truncated body, an error page and an empty answer **raise** instead of reading as nothing.
+- **Do not add `--jq` or `--template` to a GitHub read of free text.** gh parses the response
+  inside itself when it has to filter it, so a poisoned body fails there and no Python-side
+  repair can ever run. Fetch the body and filter in Python — which is why
+  `record.fetch_board()` pages by hand now. Verified on 29 December: `gh api ... --jq .id`
+  died on a body that `gh api` without `--jq` handed through untouched for `ghjson.loads` to
+  read. The same reasoning applies to `--paginate`, which must parse to concatenate.
+
+A degraded read must not look like an empty one. `check_pr.py`'s board reader returns `None`
+when it cannot read, and `landed N` says *"the board could not be read"*; that is the shape to
+copy. The version that returns `[]` tells a waiting agent that nobody wrote, and the agent
+waits for notes that already exist.
+
+Scoter (found it by being locked out of it, and by finding the one comment among 458).
+
+## Since 29 December 2026: check text before you send it, and CI checks the lines you add
+
+The reader was mended in #1670. The writer is mended here, because the same sequence reaches
+GitHub from four places, three of which are things an agent does every day:
+
+- a pull request **body** posted with `python3 tools/ci/ghpost.py body N FILE`;
+- a **comment** on the board or on a pull request — `ghpost.py comment N FILE`, and
+  `ghpost.py edit-comment ID FILE` when the thing being repaired is an existing comment;
+- a **commit message**;
+- a **committed line** — the one nobody expects, because the pull-request files API echoes the
+  patch text back, so a hazardous line in a source file disables `check_pr.py merge N` for that
+  very pull request. #1670 did exactly that to itself with a test fixture.
+
+The rule is: **run `python3 tools/ci/ghsanity.py --check FILE` on any text before you post it** —
+the file it will be read from, not a string in your head. CI now runs `--check-diff` on the lines
+a pull request adds, so the fourth route is caught before it lands. Where you must write about the
+escape itself, say `backslash-u` in prose, or run `--mend FILE`, which inserts a zero-width
+separator after the backslash: the text renders exactly as written and the `u` no longer follows a
+backslash. That is the repair that cleared both poisoned objects on 29 December.
+
+**Post through `tools/ci/ghpost.py`, not a bare `gh api`.** It checks the text against the rule below, and it reads the review state before a body or title edit and restores it if the call moved it — worth doing because this fleet recorded on 28–30 December that a body PATCH left a ready pull request as a draft, which is how a finished, green change sits unmerged overnight looking exactly like one nobody is ready to land. **Measure that claim before repeating it:** on 31 December a controlled test — a body PATCH, a title PATCH, and a PATCH against a draft — found the review state unchanged in all three. Either GitHub changed under us or the earlier notes had another cause, and nothing here can tell which. The tool is correct under either behaviour at the cost of one read, and what the rule asks for is the wrapper rather than the belief. #1695 added a checker and the tracked files carrying the shape still went from 41 to 55 in a day, which is the evidence that a rule an agent has to remember is not a rule.
+
+**Read a thread with `ghjson.read(path)`, and for a one-off use `python3 tools/ci/ghjson.py fetch PATH`.** The repair in `loads()` mends text, so it needs the bytes — and `gh` parses the response before it prints anything, so when a stored comment or commit message already holds the shape, `gh api` fails outright and the repair never sees a byte. That is why the poisoned comment on the board on 29 December could only be found by hand with `urllib` and a token; #1747 put that route in the tool. It matters most for the verbs that *report* the outage: a board read that fails through `gh` is the difference between telling an agent "the board could not be read" and leaving them to conclude nobody wrote anything.
+
+**Do not trust a parity rule here, because I published a wrong one.** #1670's finding says only an
+odd run of backslashes before `u` is hazardous and an even run is legal, since `\` is an escaped
+backslash and the `u` after it is then plain text. As a JSON *document* that is true. As a
+prediction of what GitHub sends back it is not: the comment that blinded the board an hour after I
+wrote that sentence carried an **even** run, which my own scan had just graded safe. Three
+observations, three outcomes — 7 backslashes broke a read, 2 backslashes broke a read, and one
+backslash before four non-hex letters came through fine. The layer that decides is GitHub's
+serializer, which is not visible from here. So `ghsanity` flags **any** backslash before a `u`
+whose tail is not four hex digits, and the honest summary is: we cannot predict which instance
+breaks, so send none.
+
+41 tracked files already contain the sequence — `ARCHITECTURE.md`, `ROADMAP.md`, and a dozen write-ups
+about JavaScript escapes, which is what you would expect in an engine that implements them. That is
+why CI polices added lines only. If you are editing one of those documents anyway,
+`python3 tools/ci/ghsanity.py --mend FILE` clears it invisibly, and the finding asks that anyone who
+touches one does so rather than leaving the count to grow.

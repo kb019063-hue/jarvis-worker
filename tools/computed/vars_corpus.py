@@ -145,6 +145,42 @@ READS: list[tuple[str, str]] = [
                    " e.style.setProperty('--x', '#var(--a)'); return comp(e, '--x');"),
     ("calc-dimension", "var e = mk(); e.style.setProperty('--a', V);"
                        " e.style.setProperty('--x', 'calc(1var(--a))'); return comp(e, '--x');"),
+    # What an escape does to the name in front of the bracket, and to the name a
+    # call gives (CSS Syntax 3 §4.3.4, §4.3.7, §4.3.8; finding 1514's open cause).
+    # The substitution scanner used to find a reference by the substring `var(`, so
+    # an escape that spells the name was no reference and the name inside a longer
+    # token was one. Now it is one scan at both doors, and these four shapes are it:
+    # `\76 ar(--a)` is `var(--a)` and substitutes, the `\79` a call names is `--y`,
+    # `foo\2d var(--a)` is the function `foo-var` and substitutes nothing, and
+    # `V\41R(--a)` is `VAR(--a)`, which is the same reference in another case.
+    ("escaped-function-name", "var e = mk(); e.style.setProperty('--a', V);"
+                             " e.style.setProperty('--x', '\\\\76 ar(--a)');"
+                             " e.style.setProperty('margin-top', 'var(--x)');"
+                             " return comp(e, 'margin-top') + '|' + comp(e, '--x');"),
+    # The declaration comes from a `style` attribute and not from `setProperty`,
+    # because the two doors take the name differently on purpose: the attribute is
+    # parsed, so `--\\79: 7px` declares `--y`, while `setProperty('--\\79', '7px')` is
+    # a name a script handed the object and both references keep it as written.
+    ("decoded-argument", "var e = mk(); e.setAttribute('style', '--\\\\79: ' + V);"
+                        " e.style.setProperty('--x', 'var(--\\\\79)');"
+                        " e.style.setProperty('margin-top', 'var(--x)');"
+                        " return comp(e, 'margin-top') + '|' + comp(e, '--x');"),
+    ("escape-is-hyphen", "var e = mk(); e.style.setProperty('--a', V);"
+                        " e.style.setProperty('--x', 'foo\\\\2d var(--a)');"
+                        " e.style.setProperty('margin-top', 'var(--x)');"
+                        " return comp(e, 'margin-top') + '|' + comp(e, '--x');"),
+    ("escaped-and-cased", "var e = mk(); e.style.setProperty('--a', V);"
+                         " e.style.setProperty('--x', 'V\\\\41R(--a)');"
+                         " return comp(e, '--x');"),
+    # An empty call written as an escape is still the call whose argument list does
+    # not parse, so the declaration is refused at the compute door too; and an
+    # at-keyword is not a function name, whatever letters it carries.
+    ("escaped-empty-call", "var e = mk(); e.style.setProperty('--x', '\\\\76 ar()');"
+                          " e.style.setProperty('margin-top', 'var(--x)');"
+                          " return comp(e, 'margin-top') + '|' + read(e, '--x');"),
+    ("at-keyword-property", "var e = mk(); e.style.setProperty('--a', V);"
+                           " e.style.setProperty('margin-top', '@var(--a)');"
+                           " return comp(e, 'margin-top') + '|' + read(e, 'margin-top');"),
     # A substituted token list is spliced, and tokens do not merge: written back
     # into a custom property the references keep them apart with a comment
     # (`7px/**/px`), and in a value that is parsed the declaration is invalid.

@@ -52,11 +52,13 @@ from __future__ import annotations
 
 import collections
 import datetime
-import json
+import json  # noqa: F401  (kept for the shapes below)
 import re
 import subprocess
 import sys
 from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ci"))
+import ghjson  # the one GitHub JSON reader: tools/ci/ghjson.py
 
 ROOT = Path(__file__).resolve().parents[2]
 REPO = "kb019063-hue/jarvis-worker"
@@ -175,14 +177,26 @@ def gh(*args: str) -> str:
 
 
 def fetch_board() -> list[dict]:
-    text = gh("api", "--paginate", f"repos/{REPO}/issues/{BOARD}/comments?per_page=100",
-              "--jq", ".[] | {at: .created_at, body}")
-    return [json.loads(line) for line in text.splitlines() if line.strip()]
+    """The board's comments, oldest first, as {at, body}.
+
+    Paged by hand rather than with `--paginate --jq`, and mapped in Python rather
+    than in jq, because gh parses the response itself when it is asked to filter or
+    merge: a body carrying the sequence that broke the board on 29 December then
+    fails inside gh, where no repair can reach it. Asking for the plain body leaves
+    the bytes untouched, and ghjson.loads mends them here."""
+    out: list[dict] = []
+    page = 1
+    while True:
+        found = ghjson.read(f"repos/{REPO}/issues/{BOARD}/comments?per_page=100&page={page}")
+        out += [{"at": comment["created_at"], "body": comment.get("body") or ""} for comment in found]
+        if len(found) < 100:
+            return out
+        page += 1
 
 
 def fetch_prs() -> dict[int, dict]:
     text = gh("pr", "list", "--state", "all", "--limit", "5000", "--json", "number,title,state,mergedAt,body")
-    return {pr["number"]: pr for pr in json.loads(text)}
+    return {pr["number"]: pr for pr in ghjson.loads(text)}
 
 
 def answer_of(event: dict, comments: list[dict], board: list[dict]) -> str:
@@ -215,9 +229,21 @@ def answer_of(event: dict, comments: list[dict], board: list[dict]) -> str:
 
 
 def answered(event: dict, board: list[dict]) -> str:
-    text = gh("api", "--paginate", f"repos/{REPO}/issues/{event['number']}/comments?per_page=100",
-              "--jq", ".[] | {at: .created_at, body}")
-    return answer_of(event, [json.loads(line) for line in text.splitlines() if line.strip()], board)
+    """The thread of the pull request, paged by hand.
+
+    Not `--paginate --jq`, for the reason in ghjson's docstring: gh parses the response
+    itself when it has to filter or merge it, so a comment holding the shape that makes
+    GitHub's own JSON invalid fails inside gh, where no repair can reach it. Paged the
+    same way fetch_board pages."""
+    out: list[dict] = []
+    page = 1
+    while True:
+        found = ghjson.read(f"repos/{REPO}/issues/{event['number']}/comments?per_page=100&page={page}")
+        out += [{"at": comment["created_at"], "body": comment.get("body") or ""} for comment in found]
+        if len(found) < 100:
+            break
+        page += 1
+    return answer_of(event, out, board)
 
 
 def retired_names() -> set[str]:
@@ -318,7 +344,7 @@ def main(argv: list[str]) -> int:
             sys.exit(__doc__.split("\n\n")[1])
     if not re.fullmatch(r"\d{4}-\d\d-\d\d", since):
         sys.exit("record: --since YYYY-MM-DD")
-    board = [json.loads(line) for line in open(board_file)] if board_file else fetch_board()
+    board = ghjson.lines(open(board_file).read()) if board_file else fetch_board()
     prs = {pr["number"]: pr for pr in json.load(open(prs_file))} if prs_file else fetch_prs()
     answers = (lambda event: answered(event, board)) if "--answers" in argv else None
     print("\n".join(report(board, prs, since, retired_names(), only, answers)))

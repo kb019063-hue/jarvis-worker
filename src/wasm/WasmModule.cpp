@@ -660,6 +660,33 @@ private:
                 emit(CallIndirect, table, type);
                 return;
             }
+            case 0x12: {
+                // return_call: the callee's results are the function's, and its
+                // frame replaces ours. The proposal requires them to be equal
+                // as types, not merely as counts.
+                m_name = "return_call";
+                const uint32_t function = index("function index", m_module.functions.size());
+                const FuncType& type = m_module.types[m_module.functions[function]];
+                if (type.results != m_type.results) fail("return_call: the callee's results are not the function's");
+                call(type);
+                pop_all(m_type.results);
+                emit(ReturnCall, function);
+                set_unreachable();
+                return;
+            }
+            case 0x13: {
+                m_name = "return_call_indirect";
+                const uint32_t type = index("type index", m_module.types.size());
+                const uint32_t table = index("table index", m_module.tables.size());
+                if (m_module.tables[table].element != ValType::FuncRef) fail("return_call_indirect: a table of externref cannot be called through");
+                if (m_module.types[type].results != m_type.results) fail("return_call_indirect: the callee's results are not the function's");
+                pop(ValType::I32);
+                call(m_module.types[type]);
+                pop_all(m_type.results);
+                emit(ReturnCallIndirect, table, type);
+                set_unreachable();
+                return;
+            }
             case 0x1A:
                 m_name = "drop";
                 pop();

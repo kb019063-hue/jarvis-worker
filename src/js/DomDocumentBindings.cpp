@@ -190,6 +190,13 @@ void setup_document(Iface& I) {
             return r.make("DOMImplementation", state);
         });
     });
+    // `document.all`: the [[IsHTMLDDA]] exotic object (HTML Standard) --
+    // callable returning null, `typeof` "undefined", falsy. One per
+    // document, cached like `implementation`; each creation takes the
+    // realm current when first read.
+    I.node_getter(doc, "all", [](Realm& r, Node& self) {
+        return cached(wrap(r, self), "all", []() { return JsValue::make_html_dda(); });
+    });
     I.node_getter(doc, "URL", [](Realm&, Node& self) { return str(as_document(self).url()); });
     I.node_getter(doc, "documentURI", [](Realm&, Node& self) { return str(as_document(self).url()); });
     I.node_getter(doc, "compatMode", [](Realm&, Node& self) {
@@ -321,7 +328,13 @@ void setup_document(Iface& I) {
     I.node_getter(doc, "activeElement", [](Realm& r, Node& self) {
         Document& document = as_document(self);
         auto focused = document.focused_element();
-        if (focused && focused->is_connected() && document_of(r, *focused).get() == &document) return wrap(r, focused);
+        // Retargeted out of every shadow tree: a page that focused a node in
+        // one is shown the host that owns it (`document.activeElement` is the
+        // host, the tree's own `activeElement` the node; Chromium 158,
+        // measured; Phase 1657).
+        if (focused && focused->is_connected() && document_of(r, *focused).get() == &document) {
+            if (auto shown = ShadowRoot::retargeted_into(focused, &document)) return wrap(r, shown);
+        }
         // Nothing has the focus: the body element, and where there is none
         // (an XML document, say) the document element.
         if (auto body = body_element(document)) return wrap(r, body);

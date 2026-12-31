@@ -51,8 +51,8 @@ with `font: 10px/12px monospace`, the engine against Chromium 158.0.8127.0:
   19:56 UTC, wrong on `main` too) found `min-height` reading `auto` where
   Chromium gives `0px`. A probe of twenty boxes and eight elements on this
   head (20:01 UTC, and again on the merge of `main` `85011f7c` at 20:35 UTC)
-  agrees, and adds what that page showed: `min-width: auto`
-  reads `auto` where `0px`; `margin: 0 auto` on a block box reads `auto` on
+  agrees, and adds what that page showed: ~~`min-width: auto` reads `auto`
+  where `0px`~~; `margin: 0 auto` on a block box reads `auto` on
   both sides where Chromium gives `100px`, and `margin-left: auto` beside
   `margin-right: 20px` reads `auto` where `180px`; the `top`, `left`, `right`
   and `bottom` of an absolutely positioned box read `auto`, or the percentage
@@ -60,9 +60,42 @@ with `font: 10px/12px monospace`, the engine against Chromium 158.0.8127.0:
   `bottom` of a relatively positioned one read `auto` where Chromium gives
   `-10px` and `-5px` for `left: 10px; top: 5px`. The percentages of `margin`
   and `padding` are the used values on a box since this phase, and are still
-  as written on an element. An `auto` margin and `min-width: auto` follow
-  from the containing block and the used size the reader has; an `auto` inset
-  is the box's static position, which only the layout has.
+  as written on an element. An `auto` margin follows from the containing block
+  and the used size the reader has; an `auto` inset is the box's static
+  position, which only the layout has.
+
+**The min sizes are mended in Phase 1504**
+([phase](../phases/1504-the-min-sizes-compute-auto-to-zero-unless-an-item.md),
+[finding](../findings/1504-the-initial-auto-was-answered-of-every-box.md)):
+`min-width` and `min-height` answer `0px` for the initial `auto` on every box
+that is no flex or grid item, and keep `auto` on an item of one, a generated
+box taking the answer of the box its originating element made -- 22 of the 24
+readings the phase took differed on `main` and none differ now. What it left,
+the **logical** pair, is mended too: see below.
+
+**The logical size bounds are mended in Phase 1547**
+([phase](../phases/1547-the-min-and-max-sizes-are-one-family-in-both-spellings.md),
+[finding](../findings/1547-a-size-bound-answered-only-its-own-spelling.md)):
+`min-inline-size`/`min-block-size` and `max-inline-size`/`max-block-size` are
+the same values as their physical partners, by the writing mode's axes -- the
+declaration applied last answers both spellings, a logical name nobody declared
+answers the initial value its partner holds (`0px`, `auto` on a flex or grid
+item, `none` for a `max`), and the same table turns the pair round in a
+vertical mode. 33 readings agree with Chromium 158. What that phase leaves, and
+this row still holds, is the **used** size: `inline-size`/`block-size` answer
+the layout's length in Chromium and `auto` here, as do a box's used
+`width`/`height` under a `min-height` and a vertical mode's used sizes.
+
+**The logical size names are mended in Phase 1584**
+([phase](../phases/1584-a-logical-size-declaration-sizes-the-box.md),
+[finding](../findings/1584-a-logical-size-never-reached-the-box.md)): the six
+logical size declarations now size the box (`inline-size: 50px` is 50 wide,
+`max-inline-size: 40px` clamps, `min-block-size: 40px` holds an empty box open)
+and `getComputedStyle(el).inlineSize`/`blockSize` answer the used length on the
+axis the writing mode gives them, either declaration order. What that leaves,
+and this row still holds, is the **vertical writing mode's layout**: the axis a
+logical size names is right and the other one is the block's own, because the
+engine lays every block out horizontally.
 
 ## Files
 

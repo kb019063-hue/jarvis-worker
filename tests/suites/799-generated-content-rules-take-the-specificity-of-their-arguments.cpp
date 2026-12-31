@@ -148,15 +148,18 @@ TEST(generated_content_rules_take_the_specificity_of_their_arguments) {
         {.name = "b05", .a = "#x::backdrop", .b = ":not(#q)::backdrop", .ab = 2, .ba = 1, .which = 3, .tag = "dialog", .sibling = false, .id = "x", .host = false, .own = false},
         {.name = "b06", .a = "#p p #x::backdrop", .b = ":is(#p) #x::backdrop", .ab = 2, .ba = 2, .which = 3, .tag = "dialog", .sibling = false, .id = "x", .host = false, .own = false},
 
-        // Part 7: `:host()`, a pseudo-class plus its argument (CSS Shadow 1 §3.1): `:host(.a)::before`
-        // is (0,2,1) and `:host(#x)::before` is (1,1,1).
-        {.name = "h01", .a = ":host::before", .b = ":host(.a)::before", .ab = 2, .ba = 2, .which = 1, .tag = "p", .sibling = false, .id = "x", .host = true, .own = false},
-        {.name = "h02", .a = ":host(.a)::before", .b = ":host(#x)::before", .ab = 2, .ba = 2, .which = 1, .tag = "p", .sibling = false, .id = "x", .host = true, .own = false},
-        {.name = "h03", .a = ":host::before", .b = ":host(#x)::before", .ab = 2, .ba = 2, .which = 1, .tag = "p", .sibling = false, .id = "x", .host = true, .own = false},
-        {.name = "h04", .a = ":host(.a)::before", .b = ":host(.a.b)::before", .ab = 2, .ba = 2, .which = 1, .tag = "p", .sibling = false, .id = "x", .host = true, .own = false},
-        {.name = "h05", .a = ":host::before", .b = ":host(.a.b)::before", .ab = 2, .ba = 2, .which = 1, .tag = "p", .sibling = false, .id = "x", .host = true, .own = false},
-        {.name = "h09", .a = ":host(.a)::before", .b = ":host(.zz)::before", .ab = 1, .ba = 1, .which = 1, .tag = "p", .sibling = false, .id = "x", .host = true, .own = false},
-        {.name = "h11", .a = ":host::before", .b = ":host(.a):host(.b)::before", .ab = 2, .ba = 2, .which = 1, .tag = "p", .sibling = false, .id = "x", .host = true, .own = false},
+        // Part 7: `:host` and `:host()` in a document stylesheet. CSS Scoping 1 §3: `:host` matches the
+        // host of a shadow tree from that tree's own stylesheet, and in a document stylesheet it matches
+        // nothing (Chromium 158, 3 December 2026: the `::before` of every row below is not generated, in
+        // either order). So neither rule styles the box, and the winner is none in both orders. The
+        // specificity of `:host()` (CSS Shadow 1 §3.1) is checked by the shadow-sheet suites, not here.
+        {.name = "h01", .a = ":host::before", .b = ":host(.a)::before", .ab = 0, .ba = 0, .which = 1, .tag = "p", .sibling = false, .id = "x", .host = true, .own = false},
+        {.name = "h02", .a = ":host(.a)::before", .b = ":host(#x)::before", .ab = 0, .ba = 0, .which = 1, .tag = "p", .sibling = false, .id = "x", .host = true, .own = false},
+        {.name = "h03", .a = ":host::before", .b = ":host(#x)::before", .ab = 0, .ba = 0, .which = 1, .tag = "p", .sibling = false, .id = "x", .host = true, .own = false},
+        {.name = "h04", .a = ":host(.a)::before", .b = ":host(.a.b)::before", .ab = 0, .ba = 0, .which = 1, .tag = "p", .sibling = false, .id = "x", .host = true, .own = false},
+        {.name = "h05", .a = ":host::before", .b = ":host(.a.b)::before", .ab = 0, .ba = 0, .which = 1, .tag = "p", .sibling = false, .id = "x", .host = true, .own = false},
+        {.name = "h09", .a = ":host(.a)::before", .b = ":host(.zz)::before", .ab = 0, .ba = 0, .which = 1, .tag = "p", .sibling = false, .id = "x", .host = true, .own = false},
+        {.name = "h11", .a = ":host::before", .b = ":host(.a):host(.b)::before", .ab = 0, .ba = 0, .which = 1, .tag = "p", .sibling = false, .id = "x", .host = true, .own = false},
 
         // Part 8: the element's own rules, which answered this way before this phase.
         {.name = "o01", .a = "p", .b = ":is(.zz, p)", .ab = 2, .ba = 2, .which = 1, .tag = "p", .sibling = false, .id = "x", .host = false, .own = true},

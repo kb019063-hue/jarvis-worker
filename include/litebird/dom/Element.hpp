@@ -346,6 +346,40 @@ public:
         return it != m_attributes.end() ? &it->value : nullptr;
     }
 
+    /// CSSOM writes six digits to the public style attribute. The cascade and
+    /// clones may still need the original integer calculation's precision.
+    /// Only an actual change to the public attribute discards that snapshot.
+    const std::string* style_attribute_precision() const {
+        if (!m_rare || m_rare->style_attribute_public.empty() ||
+            m_rare->style_attribute_precise.empty()) return nullptr;
+        const std::string* value = attribute("style");
+        return value && *value == m_rare->style_attribute_public ? &m_rare->style_attribute_precise : nullptr;
+    }
+    const std::string& style_attribute_for_cascade() const {
+        if (const std::string* precise = style_attribute_precision()) return *precise;
+        const std::string* value = attribute("style");
+        return value ? *value : empty_string();
+    }
+    void set_style_attribute_precision(std::string precise) {
+        const std::string* value = attribute("style");
+        if (!value || *value == precise) {
+            clear_style_attribute_precision();
+            return;
+        }
+        Rare& data = rare();
+        data.style_attribute_public = *value;
+        data.style_attribute_precise = std::move(precise);
+    }
+    void copy_style_attribute_precision(const Element& source) {
+        if (const std::string* precise = source.style_attribute_precision())
+            set_style_attribute_precision(*precise);
+    }
+    void clear_style_attribute_precision() {
+        if (!m_rare) return;
+        m_rare->style_attribute_public.clear();
+        m_rare->style_attribute_precise.clear();
+    }
+
     /// The first attribute with this qualified name, whatever its namespace:
     /// what `getAttribute` and `hasAttribute` ask for. Null when there is none.
     const Attribute* find_attribute(const std::string& name) const {
@@ -393,6 +427,30 @@ public:
     /// In the order they were added; see AttributeList.hpp.
     const AttributeList& attributes() const {
         return m_attributes;
+    }
+
+    /// HTML's reflected Element? state for aria-activedescendant. An explicit
+    /// assignment is weak and is checked against the current tree scopes on
+    /// every read; null-namespace attribute mutations forget the assignment.
+    std::shared_ptr<Element> aria_active_descendant_element() const;
+    void set_aria_active_descendant_element(const std::shared_ptr<Element>& target);
+
+    enum class AriaReferenceArray : uint8_t {
+        Controls, DescribedBy, Details, ErrorMessage, FlowTo, LabelledBy, Count
+    };
+    static constexpr std::size_t aria_reference_array_count = static_cast<std::size_t>(AriaReferenceArray::Count);
+    static const char* aria_reference_array_attribute(AriaReferenceArray relationship);
+
+    /// False is null, true with no entries is an empty list. Each relationship
+    /// has independent weak explicit state; the binding owns the frozen JS
+    /// snapshot/cache. A null input removes only its content attribute.
+    bool aria_reference_elements(AriaReferenceArray relationship, std::vector<std::shared_ptr<Element>>& out) const;
+    void set_aria_reference_elements(AriaReferenceArray relationship, const std::vector<std::shared_ptr<Element>>* targets);
+    bool aria_controls_elements(std::vector<std::shared_ptr<Element>>& out) const {
+        return aria_reference_elements(AriaReferenceArray::Controls, out);
+    }
+    void set_aria_controls_elements(const std::vector<std::shared_ptr<Element>>* targets) {
+        set_aria_reference_elements(AriaReferenceArray::Controls, targets);
     }
 
     std::string inner_html() const;
@@ -710,6 +768,11 @@ public:
     /// What almost no element has, kept out of the element itself: a page of
     /// 800,000 elements should not pay for three empty strings each.
     struct Rare {
+        std::weak_ptr<Element> explicit_active_descendant;
+        using AriaWeakLists = std::array<std::unique_ptr<std::vector<std::weak_ptr<Element>>>, aria_reference_array_count>;
+        // One pointer in Rare regardless of how many relationships are added.
+        // The table and each list are allocated only on explicit assignment.
+        std::unique_ptr<AriaWeakLists> explicit_aria_arrays;
         uint64_t sheet_connection_epoch{0};
         uint64_t image_load_generation{0};
         bool suppress_sheet_children{false};
@@ -723,6 +786,9 @@ public:
         std::string is_value;
         std::string prefix;
         std::string other_namespace;
+        /// The public style text CSSOM wrote and its exact integer calculations.
+        std::string style_attribute_public;
+        std::string style_attribute_precise;
         /// Layout border widths (stored only when non-zero so Element pays 0 bytes).
         EdgeSizes layout_border;
         EdgeSizes layout_padding;

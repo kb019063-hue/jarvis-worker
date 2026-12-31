@@ -110,21 +110,20 @@ bool Av1EntropyDecoder::read_symbol(std::span<uint16_t> cdf, uint8_t& symbol,
     if (symbol_value_ >= symbol_range_) return fail();
 
     if (update_cdf) {
-        const unsigned count_speed = std::min<unsigned>(
-            static_cast<unsigned>(std::bit_width(static_cast<unsigned>(symbol_count)) - 1u), 2u);
-        const unsigned rate = 3u + (cdf[symbol_count] > 15u ? 1u : 0u) +
-                              (cdf[symbol_count] > 31u ? 1u : 0u) + count_speed;
-        uint32_t target = 0;
+        // Spec update_cdf: entries below the decoded symbol move toward
+        // 0, entries at or above it move toward the top, at a rate that
+        // slows as the adaptation count grows.
+        const unsigned count = cdf[symbol_count];
+        const unsigned rate = 4u + (count >> 4) + (symbol_count > 3u ? 1u : 0u);
         for (size_t i = 0; i + 1u < symbol_count; ++i) {
-            if (i == decoded_symbol) target = kCdfTop;
             const uint32_t old = cdf[i];
-            if (target < old) {
-                cdf[i] = static_cast<uint16_t>(old - ((old - target) >> rate));
+            if (i >= decoded_symbol) {
+                cdf[i] = static_cast<uint16_t>(old + ((kCdfTop - old) >> rate));
             } else {
-                cdf[i] = static_cast<uint16_t>(old + ((target - old) >> rate));
+                cdf[i] = static_cast<uint16_t>(old - (old >> rate));
             }
         }
-        if (cdf[symbol_count] < 32u) ++cdf[symbol_count];
+        if (count < 32u) cdf[symbol_count] = static_cast<uint16_t>(count + 1u);
     }
 
     symbol = static_cast<uint8_t>(decoded_symbol);

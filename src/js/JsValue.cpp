@@ -1,4 +1,5 @@
 #include "litebird/js/JsValue.hpp"
+#include "litebird/js/Bytecode.hpp"
 #include "litebird/js/BigInt.hpp"
 #include "litebird/js/Heap.hpp"
 #include "litebird/js/JsOps.hpp"
@@ -345,7 +346,14 @@ bool parse_array_index(const std::string& name, size_t& out) {
 /// `Object.keys`, `getOwnPropertyNames` and `JSON.stringify` all see it, as
 /// they do in every other engine.
 bool is_hidden_key(const std::string& key) {
-    if (key.size() >= 2 && key[0] == '@' && key[1] == '@') return true;
+    // Phase 1726: a `@@` key is hidden when it is a symbol the engine made,
+    // not because of how it is spelled — a script's own `@@anything` property
+    // enumerates like any other, which is what Node answers and what
+    // `iteration.dat` asks for.
+    if (key.size() >= 2 && key[0] == '@' && key[1] == '@') return js_is_symbol_key(key);
+    // hid a script's own `@@anything` property from `Object.keys` and `for…in`.
+    JsValue ignored;
+    if (js_symbol_from_key(key, ignored)) return true;
     // `%` slots are in `JsObject::slots`, not in the property table, so a
     // script's own `%` property is ordinary and must enumerate (row 42).
     // `__name__` is the engine's own bookkeeping -- `__get_x__`, `__set_x__`
@@ -387,7 +395,7 @@ bool function_implicit_property(const JsValue& fn, JsObject* cell, const std::st
     // nothing. What is still implicit is the one thing that must be — a
     // constructor's `prototype`, made on first read because most functions are
     // never constructors.
-    if (cell && name == "prototype" && fd->node && fd->is_constructor) {
+    if (cell && name == "prototype" && (fd->node || fd->bytecode_fn) && fd->is_constructor) {
         // Created on first use: most functions are never constructors.
         JsValue proto = JsValue::make_object();
         proto.define_property("constructor", fn, PropertyMap::Hidden);
@@ -405,7 +413,7 @@ bool function_has_implicit_property(const JsValue& fn, const std::string& name) 
     if (fn.type != JsType::Function) return false;
     const JsValue::FunctionData* fd = fn.function_data();
     if (!fd) return false;
-    return name == "prototype" && fd->node && fd->is_constructor;
+    return name == "prototype" && (fd->node || fd->bytecode_fn) && fd->is_constructor;
 }
 
 // True when `name` is the index of a character of the string that a String
@@ -644,7 +652,7 @@ JsObject* JsValue::property_cell(bool create) const {
     // Only a script function gets a cell for the asking. A native function
     // keeps its properties in a table until function_cell() is called on it.
     const FunctionData* fd = function_data();
-    if (type != JsType::Function || !fd || !fd->node) return nullptr;
+    if (type != JsType::Function || !fd || (!fd->node && !fd->bytecode_fn)) return nullptr;
     m_extra->cell = Heap::default_heap().allocate_object();
     // Which %Function.prototype% this one hangs under (§20.2.3.2,
     // §27.3.3.2): an async function and a generator function each have one of
@@ -728,6 +736,25 @@ void JsValue::record_realm(JsIntrinsics* realm) {
     mutable_extra().realm = realm;
 }
 
+namespace {
+/// §10.2.4 `[[Realm]]`, asked for the length of a call.
+///
+/// `function_realm()` is GetFunctionRealm, and §7.3.36 step 4.a makes *that*
+/// throw for a proxy whose handler slot is null. That is the right answer
+/// where the standard asks what a proxy's realm is, and the wrong one on the
+/// way into a call: a revoked proxy's refusal carries the operation's own
+/// words ("Cannot perform 'apply' ..."), decided a moment later by the call
+/// itself. So a revoked proxy answers no realm here, and the call refuses in
+/// its own sentence.
+JsIntrinsics* call_realm(const JsValue& callee) {
+    if (callee.type == JsType::NativeFunction) {
+        const std::shared_ptr<ProxyData>& state = js_proxy_data_of(callee);
+        if (state && state->revoked) return nullptr;
+    }
+    return callee.function_realm();
+}
+}  // namespace
+
 JsIntrinsics* JsValue::default_proto_realm() {
     // §10.1.14 step 4.a: the realm GetFunctionRealm answers for the
     // newTarget. The context's newTarget is null when it is the callee, so
@@ -770,6 +797,7 @@ JsValue JsValue::call_with_this(const JsValue& this_val, const std::vector<JsVal
     // toString calling join, with no script function in between for the
     // evaluator's own guard to see.
     if (stack_is_exhausted()) throw JsStackOverflow();
+    CallRealmScope realm_scope(call_realm(*this));
     const NativeFn& fn = native_function();
     if (fn) {
         CallContextScope scope(this_val, false, this);
@@ -777,7 +805,7 @@ JsValue JsValue::call_with_this(const JsValue& this_val, const std::vector<JsVal
     }
     // Functions compiled by the bytecode compiler carry no native entry point.
     if (type == JsType::Function && s_function_caller) {
-        return s_function_caller(*this, args, &this_val);
+        return s_function_caller(*this, args, &this_val, nullptr);
     }
     return JsValue::make_undefined();
 }
@@ -786,6 +814,7 @@ JsValue JsValue::construct(const std::vector<JsValue>& args, const JsValue* this
                            const JsValue* new_target) const {
     static const JsValue undefined_this;
     if (stack_is_exhausted()) throw JsStackOverflow();
+    CallRealmScope realm_scope(call_realm(*this));
     const NativeFn& fn = native_function();
     if (fn) {
         CallContextScope scope(this_val ? *this_val : undefined_this, true, this);
@@ -793,7 +822,7 @@ JsValue JsValue::construct(const std::vector<JsValue>& args, const JsValue* this
         return fn(args);
     }
     if (type == JsType::Function && s_function_caller) {
-        return s_function_caller(*this, args, this_val);
+        return s_function_caller(*this, args, this_val, new_target ? new_target : this);
     }
     return JsValue::make_undefined();
 }
@@ -802,6 +831,7 @@ JsValue JsValue::construct_as_super(const std::vector<JsValue>& args, const JsVa
                                     const JsValue* new_target, JsValue* in_place) const {
     static const JsValue undefined_this;
     if (stack_is_exhausted()) throw JsStackOverflow();
+    CallRealmScope realm_scope(call_realm(*this));
     const NativeFn& fn = native_function();
     if (fn) {
         JsValue taken;      // what the native built on, when that was not derived_this
@@ -819,6 +849,7 @@ JsValue JsValue::construct_as_super(const std::vector<JsValue>& args, const JsVa
 JsValue JsValue::construct_for(const std::vector<JsValue>& args, const JsValue& new_target, JsValue& made) const {
     static const JsValue undefined_this;
     if (stack_is_exhausted()) throw JsStackOverflow();
+    CallRealmScope realm_scope(call_realm(*this));
     const NativeFn& fn = native_function();
     if (!fn) return construct(args, nullptr, &new_target);
     CallContextScope scope(undefined_this, true, this);
@@ -919,6 +950,9 @@ bool strict_equals(const JsValue& a, const JsValue& b) {
 }
 
 bool JsValue::is_truthy() const {
+    // The [[IsHTMLDDA]] exotic object is falsy though callable:
+    // `if (document.all)` never runs its block (HTML Standard).
+    if (is_html_dda()) return false;
     switch (type) {
         case JsType::Undefined:
         case JsType::Null:
@@ -1192,7 +1226,16 @@ std::string JsValue::to_string() const {
             if (const FunctionData* fd = function_data()) {
                 // A script function prints as its own source text. Code that
                 // tests for built-ins with /native code/ depends on that.
-                std::string text = js_function_source_text(fd->class_node ? fd->class_node.get() : fd->node.get());
+                std::string text;
+                if (fd->node || fd->class_node) {
+                    text = js_function_source_text(fd->class_node ? fd->class_node.get() : fd->node.get());
+                } else if (fd->bytecode_fn && fd->bytecode_fn->source &&
+                           fd->bytecode_fn->source_start < fd->bytecode_fn->source_end &&
+                           fd->bytecode_fn->source_end <= fd->bytecode_fn->source->size()) {
+                    text = fd->bytecode_fn->source->substr(
+                        fd->bytecode_fn->source_start,
+                        fd->bytecode_fn->source_end - fd->bytecode_fn->source_start);
+                }
                 if (!text.empty()) return text;
                 name = fd->name;
             }
@@ -1492,7 +1535,7 @@ bool JsValue::has_property(const std::string& name) const {
     if (object_val && object_val->exotic && object_val->exotic->blocks_prototype(object_val, name)) {
         return false;
     }
-    if (object_val && object_val->is_array && (name == "@@iterator" || name == "Symbol.iterator")) return true;
+    if (object_val && object_val->is_array && name == kIteratorKey) return true;
     JsObject* proto = nullptr;
     const auto& intrinsics = JsIntrinsics::get();
     switch (type) {
@@ -2001,7 +2044,7 @@ JsValue JsValue::get_property(const std::string& name) const {
     JsObject* obj = property_cell();
     if (!obj && type == JsType::Function && name == "prototype") {
         const FunctionData* fd = function_data();
-        if (fd && fd->node && fd->is_constructor) obj = property_cell(true);
+        if (fd && (fd->node || fd->bytecode_fn) && fd->is_constructor) obj = property_cell(true);
     }
     if (obj) {
         // `__proto__` is an accessor on `Object.prototype` (Annex B.2.2.1,
@@ -2318,9 +2361,16 @@ std::string set_refusal_object_name(const JsValue& value) {
         // as `function name() { [native code] }`, which is what to_string
         // already answers for one.
         const JsValue::FunctionData* fd = value.function_data();
-        const std::string source =
-            fd && fd->node ? js_function_source_text(fd->class_node ? fd->class_node.get() : fd->node.get())
-                           : std::string();
+        std::string source;
+        if (fd && (fd->node || fd->class_node)) {
+            source = js_function_source_text(fd->class_node ? fd->class_node.get() : fd->node.get());
+        } else if (fd && fd->bytecode_fn && fd->bytecode_fn->source &&
+                   fd->bytecode_fn->source_start < fd->bytecode_fn->source_end &&
+                   fd->bytecode_fn->source_end <= fd->bytecode_fn->source->size()) {
+            source = fd->bytecode_fn->source->substr(
+                fd->bytecode_fn->source_start,
+                fd->bytecode_fn->source_end - fd->bytecode_fn->source_start);
+        }
         if (source.empty()) return value.to_string();
         if (source.size() > 128) return source.substr(0, 111) + "...<omitted>..." + source.substr(source.size() - 2);
         return source;
@@ -2823,8 +2873,14 @@ bool JsValue::set_property(const std::string& name, JsValue val) {
     // HTML canvas state attributes live on the interface prototype. Let
     // ordinary [[Set]] select an own or authored prototype descriptor before
     // touching native state; the prototype accessor calls the helper above.
-    const bool html_canvas_context = canvas_context() && dom::slot(*this, "html2dCanvas");
-    if (canvas_context() && !html_canvas_context && set_canvas_state_property(name, val)) return true;
+    // A canvas context lives only in a value's extra block, and plain
+    // writes land on values without one: asking for the block inline first
+    // keeps the two out-of-line reads (and the guarded static they return)
+    // off every ordinary write, with the answer unchanged.
+    if (m_extra) {
+        const bool html_canvas_context = canvas_context() && dom::slot(*this, "html2dCanvas");
+        if (canvas_context() && !html_canvas_context && set_canvas_state_property(name, val)) return true;
+    }
 
     if (type == JsType::String || type == JsType::Number || type == JsType::Boolean || type == JsType::Symbol) {
         return false;     // assigning to a primitive's property is refused

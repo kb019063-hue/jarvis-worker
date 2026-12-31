@@ -646,7 +646,6 @@ void install_collection_builtins(JsIntrinsics& realm) {
     map_entries.mark_not_constructor();
     js_define_hidden(mp, "entries", map_entries);
     js_define_hidden(mp, kIteratorKey, map_entries);
-    js_define_hidden(mp, "Symbol.iterator", map_entries);
     js_install_iterator_prototype(JsIntrinsics::get().map_iterator_proto, "Map Iterator");
     js_define_method(map_ctor, "groupBy", 2, [](Args args) {
         // GroupBy (§7.3.27) steps 1-2: RequireObjectCoercible(items) and
@@ -758,7 +757,6 @@ void install_collection_builtins(JsIntrinsics& realm) {
     js_define_hidden(sp, "values", set_values);
     js_define_hidden(sp, "keys", set_values);
     js_define_hidden(sp, kIteratorKey, set_values);
-    js_define_hidden(sp, "Symbol.iterator", set_values);
     js_define_method(sp, "entries", 0, set_iter(IterKind::Entries, "Set.prototype.entries"));
     js_define_method(sp, "union", 1, [](Args args) {
         auto O = data_of(self(), ObjectClass::Set, "Set.prototype.union");

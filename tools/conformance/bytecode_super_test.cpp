@@ -1,6 +1,4 @@
 // Check the compiler on actual parsed method bodies, not fabricated chunks.
-// The whole class is still refused by the script compiler, so this isolates
-// the body and does not claim end-to-end bytecode class/method support.
 #include "litebird/js/BytecodeCompiler.hpp"
 #include "litebird/js/JsLexer.hpp"
 #include "litebird/js/JsInterpreter.hpp"
@@ -10,6 +8,7 @@
 
 #include <exception>
 #include <iostream>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -68,20 +67,50 @@ int main() {
             }
             if (!reference_error) throw std::runtime_error("compiled key was converted");
         }
-        // Ordinary delete and ordinary super reads must not accidentally
-        // compile to OpDeleteSuper or silently produce another value.
-        for (const std::string source : {
-                 "class A{m(){delete x.y}}", "class A{m(){super.x}}"}) {
-            bool refused = false;
-            try { compile_method(source); }
-            catch (const std::runtime_error& error) {
-                const std::string message = error.what();
-                refused = message.find("not supported") != std::string::npos ||
-                          message.find("Unsupported expression") != std::string::npos;
+        // Ordinary delete must not compile to OpDeleteSuper (throws
+        // ReferenceError: x is not defined instead of Unsupported reference to 'super',
+        // and actually deletes property y on an object x), while super.x now
+        // compiles to OP_GET_SUPER and reads via [[HomeObject]]'s prototype.
+        {
+            auto fn = compile_method("class A{m(){delete x.y}}");
+            std::ostringstream asm_out;
+            fn->chunk.disassemble(asm_out, "delete");
+            if (asm_out.str().find("OP_DELETE_SUPER") != std::string::npos ||
+                asm_out.str().find("OP_DELETE_PROPERTY") == std::string::npos) {
+                throw std::runtime_error("delete x.y compiled to unexpected opcode: " + asm_out.str());
             }
-            if (!refused) throw std::runtime_error("unexpectedly compiled " + source);
+            VM vm;
+            auto obj = JsValue::make_object();
+            obj.set_property("y", JsValue::make_number(1));
+            vm.set_global("x", obj);
+            JsValue deleted = vm.interpret(fn);
+            if (deleted.type != JsType::Boolean || !deleted.bool_val || obj.has_own_property("y")) {
+                throw std::runtime_error("ordinary delete x.y did not remove own property");
+            }
         }
-        std::cout << "bytecode_super_test: 5 parsed method bodies compiled and executed; 2 negative controls refused\n";
+        {
+            JsLexer lexer("class B{m(){return 42}} class A extends B{m(){return super.m()}} new A().m()");
+            JsParser parser(lexer.tokenize_all());
+            auto program = parser.parse_program();
+            BytecodeCompiler compiler;
+            auto fn = compiler.compile(program.get());
+            std::ostringstream asm_out;
+            auto dump_all = [&](auto& self, const BytecodeFunction& bf) -> void {
+                bf.chunk.disassemble(asm_out, bf.name);
+                for (const auto& sub : bf.sub_functions) self(self, *sub);
+            };
+            dump_all(dump_all, *fn);
+            if (asm_out.str().find("OP_GET_SUPER") == std::string::npos ||
+                asm_out.str().find("OP_CLASS_BUILD") == std::string::npos) {
+                throw std::runtime_error("class/super did not emit expected opcodes: " + asm_out.str());
+            }
+            VM vm;
+            JsValue val = vm.interpret(fn);
+            if (val.type != JsType::Number || val.number_val != 42) {
+                throw std::runtime_error("compiled class super.m() returned " + val.to_string());
+            }
+        }
+        std::cout << "bytecode_super_test: 5 parsed delete bodies + ordinary delete + super.x OP_GET_SUPER pass\n";
         return 0;
     } catch (const std::exception& error) {
         std::cerr << "bytecode_super_test: " << error.what() << '\n';

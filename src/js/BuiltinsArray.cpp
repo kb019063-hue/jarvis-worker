@@ -177,7 +177,15 @@ static bool as_array_index(const std::string& key, size_t& out) {
 /// symbols ("@@..."), internal slots ("%...") and the legacy "__name__"
 /// markers. `JsValue.cpp` has the same list; it is private to that file.
 static bool hidden_key(const std::string& key) {
-    if (key.size() >= 2 && key[0] == '@' && key[1] == '@') return true;
+    // Phase 1726: the registry decides a `@@` key, not the spelling — see
+    // `is_hidden_key` in JsValue.cpp.
+    if (key.size() >= 2 && key[0] == '@' && key[1] == '@') return js_is_symbol_key(key);
+    // is spelled: until Phase 1726 "begins with @@" stood in for the registry,
+    // which also hid a script's own property named `@@anything` from
+    // `Object.keys`, `JSON.stringify` and `for…in`. A script's string has no
+    // entry in the registry, so it enumerates like any other key.
+    JsValue ignored;
+    if (js_symbol_from_key(key, ignored)) return true;
     // `%` slots are in `JsObject::slots` (row 42), so `%` properties are ordinary.
     return key.size() >= 5 && key[0] == '_' && key[1] == '_' &&
            key[key.size() - 1] == '_' && key[key.size() - 2] == '_';
@@ -548,9 +556,9 @@ void create_data_property_or_throw(JsValue object, size_t index, const JsValue& 
     // cell's own storage, whatever the proxy wraps. A species constructor
     // that hands back `new Proxy(new Array(len), handler)` therefore sees
     // the trap at every place, in the standard's order
-    // (`splice/property-traps-order-with-species.js`): the engine used to
-    // read the proxy's target array and write its elements directly, so the
-    // trap never ran and the places landed as values over holes.
+    // (`splice/property-traps-order-with-species.js`), and a falsish trap
+    // refuses with the proxy's own sentence: the path runs with Throw on
+    // (Node v22.22.3's splice fill logs the trap and no descriptor consult).
     if (js_value_is_proxy(object)) {
         JsValue descriptor = JsValue::make_object();
         descriptor.set_property("value", value);
@@ -3318,7 +3326,6 @@ void install_array_builtins(JsIntrinsics& realm) {
     JsValue values_iterator = js_make_native("values", 0, make_array_iterator(Kind::Values));
     js_define_hidden(ap, "values", values_iterator);
     js_define_hidden(ap, kIteratorKey, values_iterator);
-    js_define_hidden(ap, "Symbol.iterator", values_iterator);
 
     // Array.prototype[@@unscopables] (§23.1.3.34): the names a `with (array)`
     // block must not resolve to the array, so a page written before these

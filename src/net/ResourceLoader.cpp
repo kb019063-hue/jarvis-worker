@@ -1,6 +1,8 @@
 #include "litebird/net/ResourceLoader.hpp"
+#include "litebird/net/ContentSecurityPolicy.hpp"
 #include "litebird/js/JsBuiltins.hpp"
 #include "litebird/js/StringUnicodeTables.hpp"
+#include "litebird/js/ServiceWorker.hpp"
 #include "litebird/js/Storage.hpp"
 #include "litebird/net/Brotli.hpp"
 #include "litebird/net/DataUrl.hpp"
@@ -276,11 +278,11 @@ int crl_anchor_preverify(int preverify_ok, void* store_ctx) {
     // The CRL family check_crl can raise: unable to get certificate CRL (3),
     // unable to decrypt CRL signature (5), CRL signature failure (8), CRL not
     // yet valid (11), CRL has expired (12), error in CRL next update field
-    // (13), certificate revoked (23), unable to get CRL issuer (33), key
-    // usage does not include CRL signing (35), different CRL scope (60), CRL
-    // path validation error (89).
+    // (13 in older OpenSSL, 16 in OpenSSL 3.0), certificate revoked (23),
+    // unable to get CRL issuer (33), key usage does not include CRL signing
+    // (35), different CRL scope (60), CRL path validation error (89).
     switch (error) {
-        case 3: case 5: case 8: case 11: case 12: case 13:
+        case 3: case 5: case 8: case 11: case 12: case 13: case 16:
         case 23: case 33: case 35: case 60: case 89:
             break;
         default:
@@ -1074,19 +1076,6 @@ double now_epoch_ms() {
     return std::chrono::duration<double, std::milli>(
         std::chrono::system_clock::now().time_since_epoch()
     ).count();
-}
-
-bool is_potentially_trustworthy_url(const Url& u) {
-    if (u.scheme == "https" || u.scheme == "data" || u.scheme == "file") return true;
-    if (u.scheme != "http") return false;
-    const std::string h = ascii_lower(u.host);
-    if (h == "localhost" || h == "[::1]") return true;
-    if (h.size() > 10 && h.substr(h.size() - 10) == ".localhost") return true;
-    in_addr v4{};
-    if (::inet_pton(AF_INET, h.c_str(), &v4) == 1) {
-        return (ntohl(v4.s_addr) >> 24) == 127u;
-    }
-    return false;
 }
 
 std::vector<std::string> split_http_comma_tokens(std::string_view text, bool lowercase) {
@@ -3838,6 +3827,25 @@ bool ResourceLoader::has_nosniff(const ResourceResponse& response) {
     return value == "nosniff";
 }
 
+
+// A response a service worker answered with (Phase 1516 (step 3)), in the
+// loader's terms: plain data in, the usual shape out.
+ResourceResponse sw_synthetic_response(const SWInterceptedResponse& sw,
+                                       const std::string& fallback_url) {
+    ResourceResponse resp;
+    resp.network_ok = true;
+    resp.success = sw.status >= 200 && sw.status < 400;
+    resp.status_code = sw.status;
+    resp.status_text = sw.status_text;
+    resp.headers = sw.headers;
+    for (const auto& [name, value] : sw.headers) resp.header_list.emplace_back(name, value);
+    const auto ct = sw.headers.find("content-type");
+    if (ct != sw.headers.end()) resp.content_type = ct->second;
+    resp.body = sw.body;
+    resp.url = sw.url.empty() ? fallback_url : sw.url;
+    return resp;
+}
+
 ResourceResponse ResourceLoader::load_for_page(
     const std::string& url,
     const ResourceRequestContext& context,
@@ -3865,6 +3873,14 @@ ResourceResponse ResourceLoader::load_for_page(
         denied.error_message = "Invalid request URL";
         return denied;
     }
+    if (context.csp && context.csp->upgrades_insecure_requests() &&
+        (target.scheme == "http" || target.scheme == "ws")) {
+        const std::string upgraded = context.csp->upgrade_insecure_url(target.href(true));
+        Url upgraded_target;
+        if (Url::parse(upgraded, nullptr, upgraded_target)) {
+            target = std::move(upgraded_target);
+        }
+    }
     const std::string address = target.href(true);
 
     // data: holds its own bytes and needs neither disk nor network.
@@ -3886,6 +3902,21 @@ ResourceResponse ResourceLoader::load_for_page(
         resp.headers["content-type"] = resp.content_type;
         resp.header_list.emplace_back("content-type", resp.content_type);
         return resp;
+    }
+
+    // A controlled client's request is asked of its service worker
+    // before the network (Phase 1516 (step 3)); a worker that does not answer
+    // lets the load proceed below.
+    {
+        const SWInterceptResult sw =
+            service_worker_intercept_fetch(context, address, method, headers, body);
+        if (sw.outcome == SWInterceptOutcome::Responded)
+            return sw_synthetic_response(sw.response, address);
+        if (sw.outcome == SWInterceptOutcome::Failed) {
+            ResourceResponse failed;
+            failed.error_message = "Network request failed";
+            return failed;
+        }
     }
 
     if (!have_document) {
@@ -3929,7 +3960,7 @@ ResourceResponse ResourceLoader::load_for_page(
         bool auth_prompt_attempted = false;
 
         for (int hop = 0; hop <= MaxRedirects; ++hop) {
-            if (https_document && !is_potentially_trustworthy_url(cur_url)) {
+            if (https_document && !url_is_potentially_trustworthy(cur_url)) {
                 denied.error_message =
                     "Blocked by mixed-content policy: insecure HTTP request from HTTPS document";
                 return denied;
@@ -4045,6 +4076,22 @@ ResourceResponse ResourceLoader::load_for_page(
                         denied.error_message = "Redirect to non-HTTP(S) scheme refused";
                         return denied;
                     }
+                    if (context.csp && context.csp->upgrades_insecure_requests() &&
+                        next_url.scheme == "http") {
+                        const std::string upgraded =
+                            context.csp->upgrade_insecure_url(next_url.href(true));
+                        Url upgraded_next;
+                        if (Url::parse(upgraded, nullptr, upgraded_next)) {
+                            next_url = std::move(upgraded_next);
+                        }
+                    }
+                    if (context.csp && !context.csp_directive.empty() &&
+                        !context.csp->allows_url(context.csp_directive, next_url.href(true),
+                                                 context.document_url)) {
+                        denied.error_message =
+                            "Refused redirect by Content-Security-Policy " + context.csp_directive;
+                        return denied;
+                    }
                     if (next_url.origin() != cur_url.origin()) {
                         effective_origin = "null";
                         tainted_cross_origin = true;
@@ -4096,6 +4143,17 @@ ResourceResponse ResourceLoader::load_navigation(const std::string& url,
             return load_for_page(address, context);
         }
         if (target.scheme == "http" || target.scheme == "https") {
+            // An active worker covering this navigation is asked first,
+            // and the new client is controlled by it from here on
+            // (Phase 1516 (step 3)).
+            const SWInterceptResult sw = service_worker_intercept_navigation(address);
+            if (sw.outcome == SWInterceptOutcome::Responded)
+                return sw_synthetic_response(sw.response, address);
+            if (sw.outcome == SWInterceptOutcome::Failed) {
+                ResourceResponse failed;
+                failed.error_message = "Network request failed";
+                return failed;
+            }
             return load_http(address, "GET", {}, "", referrer_url, referrer_policy);
         }
         if (target.scheme == "file") {

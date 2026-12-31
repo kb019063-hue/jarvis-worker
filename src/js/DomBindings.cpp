@@ -249,6 +249,15 @@ Realm& realm_for_node(const Node& node) {
     return current_realm();
 }
 
+bool document_is_detached_frame(const Document& document) {
+    Realm* realm = find_realm(document.browsing_realm_id());
+    if (!realm || !realm->alive || realm->document.get() != &document || !realm->window.is_object()) return false;
+    // The realm stands but is detached: `browsing_realm_of` is the one place
+    // that asks the retained realm's flag (Phase 1182), and it answers null
+    // for it and for no other realm whose window stands.
+    return browsing_realm_of(document) == nullptr;
+}
+
 void shutdown_realm(JsIntrinsics& intrinsics) {
     if (!intrinsics.dom_realm) return;
     Realm* realm = static_cast<Realm*>(intrinsics.dom_realm);

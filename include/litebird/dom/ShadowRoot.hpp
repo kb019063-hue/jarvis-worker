@@ -37,6 +37,18 @@ public:
     // Slot distribution helpers
     static std::vector<std::shared_ptr<Node>> assigned_nodes(const std::shared_ptr<Element>& slot_el);
     static std::vector<std::shared_ptr<Element>> assigned_elements(const std::shared_ptr<Element>& slot_el);
+    /// The slot a light node is assigned to -- the slot of its own name in the
+    /// shadow tree its parent hosts, else the default slot, else nothing
+    /// (DOM §4.2.2's "find a slot"). A closed tree distributes as an open one
+    /// does; only `Element.assignedSlot` hides it (Phase 1657).
+    static std::shared_ptr<Node> assigned_slot_of(const Node& node);
+    /// `node` retargeted into `root`'s tree: the host of the outermost shadow
+    /// tree between the two, which is what a page outside the tree is shown
+    /// (DOM §2.7). Nullptr when `node` is in no tree of `root` (Phase 1657).
+    static std::shared_ptr<Node> retargeted_into(std::shared_ptr<Node> node, const Node* root);
+    /// The tree `node` is in: the document, a shadow root, or the top of a
+    /// detached subtree.
+    static std::shared_ptr<Node> tree_of(const Node& node);
 
 protected:
     void dump_open(std::ostream& os, const std::string& indent, bool has_content) const override;

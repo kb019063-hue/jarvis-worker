@@ -202,13 +202,25 @@ std::optional<std::string> load_worker_script(
     std::string& error,
     std::string& loaded_url,
     ModuleScriptKind kind = ModuleScriptKind::JavaScript,
-    std::string* content_type_out = nullptr
+    std::string* content_type_out = nullptr,
+    const char* csp_directive = "worker-src"
 ) {
     // A worker script is a page-initiated load (Phase 33 local-file boundary
     // plus Phase 36 request modes: same-origin for a top-level classic worker,
     // CORS for module graph fetches, and no-cors for classic importScripts).
     ResourceRequestContext req_ctx = context;
     req_ctx.mode = mode;
+    if (req_ctx.csp && !req_ctx.csp->empty()) {
+        req_ctx.csp_directive = csp_directive;
+        const std::string base = !req_ctx.base_url.empty() ? req_ctx.base_url : req_ctx.document_url;
+        const std::string resolved = ResourceLoader::resolve_url(base, std::string(url_or_path));
+        const std::string target_url = resolved.empty() ? std::string(url_or_path) : resolved;
+        if (!req_ctx.csp->allows_url(csp_directive, target_url, req_ctx.document_url)) {
+            error = std::string("Refused to load worker script '") + target_url +
+                    "' because it violates the Content-Security-Policy directive '" + csp_directive + "'.";
+            return std::nullopt;
+        }
+    }
     auto resp = ResourceLoader::load_for_page(std::string(url_or_path), req_ctx);
     if (!resp.url.empty()) loaded_url = resp.url;
     if (resp.status_code > 0 && (resp.status_code < 200 || resp.status_code >= 300)) {
@@ -1341,7 +1353,8 @@ private:
                                          loaded_url,
                                          wants_json ? ModuleScriptKind::ModuleJson
                                                     : ModuleScriptKind::ModuleDefault,
-                                         &content_type);
+                                         &content_type,
+                                         "script-src-elem");
         if (!source) {
             m_failed_fetches.insert(requested_url);
             fetch_error_out = "NetworkError: Failed to load module '" + requested_url + "': " + error;
@@ -2311,7 +2324,7 @@ void ensure_atexit_registered() {
         // static table destructor runs.
         JsLexer warmup("var");
         (void)warmup.next_token();
-        (void)js_symbol_for_key("Symbol.iterator", "Symbol.iterator");
+        (void)js_symbol_for_key(kIteratorKey, "Symbol.iterator");
         (void)dom::find_interface("Event");
         std::atexit(&atexit_shutdown_workers);
     });
@@ -2975,6 +2988,7 @@ void WorkerObject::worker_thread_main(std::string script_source) {
     self_obj.set_property("ErrorEvent", env->get("ErrorEvent"));
     self_obj.set_property("CloseEvent", env->get("CloseEvent"));
     self_obj.set_property("PromiseRejectionEvent", env->get("PromiseRejectionEvent"));
+    self_obj.set_property("RTCDataChannel", env->get("RTCDataChannel"));
     self_obj.set_property("onmessage", JsValue::make_null());
     self_obj.set_property("onerror", JsValue::make_null());
 
@@ -3111,7 +3125,9 @@ void WorkerObject::worker_thread_main(std::string script_source) {
                     std::string err;
                     std::string loaded_url;
                     auto imported = load_worker_script(url, worker_context, RequestMode::NoCors,
-                                                       err, loaded_url);
+                                                       err, loaded_url,
+                                                       ModuleScriptKind::JavaScript, nullptr,
+                                                       "script-src-elem");
                     if (!imported) {
                         js_throw_error(JsErrorKind::Error,
                                        "NetworkError: Failed to execute 'importScripts' on 'WorkerGlobalScope': " + err);

@@ -1,6 +1,9 @@
-# web-platform-tests/wpt at d4717eda0cb87a9e36c0e15b11f0f43f266321f3 (d4717eda0cb87a9e36c0e15b11f0f43f266321f3):
+# web-platform-tests/wpt at d4717eda0cb87a9e36c0e15b11f0f43f266321f3:
 # the Git blob id of each file copied here, as that commit has it.
 # tools/reftests/run_reftests.py checks every file against this before it runs,
+# and says how old the copy is: `# pin:` below is read by it, and README.md
+# says what an age means and what to do about one.
+# pin: d4717eda0cb87a9e36c0e15b11f0f43f266321f3 2026-12-03
 # so a vendored test cannot be edited into passing. tools/reftests/vendor.py wrote it.
 009347c1af72a295656b0f6a16e8fea94d789744  css-color/lch-007.html
 00bbc6249dd0a72c9e274369d7bfe6a837bbfe76  css-color/predefined-008.html

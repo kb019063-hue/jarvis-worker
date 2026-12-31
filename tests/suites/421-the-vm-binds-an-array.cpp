@@ -17,7 +17,7 @@ TEST(the_bytecode_vm_binds_an_array_pattern) {
     // string iteration and rest
     agree("var [a,...b]='abc'; String(a+'/'+b.length+'/'+b)", "a/2/b,c");
     // lazy protocol, receiver, and close
-    agree("var src={}; var n=0; src['@@iterator']=function(){return {n:40,next:function(){n++;this.n++;return {value:this.n,done:false};},return:function(){n+=10;return {};}}}; var [a,b]=src; String(a+','+b+'/'+n)", "41,42/12");
+    agree("var src={}; var n=0; src[Symbol.iterator]=function(){return {n:40,next:function(){n++;this.n++;return {value:this.n,done:false};},return:function(){n+=10;return {};}}}; var [a,b]=src; String(a+','+b+'/'+n)", "41,42/12");
     // function var does not overwrite global
     agree("var a=42; function f(){var [a]=[1]; return a;} String(f()+'/'+a)", "1/42");
     // parameter redeclaration
@@ -29,9 +29,13 @@ TEST(the_bytecode_vm_binds_an_array_pattern) {
     // defaults observe earlier bindings
     agree("var [a=3,b=a+2]=[]; String(a+','+b)", "3,5");
     // rest drains the iterator
-    agree("var n=0; var src={}; src['@@iterator']=function(){return {next:function(){n++;return {value:n,done:n>3};}}}; var [a,...b]=src; String(a+'/'+b+'/'+n)", "1/2,3/4");
+    agree("var n=0; var src={}; src[Symbol.iterator]=function(){return {next:function(){n++;return {value:n,done:n>3};}}}; var [a,...b]=src; String(a+'/'+b+'/'+n)", "1/2,3/4");
     // array iterator override
-    agree("var a=[1,2]; a['@@iterator']=function(){return {next:function(){return {value:9,done:false};}}}; var [x]=a; String(x)", "9");
+    // Phase 1726: this was written with `a['@@iterator']`, the *string*, which
+    // used to be the symbol's key. A string is a string since then, so the
+    // string no longer shadows anything and `[x]` is 1 (Node v22.22.3's
+    // answer); the symbol below is the one that overrides, and it does.
+    agree("var a=[1,2]; a['@@iterator']=function(){return {next:function(){return {value:9,done:false};}}}; var [x]=a; String(x)", "1");
     // The actual symbol key, not its printable description.
     agree("var a=[1,2]; a[Symbol.iterator]=function(){return {next:function(){return {value:9,done:false};}}}; var [x]=a; String(x)", "9");
     // function lexical scope
@@ -64,10 +68,10 @@ TEST(the_bytecode_vm_binds_an_array_pattern) {
             assert(trace == expected);
         }
     };
-    abrupt("var s={}; s['@@iterator']=function(){return {next:function(){record('n');return {value:undefined,done:false};},return:function(){record('r');return {};}}}; var [a=Object.create(42)]=s", "nr");
-    abrupt("var s={}; s['@@iterator']=function(){return {next:function(){record('n');return Object.create(42);},return:function(){record('r');return {};}}}; var [a]=s", "n");
-    abrupt("var s={}; s['@@iterator']=function(){return {next:function(){return {value:1,done:false};},return:function(){record('r');return 1;}}}; var [a]=s", "r");
+    abrupt("var s={}; s[Symbol.iterator]=function(){return {next:function(){record('n');return {value:undefined,done:false};},return:function(){record('r');return {};}}}; var [a=Object.create(42)]=s", "nr");
+    abrupt("var s={}; s[Symbol.iterator]=function(){return {next:function(){record('n');return Object.create(42);},return:function(){record('r');return {};}}}; var [a]=s", "n");
+    abrupt("var s={}; s[Symbol.iterator]=function(){return {next:function(){return {value:1,done:false};},return:function(){record('r');return 1;}}}; var [a]=s", "r");
     // An inner next failure does not close the inner cursor, but the outer
     // binding is abrupt and must still close its own cursor.
-    abrupt("var i={}; i['@@iterator']=function(){return {next:function(){record('n');return Object.create(42);},return:function(){record('i');return {};}}}; var o={}; o['@@iterator']=function(){return {next:function(){return {value:i,done:false};},return:function(){record('o');return {};}}}; var [[a]]=o", "no");
+    abrupt("var i={}; i[Symbol.iterator]=function(){return {next:function(){record('n');return Object.create(42);},return:function(){record('i');return {};}}}; var o={}; o[Symbol.iterator]=function(){return {next:function(){return {value:i,done:false};},return:function(){record('o');return {};}}}; var [[a]]=o", "no");
 }

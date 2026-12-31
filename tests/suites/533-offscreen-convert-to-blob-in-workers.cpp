@@ -57,8 +57,9 @@ TEST(offscreen_canvas_convert_to_blob_uses_promises_in_classic_and_module_worker
             });
             var badType = canvas.convertToBlob({type: 'image/jpeg'}).then(function(b) { return b.type; });
             var badSize = rejectedName(new OffscreenCanvas(0, 2).convertToBlob());
+            var noContext = rejectedName(new OffscreenCanvas(3, 2).convertToBlob());
 
-            Promise.all([good, badType, badSize]).then(function (answers) {
+            Promise.all([good, badType, badSize, noContext]).then(function (answers) {
                 postMessage('promise=' + convertedIsPromise + '|' + answers.join('|'));
             }, function (error) {
                 postMessage('unexpected=' + error.name + ':' + error.message);
@@ -69,7 +70,7 @@ TEST(offscreen_canvas_convert_to_blob_uses_promises_in_classic_and_module_worker
 
         const std::string expected =
             "promise=true|blob=image/png,true,true,137,80,78,71,13,10,26,10,3x2|"
-            "image/png|IndexSizeError";
+            "image/png|IndexSizeError|InvalidStateError";
 
         const auto run_worker = [&](const std::string& kind, const std::string& options) {
             js.eval(

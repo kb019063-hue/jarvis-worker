@@ -1,0 +1,35 @@
+<!doctype html><meta charset="utf-8"><style>html{font-size:40px;font-family:serif;line-height:50px}body{margin:0;background:white;font-family:monospace;font-size:20px;line-height:30px}canvas{display:block}</style><canvas id="c" width="800" height="600"></canvas><script>
+var out=document.getElementById('c').getContext('2d');out.fillStyle='white';out.fillRect(0,0,800,600);
+// paint reads the resolved size and (for integer sizes) a measured width
+// back as black bars: x is offscreen (fixed references), detached
+// (surrogate font), or the connected page canvas (body 20px monospace,
+// root 40px serif). Root-relative bars run only where the root is the
+// live one (connected) or fixed (offscreen): a detached canvas created
+// while this script is still parsing resolves them differently again.
+function paint(x,y0,connected){
+ x.fillStyle='white';x.fillRect(0,y0,800,200);x.fillStyle='#000000';
+ x.font='20px serif';x.fillRect(0,y0,10,10);
+ try{x.font={[Symbol.toPrimitive]:function(){x.fillRect(500,y0,60,60);return {};}};}catch(e){}
+ var row=y0+62;
+ function bar(v,measure){
+   x.font=v;
+   if(measure) x.fillRect(0,row,x.measureText('WWWW').width,10);
+   x.fillRect(250,row,parseFloat(x.font),10);
+   row+=11;
+ }
+ bar('10vw serif',true);
+ bar('calc(1ch + 1ex) serif',false);
+ bar('1ch serif',false);
+ bar('calc(100%) monospace',false);
+ bar(connected ? '1rem serif' : '1em serif',true);
+ bar(connected ? '1rlh serif' : '1lh serif',true);
+ bar('calc(2 * 10px + 1em) serif',true);
+ bar('min(50%, 30px) monospace',true);
+ bar('italic 1ex serif',false);
+ bar('calc(50%) monospace',false);
+ if(connected){ bar('1rch serif',false); }
+}
+var b=new OffscreenCanvas(800,200),x=b.getContext('2d');paint(x,0,false);out.putImageData(x.getImageData(0,0,800,200),0,0);
+var a=document.createElement('canvas');a.width=800;a.height=200;paint(a.getContext('2d'),0,false);out.drawImage(a,0,200);
+paint(out,400,true);
+</script>

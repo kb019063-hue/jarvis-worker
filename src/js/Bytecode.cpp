@@ -67,11 +67,26 @@ size_t Chunk::disassemble_instruction(std::ostream& os, size_t offset) const {
         case OpCode::OpGetGlobal:
         case OpCode::OpGetGlobalChecked:
         case OpCode::OpSetGlobal:
+        case OpCode::OpInitConstGlobal:
+        case OpCode::OpDeleteGlobal:
         case OpCode::OpGetProperty:
-        case OpCode::OpSetProperty: {
+        case OpCode::OpSetProperty:
+        case OpCode::OpDeleteProperty:
+        case OpCode::OpThrowTypeError: {
             uint8_t const_idx = code[offset + 1];
             os << " '" << terminal_safe(js_output_text(constants[const_idx].to_string()))
                << "' (idx=" << (int)const_idx << ")\n";
+            return offset + 2;
+        }
+        case OpCode::OpSetLiteralSlot: {
+            uint8_t slot = code[offset + 1];
+            uint8_t tag = code[offset + 2];
+            os << " slot=" << (int)slot << " tag=" << (int)tag << "\n";
+            return offset + 3;
+        }
+        case OpCode::OpObjectDefineAccessor: {
+            uint8_t is_setter = code[offset + 1];
+            os << (is_setter ? " set\n" : " get\n");
             return offset + 2;
         }
         case OpCode::OpGetLocal:
@@ -104,7 +119,9 @@ size_t Chunk::disassemble_instruction(std::ostream& os, size_t offset) const {
             os << " -> " << (offset + 3 - jump) << "\n";
             return offset + 3;
         }
-        case OpCode::OpCall: {
+        case OpCode::OpCall:
+        case OpCode::OpCallMethod:
+        case OpCode::OpConstruct: {
             uint8_t arg_count = code[offset + 1];
             os << " args=" << (int)arg_count << "\n";
             return offset + 2;
@@ -152,6 +169,77 @@ size_t Chunk::disassemble_instruction(std::ostream& os, size_t offset) const {
             uint8_t slot = code[offset + 1];
             os << " from_slot=" << (int)slot << "\n";
             return offset + 2;
+        }
+        case OpCode::OpGetArg: {
+            uint8_t args_slot = code[offset + 1];
+            uint8_t arg_index = code[offset + 2];
+            os << " args_slot=" << (int)args_slot << " index=" << (int)arg_index << "\n";
+            return offset + 3;
+        }
+        case OpCode::OpBuildRest: {
+            uint8_t args_slot = code[offset + 1];
+            uint8_t start_index = code[offset + 2];
+            os << " args_slot=" << (int)args_slot << " start=" << (int)start_index << "\n";
+            return offset + 3;
+        }
+        case OpCode::OpCreateArguments: {
+            uint8_t args_slot = code[offset + 1];
+            uint8_t flags = code[offset + 2];
+            uint8_t map_count = code[offset + 3];
+            os << " args_slot=" << (int)args_slot << " flags=" << (int)flags
+               << " map_count=" << (int)map_count << "\n";
+            return offset + 4 + map_count;
+        }
+        case OpCode::OpGetSuper: {
+            uint8_t flags = code[offset + 1];
+            os << " flags=" << (int)flags;
+            if (flags & 2) {
+                uint8_t idx = code[offset + 2];
+                os << " prop=" << (int)idx;
+                os << "\n";
+                return offset + 3;
+            }
+            os << "\n";
+            return offset + 2;
+        }
+        case OpCode::OpInitClassFields: {
+            uint8_t slot = code[offset + 1];
+            os << " this_slot=" << (int)slot << "\n";
+            return offset + 2;
+        }
+        case OpCode::OpSuperSetRef:
+        case OpCode::OpStorePackedSuper:
+        case OpCode::OpClassBuild: {
+            uint8_t flags = code[offset + 1];
+            os << " flags=" << (int)flags << "\n";
+            return offset + 2;
+        }
+        case OpCode::OpSuperCall: {
+            uint8_t b0 = code[offset + 1], b1 = code[offset + 2], b2 = code[offset + 3];
+            uint8_t b3 = code[offset + 4], argc = code[offset + 5];
+            os << " state=(" << (int)b0 << "," << (int)b1 << ") this=(" << (int)b2 << "," << (int)b3
+               << ") argc=" << (int)argc << "\n";
+            return offset + 6;
+        }
+        case OpCode::OpNewPrivateName:
+        case OpCode::OpCheckPrivateBase:
+        case OpCode::OpGetPrivate:
+        case OpCode::OpGetPrivateRef:
+        case OpCode::OpStorePackedPrivate:
+        case OpCode::OpHasPrivate: {
+            uint8_t idx = code[offset + 1];
+            os << " name_idx=" << (int)idx << "\n";
+            return offset + 2;
+        }
+        case OpCode::OpSetPrivate:
+        case OpCode::OpClassDefineMethod:
+        case OpCode::OpClassAddInstanceField:
+        case OpCode::OpClassSetName:
+        case OpCode::OpClassDefineStaticField: {
+            uint8_t flags = code[offset + 1];
+            uint8_t idx = code[offset + 2];
+            os << " flags=" << (int)flags << " const=" << (int)idx << "\n";
+            return offset + 3;
         }
         default:
             os << "\n";

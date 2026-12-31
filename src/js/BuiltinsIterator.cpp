@@ -5,6 +5,7 @@
 
 #include "litebird/js/JsBuiltins.hpp"
 #include "litebird/js/Heap.hpp"
+#include "litebird/js/Promise.hpp"
 #include <cmath>
 #include <limits>
 #include <memory>
@@ -878,11 +879,8 @@ void install_iterator_builtins(JsIntrinsics& realm) {
     JsObject* ip = realm.iterator_proto;
 
     // %IteratorPrototype%[@@iterator] ( ) (§27.1.2.1): name must be "[Symbol.iterator]".
-    // Keep the legacy "Symbol.iterator" string alias pointing to the same function
-    // so both key lookups share one identity.
     JsValue self_iter_fn = js_make_method("[Symbol.iterator]", 0, [](Args) { return self(); });
     js_define_hidden(ip, kIteratorKey, self_iter_fn);
-    js_define_hidden(ip, "Symbol.iterator", self_iter_fn);
 
     // %IteratorPrototype%[@@dispose] ( ): explicit resource management —
     // RequireObjectCoercible(this), then GetMethod("return") and a call
@@ -905,6 +903,46 @@ void install_iterator_builtins(JsIntrinsics& realm) {
         return JsValue::make_undefined();
     });
     js_define_hidden(ip, "@@dispose", dispose_fn);
+
+    // %AsyncIteratorPrototype%[@@asyncDispose] ( ): the async twin. Every
+    // abrupt completion — the `return` getter, a missing or non-callable
+    // `return`, the call itself, a rejected result — rejects the returned
+    // promise with the original reason instead of throwing (the standard's
+    // IfAbruptRejectPromise steps); with no `return` it fulfils undefined,
+    // and otherwise the call happens synchronously inside the method and
+    // its result is awaited with the value discarded, as @@dispose
+    // discards it synchronously. Chromium 158 answers every case here the
+    // same way (Phase 1592).
+    JsValue async_dispose_fn = js_make_method("[Symbol.asyncDispose]", 0, [](Args) {
+        JsValue obj = self();
+        JsValue result;
+        bool have_result = false;
+        JsValue thrown;
+        const bool proceeded = js_capture_throw([&] {
+            JsValue receiver = js_to_object(obj);
+            JsValue ret = receiver.get_property("return");
+            if (!ret.is_nullish()) {
+                if (!ret.is_function()) {
+                    js_throw_type_error("Iterator 'return' is not a function");
+                }
+                result = ret.call_with_this(receiver, {});
+                have_result = true;
+            }
+        }, thrown);
+        if (!proceeded) return Promise::make_rejected(thrown);
+        if (!have_result) return Promise::make_resolved(JsValue::make_undefined());
+        const JsValue* promise_ctor = JsIntrinsics::get().find_global("Promise");
+        JsValue adopted = promise_ctor
+                              ? Promise::resolve_from(*promise_ctor, result)
+                              : Promise::make_resolved(result);
+        JsValue discard = js_make_native("", 1, [](Args) { return JsValue::make_undefined(); });
+        discard.function_cell()->not_constructor = true;
+        JsValue then_method = adopted.get_property("then");
+        return then_method.call_with_this(adopted, {discard});
+    });
+    if (JsObject* aip = realm.async_iterator_proto) {
+        js_define_hidden(aip, "@@asyncDispose", async_dispose_fn);
+    }
 
     // ---- Iterator constructor (§27.1.1.1) ---------------------------------
     JsValue iterator_ctor = js_make_native("Iterator", 0, [](Args) {
@@ -1150,7 +1188,20 @@ void install_iterator_builtins(JsIntrinsics& realm) {
         std::vector<IteratorRecord> joints;
         std::vector<std::string> keys;
         for (const std::string& key : zipkeyed_key_snapshot(iterables)) {
-            if (!joint_key_enumerable_now(iterables, key)) continue;
+            // Step 12's IfAbruptCloseIterators covers the descriptor read
+            // too: an abrupt [[GetOwnProperty]] (a Proxy trap that throws)
+            // closes the iterators opened so far, in reverse order, before
+            // the error travels on — like the value read and the opening
+            // below already do.
+            bool enumerable_now = false;
+            try {
+                enumerable_now = joint_key_enumerable_now(iterables, key);
+            } catch (const std::exception& ex) {
+                if (js_is_internal_unwind(ex)) throw;
+                close_joints_throw(joints, std::vector<char>(joints.size(), 0));
+                throw;
+            }
+            if (!enumerable_now) continue;
             JsValue element;
             try {
                 element = iterables.get_property(key);

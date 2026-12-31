@@ -2,16 +2,24 @@
 // tests/wasm-spec/core.json.gz. Needed only to renew that file; running it
 // needs nothing but the binary (tools/conformance/run_wasm_spec.py).
 //
-//   node wasm_spec_convert.mjs WABT_DIR SPEC_CORE_DIR OUT.json.gz
+//   node wasm_spec_convert.mjs WABT_DIR SPEC_CORE_DIR OUT.json.gz [FEATURES]
 //
 // WABT_DIR is an unpacked `wabt` npm package: it assembles the module texts.
 // This file splits the scripts into commands and turns constants into bits.
+//
+// FEATURES is a comma-separated list of the proposal features wabt must allow
+// while it assembles, for a suite that is a proposal's own (the core suite needs
+// none and keeps `simd` off): `tail_call` turns on `return_call` and
+// `return_call_indirect`, which is how tests/wasm-spec/tail-call.json.gz was
+// made.
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { gzipSync } from "node:zlib";
 import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
 
-const [wabtDir, coreDir, outFile] = process.argv.slice(2);
+const [wabtDir, coreDir, outFile, featureList] = process.argv.slice(2);
+const features = { simd: false };
+for (const name of (featureList || "").split(",").filter(Boolean)) features[name] = true;
 const wabt = await createRequire(import.meta.url)(resolve(wabtDir, "index.js"))();
 
 // A node is a string (atom), {s: Buffer} (string) or {l: [...], line, a, b}.
@@ -69,7 +77,7 @@ function read(src) {
 
 function assemble(text) {
     // One character for each UTF-8 byte: wabt.js keeps only the low byte of each.
-    const module = wabt.parseWat("x.wat", Buffer.from(text).toString("latin1"), { simd: false });
+    const module = wabt.parseWat("x.wat", Buffer.from(text).toString("latin1"), features);
     try { return Buffer.from(module.toBinary({}).buffer); } finally { module.destroy(); }
 }
 

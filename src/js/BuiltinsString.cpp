@@ -1892,9 +1892,6 @@ void install_string_builtins(JsIntrinsics& realm) {
         auto& e1 = sp->properties.entry(kIteratorKey);
         e1.second = iter_fn;
         e1.flags = PropertyMap::Hidden;
-        auto& e2 = sp->properties.entry("Symbol.iterator");
-        e2.second = std::move(iter_fn);
-        e2.flags = PropertyMap::Hidden;
     }
 
     // ---- URI globals ------------------------------------------------------

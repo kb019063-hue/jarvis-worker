@@ -311,6 +311,13 @@ struct ArrayBufferData {
     /// A WebAssembly memory works on these bytes ([[ArrayBufferDetachKey]] is
     /// not undefined): only the memory detaches the buffer.
     bool external{false};
+    /// A resizable external buffer grows its WebAssembly memory through this
+    /// hook instead of resizing the vector behind the memory's back.
+    ExternalBufferResize external_resize{nullptr};
+    void* external_resize_context{nullptr};
+    /// The owner that keeps an external memory (or its instance) alive while
+    /// this buffer is reachable. The hook's context is owned by that object.
+    JsObject* external_owner{nullptr};
     /// The one script object for these bytes, once one has been made: a buffer
     /// and the `buffer` of a view of it are the same object, as they are in a
     /// browser. Marked by every view that can still reach it, so the cell
@@ -619,6 +626,7 @@ public:
 
     void trace(Heap& heap) override {
         if (m_data->owner_object) heap.mark_object(m_data->owner_object);
+        if (m_data->external_owner) heap.mark_object(m_data->external_owner);
     }
 
     bool get(JsObject* self, const std::string& name, JsValue& out) override {
@@ -790,7 +798,7 @@ std::shared_ptr<TypedArrayData> make_view_data(std::shared_ptr<ArrayBufferData> 
 }
 
 ElementType registered_type(const JsValue& constructor, ElementType fallback) {
-    JsValue marker = constructor.get_property("@@typedarray-kind");
+    JsValue marker = constructor.get_property("__typedarray_kind__");
     if (marker.type != JsType::Number) return fallback;
     const int kind = static_cast<int>(marker.number_val);
     if (kind < 0 || kind >= kElementTypeCount) return fallback;
@@ -1584,6 +1592,12 @@ void install_array_buffer(JsIntrinsics& intrinsics, JsEnvironment& global) {
             js_throw_type_error("ArrayBuffer.prototype.resize: the buffer is immutable");
         if (new_byte_length > buffer->max_byte_length)
             js_throw_range_error("ArrayBuffer.prototype.resize: newByteLength exceeds maxByteLength");
+        if (buffer->external) {
+            if (!buffer->external_resize)
+                js_throw_type_error("ArrayBuffer.prototype.resize: the external buffer cannot be resized");
+            buffer->external_resize(buffer->external_resize_context, new_byte_length);
+            return JsValue::make_undefined();
+        }
         buffer->bytes.resize(new_byte_length, 0);
         return JsValue::make_undefined();
     });
@@ -2054,7 +2068,7 @@ void install_typed_array_prototype(JsIntrinsics& intrinsics, JsEnvironment& glob
     // constructors are ordinary objects whose prototype is this function. The
     // name `TypedArray` is not a global, so it is installed under an internal
     // key the interpreter's realm knows.
-    constructor.set_property("@@typedarray-base", JsValue::make_boolean(true));
+    constructor.set_property("__typedarray_base__", JsValue::make_boolean(true));
     constructor.define_property("prototype", proto_value, 0);
     js_define_hidden(proto, "constructor", constructor);
 
@@ -2083,7 +2097,7 @@ void install_typed_array_prototype(JsIntrinsics& intrinsics, JsEnvironment& glob
     // every concrete constructor inherits them, which is what makes
     // `Int8Array.from === Uint8Array.from` true and `TypedArray.from` exist at
     // all. Their receiver is the constructor, and the receiver's
-    // `@@typedarray-kind` is what decides the view — see typed_array_from_impl.
+    // `__typedarray_kind__` is what decides the view — see typed_array_from_impl.
     // `define_property` is the interface that works on a native function with
     // no heap cell yet: the cell is made at the end of this function, and a
     // `js_define_hidden` here would write through a null `object_val`.
@@ -2911,7 +2925,7 @@ void install_typed_array_prototype(JsIntrinsics& intrinsics, JsEnvironment& glob
         return make_iterator(view, 1);
     });
     js_define_hidden(proto, "values", values_iterator);
-    js_define_hidden(proto, "@@iterator", values_iterator);
+    js_define_hidden(proto, kIteratorKey, values_iterator);
     js_define_method(proto, "entries", 0, [](Args) {
         JsValue view = JsValue::current_this();
         require_view(view, "TypedArray.prototype.entries");
@@ -3167,9 +3181,9 @@ void install_one(JsEnvironment& global, ElementType type) {
             cell->prototype = realm().typed_array_ctor_cell;
     }
     realm().ctor_cells[index] = constructor.as_prototype();
-    // `@@typedarray-kind` is how a subclass's `new.target` finds its element
+    // `__typedarray_kind__` is how a subclass's `new.target` finds its element
     // type: `class L extends Int16Array {}` makes an Int16Array view.
-    constructor.define_property("@@typedarray-kind", JsValue::make_number(index), 0);
+    constructor.define_property("__typedarray_kind__", JsValue::make_number(index), 0);
     constructor.define_property("prototype", proto_value, 0);
     constructor.define_property("BYTES_PER_ELEMENT", JsValue::make_number(element_size(type)), 0);
     js_define_hidden(proto, "constructor", constructor);
@@ -3188,7 +3202,15 @@ void install_one(JsEnvironment& global, ElementType type) {
             return JsValue::make_string(out);
         });
         js_define_method(proto, "toBase64", 0, [](Args args) {
-            auto data = require_view(JsValue::current_this(), "Uint8Array.prototype.toBase64");
+            // ValidateUint8Array here checks the slot and the element type
+            // only: the detached check is a later step, after the options
+            // are read and validated (§23.2.3.34). require_view would throw
+            // it first -- an alphabet getter on a detached receiver must
+            // still fire, and an invalid alphabet must report itself, not
+            // the detachment (Phase 1666; setFromBase64 keeps require_view,
+            // whose early check Chromium 158 agrees with).
+            auto data = view_of(JsValue::current_this());
+            if (!data) js_throw_type_error("Uint8Array.prototype.toBase64: receiver is not a typed array");
             if (data->type != ElementType::Uint8) js_throw_type_error("Uint8Array.prototype.toBase64: receiver is not a Uint8Array");
             JsValue opts_val = args.size() >= 1 ? args[0] : JsValue::make_undefined();
             JsValue opts = get_options_object(opts_val);
@@ -3548,11 +3570,19 @@ bool array_buffer_transfer(const JsValue& value, JsValue& out) {
     return true;
 }
 
-JsValue array_buffer_over_external(std::shared_ptr<std::vector<std::uint8_t>>& bytes) {
+JsValue array_buffer_over_external(std::shared_ptr<std::vector<std::uint8_t>>& bytes, bool resizable,
+                                   std::size_t max_byte_length, ExternalBufferResize resize,
+                                   void* resize_context, JsObject* external_owner) {
     auto data = std::make_shared<ArrayBufferData>();
     data->bytes = std::move(*bytes);
-    data->max_byte_length = data->bytes.size();
+    data->resizable = resizable;
+    data->max_byte_length = resizable ? max_byte_length : data->bytes.size();
+    if (resizable && data->max_byte_length < data->bytes.size())
+        js_throw_range_error("ArrayBuffer: maximum is below its byte length");
     data->external = true;
+    data->external_resize = resize;
+    data->external_resize_context = resize_context;
+    data->external_owner = external_owner;
     bytes = std::shared_ptr<std::vector<std::uint8_t>>(data, &data->bytes);
     return make_buffer_object(data);
 }
@@ -3563,7 +3593,15 @@ void array_buffer_release_external(const JsValue& buffer, std::shared_ptr<std::v
     bytes = std::make_shared<std::vector<std::uint8_t>>(std::move(data->bytes));
     data->bytes.clear();
     data->max_byte_length = 0;
+    data->external_resize = nullptr;
+    data->external_resize_context = nullptr;
+    data->external_owner = nullptr;
     data->detached = true;
+}
+
+bool array_buffer_is_resizable(const JsValue& value) {
+    const auto data = buffer_of(value);
+    return data && data->resizable;
 }
 
 JsValue bigint_from_raw64(std::uint64_t raw, bool is_signed) { return raw_to_bigint_js(raw, is_signed); }

@@ -103,6 +103,20 @@ struct ResourceRequestContext {
     /// Snapshot of the loading document's Content-Security-Policy for
     /// enforcing `connect-src` in `fetch()` (empty = no CSP enforced).
     std::shared_ptr<const ContentSecurityPolicy> csp;
+    /// Optional CSP directive (e.g. `"connect-src"`, `"worker-src"`) to
+    /// re-check on every HTTP redirect hop inside `ResourceLoader::load_for_page`.
+    std::string csp_directive;
+    /// A service worker must not be asked about this request: the fetch
+    /// that registration (and later, update) makes for the worker script
+    /// itself. Page fetches leave it false.
+    bool bypass_service_worker{false};
+    /// Answered by the host when it can say whether the document this
+    /// request was made from is still one the window's tree holds. Empty
+    /// means "no document behind this request" (a worker's, a test's), and
+    /// nothing is refused. `fetch()` asks it twice: before the request goes
+    /// out and before its answer is handed to the page, because a frame can
+    /// leave the tree while a request is in flight (Phase 1759).
+    std::function<bool()> document_still_active;
 };
 
 class ResourceLoader {

@@ -53,6 +53,8 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import pin  # noqa: E402  the shared gate, so a check here and a check in CI cannot drift
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "ci"))
+import ghjson  # the one GitHub JSON reader: tools/ci/ghjson.py
 
 # Pinned: the commit the files are read at, so a later `--check` and the
 # manifest mean something. Move it on purpose, never by accident — the ledger
@@ -87,7 +89,7 @@ def gh(path: str) -> object:
     ran = subprocess.run(["gh", "api", path], capture_output=True, text=True)
     if ran.returncode != 0:
         raise RuntimeError(f"gh api {path}: {ran.stderr.strip()[:200]}")
-    return json.loads(ran.stdout)
+    return ghjson.loads(ran.stdout)
 
 
 def fetch_bytes(api_path: str) -> bytes | None:
@@ -305,6 +307,9 @@ def main() -> int:
         # gate tools/reftests/run_reftests.py runs before it renders anything.
         problems, checked, sha = pin.check(os.path.abspath(args.dest))
         print(f"{WPT_REPO} at {sha} (from MANIFEST.txt, not from a request)")
+        said, _failed = pin.pin_age_say(pin.read_pin_head(os.path.abspath(args.dest)), 0)
+        for line in said:
+            print(f"  {line}")
         print(f"  {len(checked)} files match the blob ids the manifest lists")
         for problem in problems[:10]:
             print(f"  {problem}")
@@ -319,7 +324,12 @@ def main() -> int:
             print(f"  missing: {name}")
         return 1 if (problems or absent) else 0
 
-    sha = gh(f"repos/{WPT_REPO}/commits/{args.ref}")["sha"]
+    commit = gh(f"repos/{WPT_REPO}/commits/{args.ref}")
+    sha = commit["sha"]
+    # The day that commit is, from the same answer that resolved the ref:
+    # the manifest's head carries it (`# pin:`), so a run can say how old
+    # the copy is and not only that it is unedited (Phase 1357).
+    pin_date = commit.get("commit", {}).get("committer", {}).get("date", "")[:10]
     print(f"{WPT_REPO} at {sha}")
     all_manifest: list[tuple[str, str]] = []
     os.makedirs(args.dest, exist_ok=True)
@@ -330,9 +340,13 @@ def main() -> int:
         print(f"  {set_name}: {report['tests']} reftests, {report['files']} files, into {report['out']}")
 
     with open(os.path.join(args.dest, "MANIFEST.txt"), "w", encoding="utf-8") as handle:
-        handle.write(f"# {WPT_REPO} at {sha} ({args.ref}):\n")
+        handle.write(f"# {WPT_REPO} at {sha}:\n")
         handle.write("# the Git blob id of each file copied here, as that commit has it.\n")
         handle.write("# tools/reftests/run_reftests.py checks every file against this before it runs,\n")
+        handle.write("# and says how old the copy is: `# pin:` below is read by it, and README.md\n")
+        handle.write("# says what an age means and what to do about one.\n")
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2}", pin_date):
+            handle.write(f"# pin: {sha} {pin_date}\n")
         handle.write("# so a vendored test cannot be edited into passing. tools/reftests/vendor.py wrote it.\n")
         for blob, name in sorted(all_manifest):
             handle.write(f"{blob}  {name}\n")

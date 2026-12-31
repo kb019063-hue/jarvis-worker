@@ -1,14 +1,12 @@
-# web-platform-tests/wpt at f2b7b7add021b5f40e30c65dd348135058996249:
+# web-platform-tests/wpt at 9af3c02fff5c848c059e5377c911b5480f4da2b1:
 # the Git blob id of each file copied here, as that commit has it.
 # tools/conformance/run_wpt.py checks every file against this before it runs,
 # and says how old the copy is: `# pin:` and `# later:` below are read by it,
 # and README.md says what an age means and what to do about one.
-# pin: f2b7b7add021b5f40e30c65dd348135058996249 2026-11-14
-# Two files are later than the pin, because the standard changed under it
-# (Phase 1357): the copy of 13 November held the engine to a rule the Encoding
-# Standard had already dropped.
-# later: encoding/textdecoder-mistakes.any.js f0045110fe 2026-11-20
-# later: encoding/textdecoder-fatal-streaming.any.js f0045110fe 2026-11-20
+# pin: 9af3c02fff5c848c059e5377c911b5480f4da2b1 2026-12-28
+# Phase 1492 moved this pin for the first time since the copy of 14 November. Every
+# file here is the blob this commit has, and the two that Phase 1357 had taken ahead of
+# the old pin are at it, so the manifest records no exception for any file.
 39c46d03ac2988226f949ee7ab3c7347d5481bd8  LICENSE.md
 e69de29bb2d1d6434b8b29ae775ad8c2e48c5391  common/blank.html
 dba6945f4baf55d6f3ecdc7884499919f471c97c  common/dummy.xhtml
@@ -19,7 +17,7 @@ c9b805c1107198437ceb52aef9363e14b950b400  common/get-host-info.sub.js
 a5a9dc82c27d9dd70e71a2bdd1b8e7d4d5b186a1  css/css-flexbox/parsing/flex-basis-computed.html
 1cee46cc993fa7902ecec69ad410543a87e3411e  css/css-flexbox/parsing/flex-basis-invalid.html
 b49351915ca788a34fea6f59c2a8de5bebb76a9a  css/css-flexbox/parsing/flex-basis-valid.html
-074d0f7395c1ce53fb37e2875d389ddf8c352c7e  css/css-flexbox/parsing/flex-computed.html
+e7d0eb73aa8c4546a71b45e8bf8092161b2df3a9  css/css-flexbox/parsing/flex-computed.html
 0d6b0bb6f2f130b9f951bf3a678d9e0970b91d13  css/css-flexbox/parsing/flex-direction-computed.html
 81fa8beb7eec51d559a96a2278132c1401fbbc4b  css/css-flexbox/parsing/flex-direction-invalid.html
 75e108478cb362c035979a239e259b337eb43783  css/css-flexbox/parsing/flex-direction-valid.html
@@ -30,12 +28,12 @@ e4a84fdf7f1a74f8e59501fe0d95893ff4c64789  css/css-flexbox/parsing/flex-flow-vali
 7e8c4c429ee40632880b443a13881ec31ce358ec  css/css-flexbox/parsing/flex-grow-computed.html
 7af51e77a8562d2d1d7aec91c30a7f698c572f67  css/css-flexbox/parsing/flex-grow-invalid.html
 9abc79cb796bd71a71ad95fb0fc3d0bf98381377  css/css-flexbox/parsing/flex-grow-valid.html
-d47f8b6793074c5aa27881eaf58809e69a76812d  css/css-flexbox/parsing/flex-invalid.html
+850cd98b2fcb09dc3433c2ba554e07c8f91c2055  css/css-flexbox/parsing/flex-invalid.html
 5b3e21402dc2350c7bf4f3ae226a282f7c70fe77  css/css-flexbox/parsing/flex-shorthand.html
 b2f21c07e55cb5de651853787395d074a38128c2  css/css-flexbox/parsing/flex-shrink-computed.html
 9fa53de05130e104f76f241733f56ec6e6ffc640  css/css-flexbox/parsing/flex-shrink-invalid.html
 1376e8a43ce1eabc4ce0d08671765c09f376338f  css/css-flexbox/parsing/flex-shrink-valid.html
-4c57fe4e25361f9223fade0794bb3a1869c89caa  css/css-flexbox/parsing/flex-valid.html
+84960ed9813a93d401de2400e1004dd6c8f524a6  css/css-flexbox/parsing/flex-valid.html
 e471bdd787244a2840b87d3385ffd60c6b814942  css/css-flexbox/parsing/flex-wrap-computed.html
 45b0029402b99438a79b79c2338b0608bcafe819  css/css-flexbox/parsing/flex-wrap-invalid.html
 a3a56cc2da080a9edffb711106beed031c0bb66f  css/css-flexbox/parsing/flex-wrap-valid.html
@@ -43,7 +41,7 @@ a3a56cc2da080a9edffb711106beed031c0bb66f  css/css-flexbox/parsing/flex-wrap-vali
 7a60396b681a5fa56c541439ea7882ff8a81e39a  css/css-flexbox/parsing/order-invalid.html
 fa101d7ee8d532e8de516ff9ab0f1147aefaf328  css/css-flexbox/parsing/order-valid.html
 77ecd8ae395e57188adfd41a70ad073bafae46d6  css/css-flexbox/parsing/webkit-aliases.html
-14ee0a6998810292b9291983872fa5276f6db50d  css/css-grid/parsing/WEB_FEATURES.yml
+d7b3b0c445be7768c4e51226d39a25f55998fc91  css/css-grid/parsing/WEB_FEATURES.yml
 0390f4e9df19ba7c4665a62350c14dfcfed7d6f8  css/css-grid/parsing/grid-area-computed.html
 c7d35ebf09380a743bc2a6d002d24b7557e063b4  css/css-grid/parsing/grid-area-invalid.html
 9cb84e940a53595196dbfe9397e6ec6c17d702a4  css/css-grid/parsing/grid-area-shorthand.html
@@ -61,7 +59,7 @@ d1f4dce1723e598ce5012deb8064e607c4857b0b  css/css-grid/parsing/grid-column-inval
 868de54c35ce0cf520799e07bc014ce9382984c8  css/css-grid/parsing/grid-column-shortest-serialization.html
 b60db55dc3ec6a7c9383d7492537107cb597b009  css/css-grid/parsing/grid-column-shorthand.html
 c08290af9d573f58299e0a0dc92ec34528de4eb9  css/css-grid/parsing/grid-columns-rows-get-set-multiple.html
-411687abdb789a865ecb32f6844ef9bc4ad848a3  css/css-grid/parsing/grid-content-sized-columns-resolution.html
+32e45c6fec71119da7697e50b0324a9c338ef8fe  css/css-grid/parsing/grid-content-sized-columns-resolution.html
 ca7b1d681a9ecb712895dd6c5bef9dc2467a3f38  css/css-grid/parsing/grid-row-invalid.html
 59558c0ac351b085f5e706837b5efa774277d207  css/css-grid/parsing/grid-row-shortest-serialization.html
 505fdb97759c3ca3b10f4562a7a9ac66f6d93eda  css/css-grid/parsing/grid-row-shorthand.html
@@ -111,6 +109,13 @@ d4c970c52b5542fcaf199559ca77c6fd6d101cab  css/support/alignment.css
 e2adffa46246f763f3fa369257a3d93a1af15aec  css/support/parsing-testcommon.js
 15e7cf8edf567855393e8fba6e2f5efbd735181d  css/support/shorthand-testcommon.js
 e7775276038f307b7cdb0a75d19ee24f67619c2a  css/support/width-keyword-classes.css
+ab238ebc0cd581f090906c66b1464374f3c4d8bc  dom/abort/AbortSignal.any.js
+b4abb14c1a3eff64cee0c171c1ca03cf89ccc9af  dom/abort/abort-signal-any.any.js
+2a9c13d61434b43c5c47e426c3f6df94fbb67370  dom/abort/abort-signal-timeout.html
+00ff74af05b9eb4e2c342637c5ada6bdedadf58a  dom/abort/event.any.js
+0515165a0f6788ff66526ff04414040e5d1c61ba  dom/abort/reason-constructor.html
+61b595e717c844259b6f75d9bd8b1cbd9b66d8d2  dom/abort/timeout.any.js
+8f897c934e87eab427004268299c1c547a957727  dom/abort/resources/abort-signal-any-tests.js
 97d7da542bc74d6a4c0b60eb84b529d0435908be  dom/common.js
 397df96fbc503c38bb4a47e6bc0f874ef9647fe6  dom/constants.js
 b4edd4345c5e3431d77a6ed56dc573d4000f4c43  dom/events/AddEventListenerOptions-once.any.js
@@ -136,7 +141,7 @@ a01a472872b9278267814a0d317e87ee0e290786  dom/events/Event-dispatch-listener-ord
 72644bd861ea1d6a872b9599ea9f770c04747c5f  dom/events/Event-dispatch-multiple-stopPropagation.html
 77074d9a3ec2b3cc8529524e06ac870bfb9f4e39  dom/events/Event-dispatch-omitted-capture.html
 e7d6b455bbcaab8c485c56fe63e309215dac31a8  dom/events/Event-dispatch-on-disabled-elements.html
-79673c32564cbe785858266d4737de6bd5f7bade  dom/events/Event-dispatch-order-at-target.html
+bbdaf914903e35e2f9d3e271bf6041ed1e3e1c2e  dom/events/Event-dispatch-order-at-target.html
 ca94434595c6ee19fb0f6982f56da0d005b4586c  dom/events/Event-dispatch-order.html
 689b48087a0327f5297620f43115c1257fdc7e49  dom/events/Event-dispatch-other-document.html
 889f8cfe11489d0bd070c7550037e83a9e48cbe5  dom/events/Event-dispatch-propagation-stopped.html
@@ -153,7 +158,7 @@ ad1018d4daf7ba665a658119e2e6954a1a7edce2  dom/events/Event-initEvent.html
 33989eb4bf95262b8beba6b760a7b2fa62a5499b  dom/events/Event-propagation.html
 08df2d41416ffccf65c9fe606469181a9f95f6a8  dom/events/Event-returnValue.html
 b75732257a89dd1174d9904239e7899ce7b85fab  dom/events/Event-stopImmediatePropagation.html
-5c2c49f33826a94418a2bcb65ca781e246adbd4b  dom/events/Event-stopPropagation-cancel-bubbling.html
+27847adaa9366d3e5bf3a09357a2a0ecf9fbabf2  dom/events/Event-stopPropagation-cancel-bubbling.html
 08a5ded011635c66151d22a09330f9341eb48c91  dom/events/Event-subclasses-constructors.html
 45823de26b27f963d3a5b594e8c2e5f3946d6693  dom/events/Event-timestamp-cross-realm-getter.html
 a049fef64b4c7de261abf8857c36973b4562d429  dom/events/Event-timestamp-high-resolution.html
@@ -276,7 +281,7 @@ e6d12794e3fd29e976249d8932dde3a9be4dc083  dom/events/scrolling/scroll-cross-orig
 7f55de74c16858ab4579eccf2a594c38cdf4be5c  dom/events/scrolling/scroll-event-not-fired-on-ancestor-style-change.html
 634853a0ef49223c343eb874c057a1130f2240e2  dom/events/scrolling/scroll-events-fired-once-per-frame-across-display-none.html
 fd8c7af407e74ea5edfe3972b103fb74ca4ff5a6  dom/events/scrolling/scrollIntoView-in-onscroll-to-sticky.html
-05b06491670870a18cf3775ee3dacbeaec37b208  dom/events/scrolling/scroll_support.js
+1aeb558f507f83fea8dc9b3addd68cf1c1edfac7  dom/events/scrolling/scroll_support.js
 d4a683b758ac3ddd2ea0bab1daa7d6dc29696475  dom/events/scrolling/scrollend-event-fired-after-instant-scroll-in-microtask.html
 2877a4beb232480f0f1521b48e7aeb2803ffc5f1  dom/events/scrolling/scrollend-event-fired-after-layout-clamping.html
 dab6dcc9bd8d67a514ca95daf3e1d64b10a45188  dom/events/scrolling/scrollend-event-fired-after-sequence-of-scrolls.tentative.html
@@ -339,11 +344,11 @@ b3dc8b60b9b0a6e1b0d459a993c21ff9df20ef57  dom/nodes/Document-createAttribute.htm
 9a0a97d879e9c358fd8e94b512985ee29125103e  dom/nodes/Document-createElementNS.html
 14b22220ad91c724a9a4119ed3e269a3d7896a0f  dom/nodes/Document-createElementNS.js
 c57a792face56ac4ada2ea49b15dff80e5dce468  dom/nodes/Document-createProcessingInstruction.html
-d6cc3725f030b41ad25482a978bc930b4b414960  dom/nodes/Document-createProcessingInstruction.js
+09d8b0628ec87a04fa938d64450554d9c02f4b10  dom/nodes/Document-createProcessingInstruction.js
 75bfd8506d48c44ae90f1ef54f69178675991103  dom/nodes/Document-doctype.html
 00e3435c4c396658a47fd9236db4926225d4ffdf  dom/nodes/Document-getElementsByTagName.html
 063dc982158846173d9916de366ab22a5d3dd0d3  dom/nodes/Document-getElementsByTagNameNS.html
-d27cce6c56e3949187a9738be3d9c1e9a82fff52  dom/nodes/Document-importNode.html
+b4f06dd93a79040b69ed3627ff2b64b9e71f37f4  dom/nodes/Document-importNode.html
 a755c397b0e0673919a9fb449efb8bc1cd73662a  dom/nodes/DocumentType-literal.html
 9e18d3511ad554deb10f5b48a6b40c00d8bd222c  dom/nodes/DocumentType-remove.html
 87c4fe934a0cd0e2ea03092bbf718be9a6650b70  dom/nodes/Element-getElementsByTagName.html
@@ -371,7 +376,7 @@ b37442ac80ea8130ac1053af5ef0fc5d0c55e6e3  dom/nodes/Node-isSameNode.html
 925c52836214a2552d2a67c6bcfccab52d4b58cb  dom/nodes/Node-lookupNamespaceURI.html
 911f93455c755e4683aa80665d6a53513bb98100  dom/nodes/Node-nodeName.html
 79ce80b87562cb8b4141cc32ffc4d1f5e1f650cc  dom/nodes/Node-nodeValue.html
-4d455996e553c91be5a2de60c066b13d52144000  dom/nodes/Node-normalize.html
+74db84a26fef23c9ddb91524a08fd84cb15f4662  dom/nodes/Node-normalize.html
 bc564bee0e96c9c9e42ac437fcdfa8e52de9c4e9  dom/nodes/Node-parentElement.html
 74aac67d432af53fac341a33d24feb8919b3c2e6  dom/nodes/Node-replaceChild.html
 cf2e0720877083aab478541e070b08c608c2b1bb  dom/nodes/Node-textContent.html
@@ -381,6 +386,7 @@ dbd9a0be01c71cc70fdea5bdba261bb87ce42412  dom/nodes/Text-constructor.html
 0b631c1fb93d9ff32fa012540630791326508269  dom/nodes/attributes-namednodemap.html
 c292f8b9d94fb8f50bcc19e2614eefaefccb4146  dom/nodes/attributes.html
 a90159803749d369f219edc128e5bfa285e3e39c  dom/nodes/attributes.js
+a95529ab39cdcbc19c627d1b1dc998ac426c5e9b  dom/nodes/mutationobservers.js
 7f48bf8c1577af9e8c248d73e01539fd59b40984  dom/nodes/pre-insertion-validation-hierarchy.js
 705283fa235093eb4be4251b265729412679baf8  dom/nodes/pre-insertion-validation-notfound.js
 f779c467d890a8f2d6fdaaf8942b98439f0b1e00  dom/nodes/productions.js
@@ -479,9 +485,21 @@ ec72eb6fbf64706791ceaf51ed11347c31335d11  encoding/utf-32.html
 4d4785a4123287a5ca08439a6230514de91df0e7  fonts/Ahem.ttf
 b278cc14c54af7f6a2d893c6453778bceb65a8ce  fonts/ahem.css
 e828b629858d07afd989b80894986315bac16cc7  fonts/ahem.css.headers
+4cd6e42dfc2274ac04ab46fb2f12d30ca150865b  hr-time/basic.any.js
+1f438e9fefc0ff6510a8a84fcc37578da932c5f9  hr-time/clamped-time-origin.html
+6676b001a8b81671d0c4645841407fc58a59b8f2  hr-time/idlharness.any.js
+c53b04d844e4f587891595c09c56e336f3893f9b  hr-time/monotonic-clock.any.js
+fd8049cb9a1eeedef260d2af048540362f47f183  hr-time/performance-tojson.html
+854ee11d4eb05126b25946eeb85a9c4d385a5a16  hr-time/resources/clamped-time-origin.js
+5bec688af9cd3c02ef00055d5bf4642841c04951  hr-time/resources/now_frame.html
+f1fc786903a8641444eda67ba55d25f05c2a932f  hr-time/resources/timing-attack.js
+30e804bd7350315497115b75929a52ac1d82d3cb  hr-time/test_cross_frame_start.html
+20aea75084515af5762b0bae4258b59c9bb6cc02  hr-time/timeOrigin.html
+6352b4dbe37e758afee3fb32333ee0a1f41d1079  hr-time/timing-attack.html
+1e5ef1cdffecf639363aa06b72665f54ccce1156  hr-time/window-worker-timeOrigin.window.js
 616a90b36b1b2783205a69473179aad29a1d9919  resources/testdriver-actions.js
 e69de29bb2d1d6434b8b29ae775ad8c2e48c5391  resources/testdriver-vendor.js
-d7002b0b0914f0eab9fbe23100d5df26eb3cec81  resources/testdriver.js
+0b33f771f137981124fda7bc31114d4e1aaeac4e  resources/testdriver.js
 dd841a084662637b32b7f064b1816ab0b35f89d1  resources/testharness.js
 a82bd2b028010e053199e55bd7bb357361581e6f  visual-viewport/viewport_support.js
 ac43a4cfaf7735a08dfd1be177918167f815e800  common/gc.js
@@ -493,7 +511,7 @@ b7b2dd58459d0ea659d90d98015ef78ee25d1a2c  encoding/streams/decode-bad-chunks.any
 2950a9e58edcbd41a150b74d864c1400a07d69e4  encoding/streams/decode-non-utf8.any.js
 d589694fce9f167a20194e106b90aeb23698cdb4  encoding/streams/decode-split-character.any.js
 4a926a67d287c924e7853f5d31fb798d7f704f03  encoding/streams/encode-bad-chunks.any.js
-a5ba8f91eaf7f54454cbc0f56647db12ac7f6f3b  encoding/streams/encode-utf8.any.js
+fcccd914eac47c9d03aac28d0f45fc860d328cc7  encoding/streams/encode-utf8.any.js
 234649209cfa40adb97f8750340a80b8c3f6caa7  encoding/streams/readable-writable-properties.any.js
 5c12ba8c8bba60ef52a689abae17d1f1e0bfc458  encoding/streams/resources/readable-stream-from-array.js
 fda03e2264492296d9b26986d15211384a6a8b16  encoding/streams/resources/readable-stream-to-array.js
@@ -544,7 +562,7 @@ e9cf4c924930b2f209d5fdb4c1c6b9a65f096038  streams/readable-streams/bad-underlyin
 50cca3d951a9424d4fb9e45597434912ef94ec52  streams/readable-streams/floating-point-total-queue-size.any.js
 ff34e6db9ad2d1dbd1d8af87700241fb90b927ec  streams/readable-streams/from.any.js
 907eb600682263c1de10df0dabe262d99ed3b7c7  streams/readable-streams/garbage-collection.any.js
-2a32b27943c82f3e5701a0ed5fa05d7f16bb9c72  streams/readable-streams/general.any.js
+5d1db93cd68ed8564def96442d7447c33136a19b  streams/readable-streams/general.any.js
 08665d318eac889dfba85abd0efeb0a3168913df  streams/readable-streams/global.html
 a64a054a97f1f5f133ec961a02f75207b2cb4eee  streams/readable-streams/patched-global.any.js
 b4988bc2433fd56c6527f0546ab47fa14b4c9f54  streams/readable-streams/reentrant-strategies.any.js
@@ -582,3 +600,63 @@ eb05cc068043ea28fa3004d8cb6e241fe31cfe5f  streams/writable-streams/reentrant-str
 82d869430dd70088a54db856240f4fbe1d2a94d7  streams/writable-streams/start.any.js
 f0246f6cad39fd380c1625998ba1e203cb0a612a  streams/writable-streams/write.any.js
 76519fa8cc27abe9841b35f0f428207120f098e1  fetch/api/resources/data.json
+7e5d27b50bfc02d2b34aad643c376a1c17c47efd  url/IdnaTestV2-removed.any.js
+0c2fdee0392e00d3a8109d1c069bdf277961793d  url/IdnaTestV2.any.js
+e68e68dda2ad6cc51ad0c1bfeaea9573f007a5e0  url/a-element-origin-xhtml.xhtml
+7015f853f01a1d3216897c3d51443ffbd11cb3e5  url/a-element-origin.html
+610481a7819d622e3051d57869e92344b46b811a  url/a-element-xhtml.xhtml
+a7621d2ded76c4cc170da656613ca6bd687f803c  url/a-element.html
+e77d96f03d821d4fdcd8cfa17f05ebe1b8237fe7  url/data-uri-fragment.html
+71efb0f27d91ee33057e20079be91d73cc8bf49f  url/failure.html
+9c4b5f0ae9bfad36ab84373342d8a52d72e23077  url/historical.any.js
+e27033e6e8edcceaaf9c8b6f352af12c23dac150  url/idlharness.any.js
+3e3a53003dde5fae29ced12ce9f2c26c7520a87c  url/javascript-urls.window.js
+dcb5c1e55b21b7830fe79f61f071c33b97bb986a  url/percent-encoding.window.js
+cdc488ec28526f530031b66b63b3c23ff7dad430  url/toascii.window.js
+b4b639b813e9752db24c38e94dcf57c084ee52fd  url/url-constructor.any.js
+b9e0c8585312f6f297a879e979f90212eab3868b  url/url-origin.any.js
+9bba12e89cefd1aa3a79e6de601cd37120f2297a  url/url-searchparams.any.js
+0012595cc469ee2290a3537733c619dfaa97204b  url/url-setters-a-area.window.js
+1a81723d9466f7ca7a3ddaca0b127ba8f880de7f  url/url-setters-lone-surrogates.any.js
+ff91aea8725290a2e66634ffd477cadcd6232c59  url/url-setters-stripping.any.js
+66b3d9b4f9d0477644db2847fa8c5769192fc990  url/url-setters.any.js
+9b352029d8569bf5f2bbc66ff8a1ad9d273b7c94  url/url-statics-canparse.any.js
+0822e9da07af6a69c2c5e5cc747d312891afbef2  url/url-statics-parse.any.js
+65165f96c572d9b01fe6a5e27339882c387260dd  url/url-tojson.any.js
+847465cb9214e1feac1babb6a1b86ecec9597028  url/urlencoded-parser.any.js
+5a7376144d0637e52cd470491f88779220b43b99  url/urlsearchparams-append.any.js
+ecd341a431e43b4e93d521ad5203baf419f7ab10  url/urlsearchparams-constructor.any.js
+09a5dccb6487338bc69d6fb924472b1dc8b7899d  url/urlsearchparams-delete.any.js
+2de9f15f86961465ea179625a9f5d26883300d09  url/urlsearchparams-foreach.any.js
+a2610fc933a772b36157e04e90877e48b632327e  url/urlsearchparams-get.any.js
+5d1a35352acf2c7c35f372a6c0462e98948c6569  url/urlsearchparams-getall.any.js
+2133a5da2f8b91cbb070436f74be9a2b84f32699  url/urlsearchparams-has.any.js
+eb24cac87b6dca1d3dd3bb2ed083745be3e1ca36  url/urlsearchparams-set.any.js
+7b3abc7c0b421cdb327921712a965aaaa03278b2  url/urlsearchparams-size.any.js
+4fd8cef69239d26eb6241df180453aedf00cc050  url/urlsearchparams-sort.any.js
+96e54abce1ca28aa9e6e805caf73831c84a2cdae  url/urlsearchparams-stringifier.any.js
+523dac3bfa1fec68789c99a6dd78e20d9b246d53  url/resources/IdnaTestV2-removed.json
+be363124a6ad044e3f5594280d6037f62ea82554  url/resources/IdnaTestV2.json
+3e5e6cd0c76e43a5188277a26e279364ea02ed8d  url/resources/a-element-origin.js
+4a925d9d0e6b2fee9643fe249226914612a1fb83  url/resources/a-element.js
+67857cea3009b9995b01fc4eb1e39f48b7939c4f  url/resources/percent-encoding.json
+94d2dcd78d4a42eba442bbfd43378043b403bd34  url/resources/setters_tests.json
+14a48d0ad13fec1b461eb1a1c23c48e4fd6ced9b  url/resources/toascii.json
+367da42d12d2b3c7e123fd4279648a53b9de93a0  url/resources/urltestdata-javascript-only.json
+9ad1e77fa7706dbe233ad3796f9a78c250e601d4  url/resources/urltestdata.json
+# Phase 1457 vendored the url/ lines above at the pin (f2b7b7add0, 2026-11-14).
+# verify_copy() hashes the files on disk against this list and never asks upstream, so
+# it cannot see what upstream did later. Measured on 27 December against
+# web-platform-tests/wpt 4ad746aa5690 (2026-12-27) — the pin PR #1492 moves to — five of
+# these forty-four are not the same bytes there:
+#   url/resources/urltestdata.json                  904 cases here, 987 there
+#   url/resources/urltestdata-javascript-only.json     2 cases here, 3 there
+#   url/resources/percent-encoding.json                7 cases here, 8 there
+#   url/urlsearchparams-foreach.any.js
+#   url/urlsearchparams-stringifier.any.js
+# A rebase that takes #1492's pin and leaves these five ids green passes every check in
+# the tree while asserting something false about the corpus ("as that commit has it").
+# So: re-take those five at the new pin, re-run `make wpt`, re-derive WPT_FLOOR — the
+# denominator moves, urltestdata.json gaining 83 cases — and only then raise the floor.
+# See tests/wpt/README.md, "When to re-vendor". Nothing changes while the pin is
+# f2b7b7add0: as written, each id here is exactly what that commit has.

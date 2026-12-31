@@ -493,11 +493,16 @@ StyleResolver (Cascade + Viewport) ──► ComputedStyle per Element
    It passes all 678 cases of its corpus (Phases 27, 28, 34, 37, 43 and 69), and
    `make wpt` — which since Phase 1389 runs `dom/nodes`, `domparsing`,
    `encoding`, `css/css-flexbox`, `css/css-grid`, `streams` and
-   `fetch/api/response`, not the three directories first vendored — published
-   **10,136 of 10,390 subtests across 208 files** in `docs/metrics.json`,
-   measured 25 December 2026. The older three-directory figure this row carried
+   `fetch/api/response`, and since Phase 1440 `dom/events` and since Phase 1457
+   `url/` as well, not the three directories first vendored — published
+   **19,612 of 20,800 subtests across 507 files** in `docs/metrics.json`,
+   measured 28 December 2026. The older three-directory figure this row carried
    is not restated here: no run reports that subset on its own, and a number
-   typed under a boundary the suite no longer has is not a measurement.
+   typed under a boundary the suite no longer has is not a measurement. The live
+   figure is the web-platform-tests row of `README.md`, which
+   `tools/ci/check_numbers.py --write` refreshes from the ledger; this row is
+   not marked, and a number without a marker is history — the measure of its
+   own day.
    The corpus can only ask what jsdom can answer and what somebody
    thought to ask, and the rest of web-platform-tests has not been run.
    Phase 36 added on-demand layout

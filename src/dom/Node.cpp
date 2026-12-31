@@ -739,6 +739,142 @@ void Element::replace_attribute(const Attribute& attribute, const std::string& n
     attribute_changed(*renamed, &old_val);
 }
 
+namespace {
+
+std::shared_ptr<const Node> aria_tree_root(const Node& node) {
+    auto root = node.shared_from_this();
+    while (auto parent = root->parent()) root = std::move(parent);
+    return root;
+}
+
+bool aria_reference_in_scope(const Element& source, const Element& target) {
+    // Same ordinary tree or an ancestor tree reached through shadow hosts,
+    // never through assigned slots or into another (open or closed) shadow.
+    const auto target_root = aria_tree_root(target);
+    auto scope = source.shared_from_this();
+    while (scope) {
+        if (scope == target_root) return true;
+        if (auto parent = scope->parent()) scope = std::move(parent);
+        else if (auto shadow = std::dynamic_pointer_cast<const ShadowRoot>(scope)) scope = shadow->host();
+        else break;
+    }
+    return false;
+}
+
+} // namespace
+
+std::shared_ptr<Element> Element::aria_active_descendant_element() const {
+    if (m_rare) {
+        if (auto target = m_rare->explicit_active_descendant.lock()) {
+            // Keep an out-of-scope assignment: moving back can reveal it.
+            return aria_reference_in_scope(*this, *target) ? target : nullptr;
+        }
+    }
+    const Attribute* attribute = find_attribute_ns("", "aria-activedescendant");
+    if (!attribute || attribute->value.empty()) return nullptr;
+    const std::string id = attribute->value;
+    auto root = std::const_pointer_cast<Node>(shared_from_this());
+    while (auto parent = root->parent()) root = std::move(parent);
+    std::shared_ptr<Element> found;
+    for_each_descendant(*root, [&](Node& node) {
+        if (!node.is_element()) return true;
+        auto& candidate = static_cast<Element&>(node);
+        const Attribute* candidate_id = candidate.find_attribute_ns("", "id");
+        if (!candidate_id || candidate_id->value != id) return true;
+        found = std::static_pointer_cast<Element>(candidate.shared_from_this());
+        return false;
+    });
+    return found;
+}
+
+void Element::set_aria_active_descendant_element(const std::shared_ptr<Element>& target) {
+    if (!target) {
+        if (m_rare) m_rare->explicit_active_descendant.reset();
+        remove_attribute_ns("", "aria-activedescendant");
+        return;
+    }
+    // Attribute change steps reset the reference before it is installed.
+    // Script-facing CE reactions are delivered by the binding's ReactionScope
+    // after both steps, so a callback observes the newly assigned reference.
+    set_attribute_ns("", "aria-activedescendant", "");
+    rare().explicit_active_descendant = target;
+}
+
+const char* Element::aria_reference_array_attribute(AriaReferenceArray relationship) {
+    static constexpr const char* names[] = {
+        "aria-controls", "aria-describedby", "aria-details", "aria-errormessage", "aria-flowto", "aria-labelledby"
+    };
+    static_assert(sizeof(names) / sizeof(*names) == aria_reference_array_count);
+    return names[static_cast<std::size_t>(relationship)];
+}
+
+bool Element::aria_reference_elements(AriaReferenceArray relationship, std::vector<std::shared_ptr<Element>>& out) const {
+    out.clear();
+    const auto index = static_cast<std::size_t>(relationship);
+    if (m_rare && m_rare->explicit_aria_arrays && (*m_rare->explicit_aria_arrays)[index]) {
+        for (const auto& weak : *(*m_rare->explicit_aria_arrays)[index]) {
+            if (auto target = weak.lock(); target && aria_reference_in_scope(*this, *target)) out.push_back(std::move(target));
+        }
+        return true;
+    }
+    const Attribute* attribute = find_attribute_ns("", aria_reference_array_attribute(relationship));
+    if (!attribute) return false;
+    const std::string& value = attribute->value;
+    const auto space = [](char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f'; };
+    std::vector<std::string> tokens;
+    std::unordered_map<std::string, Element*> wanted;
+    for (std::size_t i = 0; i < value.size();) {
+        while (i < value.size() && space(value[i])) ++i;
+        const std::size_t start = i;
+        while (i < value.size() && !space(value[i])) ++i;
+        if (i == start) break;
+        tokens.push_back(value.substr(start, i - start));
+        wanted.emplace(tokens.back(), nullptr);
+    }
+    if (tokens.empty()) return true;
+    std::size_t remaining = wanted.size();
+    const auto root = aria_tree_root(*this);
+    // One walk, with first-match ID resolution, not one tree walk per token.
+    // The final token loop retains IDREF order and repetitions.
+    for_each_descendant(*root, [&](Node& node) {
+        if (!node.is_element()) return true;
+        auto& candidate = static_cast<Element&>(node);
+        const Attribute* id = candidate.find_attribute_ns("", "id");
+        if (!id) return true;
+        auto it = wanted.find(id->value);
+        if (it != wanted.end() && !it->second) {
+            it->second = &candidate;
+            --remaining;
+        }
+        return remaining != 0;
+    });
+    for (const auto& id : tokens) {
+        if (Element* target = wanted.at(id)) out.push_back(std::static_pointer_cast<Element>(target->shared_from_this()));
+    }
+    return true;
+}
+
+void Element::set_aria_reference_elements(AriaReferenceArray relationship, const std::vector<std::shared_ptr<Element>>* targets) {
+    const auto index = static_cast<std::size_t>(relationship);
+    const char* attribute = aria_reference_array_attribute(relationship);
+    if (!targets) {
+        if (m_rare && m_rare->explicit_aria_arrays) (*m_rare->explicit_aria_arrays)[index].reset();
+        remove_attribute_ns("", attribute);
+        return;
+    }
+    auto weak = std::make_unique<std::vector<std::weak_ptr<Element>>>();
+    std::unordered_set<Element*> seen;
+    for (const auto& target : *targets) {
+        // Chromium's explicit references are an ordered set. Content IDREFS
+        // above deliberately retain duplicate tokens (Phase 1533's oracle).
+        if (target && seen.insert(target.get()).second) weak->push_back(target);
+    }
+    set_attribute_ns("", attribute, "");
+    auto& arrays = rare().explicit_aria_arrays;
+    if (!arrays) arrays = std::make_unique<Rare::AriaWeakLists>();
+    (*arrays)[index] = std::move(weak);
+}
+
 void Element::attribute_changed(const Attribute& attribute, const std::string* old_value) {
     // Everything is read out of `attribute` before anything runs: the forms
     // code below can add an attribute to this element (an input's value is
@@ -752,6 +888,18 @@ void Element::attribute_changed(const Attribute& attribute, const std::string* o
     const std::string* ns = attribute.ns;
     const bool had_old = old_value != nullptr;
     const std::string old_val = had_old ? *old_value : std::string();
+    if (!ns && local == "style" && (!had_old || old_val != value)) clear_style_attribute_precision();
+    if (!ns && m_rare) {
+        if (local == "aria-activedescendant") m_rare->explicit_active_descendant.reset();
+        if (m_rare->explicit_aria_arrays) {
+            for (std::size_t i = 0; i < aria_reference_array_count; ++i) {
+                if (local == aria_reference_array_attribute(static_cast<AriaReferenceArray>(i))) {
+                    (*m_rare->explicit_aria_arrays)[i].reset();
+                    break;
+                }
+            }
+        }
+    }
     mark_needs_layout();
     bump_tree_version();
     if (!is_foreign() && !ns && local == "popover" && m_rare && m_rare->popover_open) {
@@ -790,6 +938,18 @@ void Element::attribute_removed(const Attribute& attribute, const std::string& o
     const std::string name = attribute.name;
     const std::string local = std::string(attribute.local_name());
     const std::string* ns = attribute.ns;
+    if (!ns && local == "style") clear_style_attribute_precision();
+    if (!ns && m_rare) {
+        if (local == "aria-activedescendant") m_rare->explicit_active_descendant.reset();
+        if (m_rare->explicit_aria_arrays) {
+            for (std::size_t i = 0; i < aria_reference_array_count; ++i) {
+                if (local == aria_reference_array_attribute(static_cast<AriaReferenceArray>(i))) {
+                    (*m_rare->explicit_aria_arrays)[i].reset();
+                    break;
+                }
+            }
+        }
+    }
     mark_needs_layout();
     bump_tree_version();
     if (!is_foreign() && !ns && local == "popover") set_popover_open(false);

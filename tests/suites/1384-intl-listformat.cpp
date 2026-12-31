@@ -97,15 +97,17 @@ TEST(intl_listformat_formats_the_four_locales_and_three_types) {
             eq('default resolvedOptions', JSON.stringify(new Intl.ListFormat().resolvedOptions()),
                '{"locale":"en-US","type":"conjunction","style":"long"}');
             eq('en-GB-u-nu-latn', new Intl.ListFormat('en-GB-u-nu-latn').resolvedOptions().locale, 'en-GB');
-            eq('fr -> fr-FR', new Intl.ListFormat('fr').resolvedOptions().locale, 'fr-FR');
-            eq('de -> de-DE', new Intl.ListFormat('de').resolvedOptions().locale, 'de-DE');
+            // Phase 1677: a bare language is answered as itself, as Node does.
+            eq('fr -> fr', new Intl.ListFormat('fr').resolvedOptions().locale, 'fr');
+            eq('fr-CA -> fr-CA', new Intl.ListFormat('fr-CA').resolvedOptions().locale, 'fr-CA');
+            eq('de -> de', new Intl.ListFormat('de').resolvedOptions().locale, 'de');
             eq('xx-YY -> en-US', new Intl.ListFormat('xx-YY').resolvedOptions().locale, 'en-US');
             eq('sparse locales', new Intl.ListFormat([, 'en-GB']).resolvedOptions().locale, 'en-GB');
             eq('array-like locales', new Intl.ListFormat({ length: 2, 1: 'fr-FR' }).resolvedOptions().locale, 'fr-FR');
             eq('primitive symbol locales', new Intl.ListFormat(Symbol('x')).resolvedOptions().locale, 'en-US');
             eq('primitive number locales', new Intl.ListFormat(42).resolvedOptions().locale, 'en-US');
-            eq('en-x-a valid', new Intl.ListFormat('en-x-a').resolvedOptions().locale, 'en-US');
-            eq('en-u-ca-gregory valid', new Intl.ListFormat('en-u-ca-gregory').resolvedOptions().locale, 'en-US');
+            eq('en-x-a valid', new Intl.ListFormat('en-x-a').resolvedOptions().locale, 'en');
+            eq('en-u-ca-gregory valid', new Intl.ListFormat('en-u-ca-gregory').resolvedOptions().locale, 'en');
 
             eq('null locales', kind(TypeError, () => new Intl.ListFormat(null)), true);
             eq('number element', kind(TypeError, () => new Intl.ListFormat([42])), true);

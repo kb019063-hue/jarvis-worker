@@ -98,6 +98,12 @@ const std::vector<EventClass>& event_classes() {
         {"ToggleEvent", "Event", {f_string("oldState"), f_string("newState")}},
         {"DeviceMotionEvent", "Event", {f_double("interval")}},
         {"DeviceOrientationEvent", "Event", {f_bool("absolute")}},
+        // The Gamepad spec's `GamepadEvent` (gamepad.spec.whatwg.org/#gamepadevent-interface):
+        // one init member, `Gamepad? gamepad`, null when no device is passed.
+        // Phase 1549 takes it because `Event-timestamp-high-resolution.https.html`
+        // constructs one to ask the shared clock about its `timeStamp`; the
+        // devices themselves are another row of the table.
+        {"GamepadEvent", "Event", {f_object("gamepad")}},
     };
     return s_classes;
 }
@@ -979,6 +985,15 @@ struct ListenerStore : JsExotic {
     /// Handlers compiled from an `on…` attribute, with the source they were
     /// compiled from.
     std::unordered_map<std::string, std::string> compiled_from;
+    /// For the window's store only: the body or frameset element whose `on…`
+    /// content attribute supplies each handler type. HTML keeps those attributes on
+    /// the element and the handler on the Window, so the read of the window's
+    /// handler needs an element to ask — and the standard's answer is the one the
+    /// attribute was written on, not the document's own body, which is a different
+    /// element for `document.createElement("body")` (Phase 1525). Recorded when the
+    /// attribute changes, and only while that element stands; with nothing recorded
+    /// the document's body is the source, which is what parsing leaves behind.
+    std::unordered_map<std::string, std::weak_ptr<Element>> attribute_owner;
 
     void trace(Heap& heap) override {
         for (const auto& listener : items) heap.mark_value(listener->callback);
@@ -1237,7 +1252,14 @@ bool is_body_like(const Node* node) {
 Element* handler_attribute_source(Realm& realm, const JsValue& target, const std::string& type) {
     if (Node* node = node_ptr(target)) {
         if (!node->is_element()) return nullptr;
-        if (is_body_like(node) && is_window_reflecting(type)) return nullptr;       // that one is the window's
+        // The window's handler, and the window's own body element is the source —
+        // but only for a body element of this document, which is the condition
+        // `handler_target` forwards under. A body element of another document (a
+        // template's, `createHTMLDocument`'s) is nobody's body here and keeps its
+        // own attribute as its source.
+        if (is_body_like(node) && is_window_reflecting(type) && document_of(realm, *node) == realm.document) {
+            return nullptr;
+        }
         return static_cast<Element*>(node);
     }
     if (realm.window.is_object() && target.object_val == realm.window.object_val && realm.document &&
@@ -1272,11 +1294,12 @@ JsValue compile_handler(Realm& realm, const std::string& type, const std::string
     const std::string program = "(function " + handler_attribute_name(type) + "(event) {\n" + source + "\n})";
     JsValue compiled = null();
     JsValue thrown;
+    JsIntrinsics* raised_in = nullptr;
     const bool ok = js_capture_throw([&] {
         compiled = js_call(eval_function, JsValue(), {str(program)});
-    }, thrown);
+    }, thrown, &raised_in);
     if (!ok) {
-        js_report_uncaught(thrown);
+        js_report_uncaught(thrown, raised_in);
         return null();
     }
     return compiled;
@@ -1298,6 +1321,19 @@ JsValue get_event_handler(Realm& realm, const JsValue& target, const std::string
     ListenerStore* store = listeners_of(realm, target, false);
     Element* source = handler_attribute_source(realm, target, type);
     const std::string* text = source ? source->attribute(handler_attribute_name(type)) : nullptr;
+    if (store) {
+        auto home = store->attribute_owner.find(type);
+        if (home != store->attribute_owner.end()) {
+            std::shared_ptr<Element> owner = home->second.lock();
+            if (!owner) store->attribute_owner.erase(home);
+            else {
+                // The element that was written is the source, whatever the
+                // document's own body holds beside it.
+                source = nullptr;
+                text = owner->attribute(handler_attribute_name(type));
+            }
+        }
+    }
     if (store) {
         auto found = store->handlers.find(type);
         if (found != store->handlers.end()) {
@@ -1327,13 +1363,44 @@ void event_handler_attribute_changed(Realm& realm, Element& element, const std::
     if (name.size() < 3 || name.compare(0, 2, "on") != 0) return;
     const std::string type = name.substr(2);
     JsValue target;
-    if (is_body_like(&element) && is_window_reflecting(type)) target = realm.window;
-    else if (element.script_object()) target = wrap(realm, element);
+    // The same condition `handler_target` reads the attribute under: a body or
+    // frameset element of *this* document, whose handler is the window's. A body
+    // element of another document is no window's body, and must not reach into
+    // this realm's window store.
+    if (is_body_like(&element) && is_window_reflecting(type) && document_of(realm, element) == realm.document) {
+        target = realm.window;
+    } else if (element.script_object()) {
+        target = wrap(realm, element);
+    }
     if (!target.is_object()) return;
-    if (ListenerStore* store = listeners_of(realm, target, false)) {
-        // The attribute is the handler from now on, whatever a script had set.
-        store->handlers.erase(type);
-        store->compiled_from.erase(type);
+    const bool window_target = realm.window.is_object() && target.object_val == realm.window.object_val;
+    // The window's store is made here if it does not exist yet: the record is the
+    // only place a detached body element's attribute can be remembered, and an
+    // element whose attribute is written before anything has ever listened on the
+    // window is exactly the case `Body-FrameSet-Event-Handlers.html` opens with.
+    ListenerStore* store = listeners_of(realm, target, window_target);
+    if (!store) return;
+    // The attribute is the handler from now on, whatever a script had set.
+    store->handlers.erase(type);
+    store->compiled_from.erase(type);
+    if (window_target) {
+        // ... and it is *this* element's attribute from now on (Phase 1525). An
+        // attribute set at parse time, before any store existed, needs no record:
+        // the document's body is the source then, as it has always been. A removal
+        // takes the record back, so the document's own body answers again.
+        if (std::shared_ptr<Node> held = element.weak_from_this().lock(); element.has_attribute(name) && held) {
+            store->attribute_owner[type] = std::static_pointer_cast<Element>(held);
+            // The attribute installs the handler, and does not wait for a read of it:
+            // `ensure_handler_listener` only says that this object has a handler of
+            // this type, and the program is still compiled by the dispatch that runs
+            // it (or by a read, whichever comes first).
+            ensure_handler_listener(*store, type, true);
+        } else if (auto held = store->attribute_owner.find(type); held != store->attribute_owner.end()
+                   && held->second.lock().get() == &element) {
+            // Only the element that was written takes the record back: another body
+            // element losing its attribute leaves the one in force where it is.
+            store->attribute_owner.erase(held);
+        }
     }
 }
 
@@ -1408,6 +1475,7 @@ void call_listener(Realm& realm, EventState& state, const JsValue& event, const 
 
     JsValue result;
     JsValue thrown;
+    JsIntrinsics* raised_in = nullptr;
     const bool ok = js_capture_throw([&] {
         JsScriptScope scope;
         if (listener->is_handler) {
@@ -1430,10 +1498,10 @@ void call_listener(Realm& realm, EventState& state, const JsValue& event, const 
             if (!handle.is_function()) js_throw_type_error("The listener's handleEvent is not a function");
             js_call(handle, callback, {event});
         }
-    }, thrown);
+    }, thrown, &raised_in);
     state.in_passive_listener = false;
     part.current_event = previous_event;
-    if (!ok) js_report_uncaught(thrown);
+    if (!ok) js_report_uncaught(thrown, raised_in);
 }
 
 // Runs the listeners of one object on the path. `capture_pass` says which of
@@ -1505,7 +1573,32 @@ bool dispatch(Realm& realm, const JsValue& target, const JsValue& event, bool tr
         JsValue seen_target = target;
         bool at_target = true;
         std::shared_ptr<Node> root;
+        // The tree the target is in. A non-composed event stops at the edge of
+        // *that* tree and at no other: a light node assigned to a slot is
+        // dispatched through the slot and its shadow tree's own nodes, and out
+        // past the host, because the tree the node is in is the document's
+        // (DOM §2.7, "get the parent"; Chromium 158, measured; Phase 1657).
+        std::shared_ptr<Node> target_root = at;
+        while (target_root->parent()) target_root = target_root->parent();
+        const std::shared_ptr<Node> origin = at;
         while (at) {
+            // A relatedTarget the retargeting hides is shown as the target
+            // itself, and the path ends there: the host that both turn into
+            // and every node above it hear nothing (Chromium 158, measured;
+            // Phase 1657). Two nodes that retargeting does not touch -- the
+            // same element twice in one tree, or a pair inside the target's
+            // own tree -- still bubble as usual.
+            if (JsValue* related_field = state.field("relatedTarget")) {
+                if (Node* related = node_ptr(*related_field)) {
+                    std::shared_ptr<Node> tree = ShadowRoot::tree_of(*at);
+                    std::shared_ptr<Node> adjusted =
+                        ShadowRoot::retargeted_into(related->shared_from_this(), tree.get());
+                    if (adjusted && node_ptr(seen_target) == adjusted.get() &&
+                        (adjusted.get() != related || node_ptr(seen_target) != start)) {
+                        break;
+                    }
+                }
+            }
             PathEntry entry;
             entry.object = wrap(realm, at);
             entry.target = seen_target;
@@ -1515,15 +1608,26 @@ bool dispatch(Realm& realm, const JsValue& target, const JsValue& event, bool tr
             node_path.push_back(at);
             at_target = false;
             root = at;
+            // A light node's parent on the event's path is the slot it is
+            // assigned to, so the slot and the shadow tree it is in hear the
+            // event too: `light>s1>inner>#document-fragment>host>...`
+            // (Chromium 158, measured; Phase 1657).
             auto parent = at->parent();
+            if (std::shared_ptr<Node> slot = ShadowRoot::assigned_slot_of(*at)) parent = slot;
             if (!parent && at->is_document_fragment()) {
                 if (auto* shadow = dynamic_cast<ShadowRoot*>(at.get())) {
-                    if (!state.composed) break;
-                    // Outside the shadow tree the event appears to come from the host.
+                    if (!state.composed && at == target_root) break;
+                    // Outside the shadow tree the event appears to come from the
+                    // host -- but only when the target was in that tree: a light
+                    // node assigned to a slot walks out through the tree it is
+                    // distributed into and is still its own target on the far
+                    // side (Chromium 158, measured; Phase 1657).
                     parent = shadow->host();
                     if (parent) {
-                        seen_target = wrap(realm, parent);
-                        at_target = true;
+                        if (ShadowRoot::retargeted_into(origin, at.get())) {
+                            seen_target = wrap(realm, parent);
+                            at_target = true;
+                        }
                     }
                 }
             }
@@ -1552,6 +1656,30 @@ bool dispatch(Realm& realm, const JsValue& target, const JsValue& event, bool tr
         state.layer_fixed = false;
     }
 
+    // A removed frame's realm is kept detached (Phase 1182), and Chromium 158
+    // runs no listener of its retained tree: a dispatch on its element,
+    // document or window fires nothing, though the objects answer as they
+    // did (finding 1182's lost lines). The path above is still built, so the
+    // event's target reads as it does on any dispatch; only the invocation
+    // is skipped. Whether a click's activation is skipped with it is
+    // unmeasured (finding 1498). A windowless document
+    // (DOMParser's, an XML tree) is no detached frame and keeps its
+    // listeners: `document_is_detached_frame` asks for the realm itself.
+    bool detached_target = false;
+    if (Node* at = node_ptr(target)) {
+        std::shared_ptr<Document> owner = at->is_document() ? nullptr : at->owner_document();
+        const Document* doc = at->is_document() ? static_cast<const Document*>(at) : owner.get();
+        detached_target = doc && document_is_detached_frame(*doc);
+    } else if (target.is_object() && target.object_val) {
+        for (Realm* owner : live_realms()) {
+            if (owner->window.is_object() && owner->window.object_val.get() == target.object_val.get()
+                && owner->document && document_is_detached_frame(*owner->document)) {
+                detached_target = true;
+                break;
+            }
+        }
+    }
+
     // What a click does: a checkbox changes before its listeners run.
     Activation activation;
     const bool is_click = state.type == "click" && state.field("button") != nullptr;
@@ -1563,12 +1691,14 @@ bool dispatch(Realm& realm, const JsValue& target, const JsValue& event, bool tr
     }
 
     std::shared_ptr<Event> native;
-    for (std::size_t i = path.size(); i-- > 0;) {
-        invoke_listeners(realm, state, event, path[i], true, native);
-    }
-    for (std::size_t i = 0; i < path.size(); ++i) {
-        if (!path[i].at_target && !state.bubbles) continue;
-        invoke_listeners(realm, state, event, path[i], false, native);
+    if (!detached_target) {
+        for (std::size_t i = path.size(); i-- > 0;) {
+            invoke_listeners(realm, state, event, path[i], true, native);
+        }
+        for (std::size_t i = 0; i < path.size(); ++i) {
+            if (!path[i].at_target && !state.bubbles) continue;
+            invoke_listeners(realm, state, event, path[i], false, native);
+        }
     }
 
     state.phase = 0;
@@ -1673,19 +1803,44 @@ JsValue current_event(Realm& realm) {
     return realm.part<EventsPart>().current_event;
 }
 
+// The realm's clock: milliseconds since its time origin, on the grid every
+// readable timestamp of the platform is asked to fall on.
+//
+// DOM's `Event.timeStamp` and hr-time's `performance.now()` are the same
+// quantity — a `DOMHighResTimeStamp` relative to the relevant global object's
+// time origin — so they read one function here rather than two clocks that
+// agree by luck (finding 1549: the interpreter had its own origin, taken when
+// the script started, and this part had its own, taken when the first event was
+// made, so a constructed event read about `0` while `performance.now()` read
+// about `2`, and `Event-timestamp-high-resolution.html` asked for the first to
+// lie between two samples of the second).
+//
+// The grid is the coarsening the platform puts on every timestamp a page can
+// read — a time is rounded *down* to a multiple of 5 microseconds, which is what
+// keeps a page measuring milliseconds rather than nanoseconds and is what
+// `Event-timestamp-safe-resolution.html` measures: it takes the greatest common
+// divisor of a thousand deltas between constructed events and asks that it not
+// come out under 5. Rounding *down* rather than to the nearest keeps this
+// monotonic, which is what makes `before <= event.timeStamp <= after` hold for
+// three reads of this one function. The wider grid of a cross-origin-isolated
+// cluster is not taken: the engine has no `crossOriginIsolated`, so no agent
+// cluster of it is isolated, and that stays a row of the table.
 double time_now(Realm& realm) {
     const auto elapsed = EventLoop::default_loop().now() - realm.part<EventsPart>().origin;
-    return std::chrono::duration<double, std::milli>(elapsed).count();
+    const double ms = std::chrono::duration<double, std::milli>(elapsed).count();
+    constexpr double kTicksPerMilli = 200.0; // 200 * 5 us = 1 ms
+    return std::floor(ms * kTicksPerMilli) / kTicksPerMilli;
 }
 
 JsValue call_reporting(Realm&, const JsValue& fn, const JsValue& this_value, const std::vector<JsValue>& args) {
     JsValue result;
     JsValue thrown;
+    JsIntrinsics* raised_in = nullptr;
     const bool ok = js_capture_throw([&] {
         JsScriptScope scope;
         result = js_call(fn, this_value, args);
-    }, thrown);
-    if (!ok) js_report_uncaught(thrown);
+    }, thrown, &raised_in);
+    if (!ok) js_report_uncaught(thrown, raised_in);
     return result;
 }
 
@@ -1729,23 +1884,91 @@ struct AbortSignalState : JsExotic {
     bool aborted{false};
     JsValue reason;
     std::vector<std::function<void()>> algorithms;
-    void trace(Heap& heap) override { heap.mark_value(reason); }
+    /// DOM §3.3's *source signals*: the signals a composite made by
+    /// `AbortSignal.any()` depends on, already flattened to the signals that
+    /// can abort on their own. `linked` tells a composite (even one made from
+    /// an empty list) from a signal that can abort by itself.
+    bool linked{false};
+    std::vector<JsValue> sources;
+    /// DOM §3.3's *dependent signals*: the composites that abort with this
+    /// one, in the order they were made.
+    std::vector<JsValue> dependents;
+    void trace(Heap& heap) override {
+        heap.mark_value(reason);
+        for (auto& source : sources) heap.mark_value(source);
+        for (auto& dependent : dependents) heap.mark_value(dependent);
+    }
 };
 
 JsValue new_signal(Realm& realm) {
     return realm.make("AbortSignal", std::make_shared<AbortSignalState>());
 }
 
+// `sequence<AbortSignal>`, converted as WebIDL converts it and refused in the
+// browser's own sentences (measured on Chromium 158; finding 1681): `undefined`,
+// a number, a string, a symbol, `null` and `true` *cannot be converted to a
+// sequence*, an object with no callable `Symbol.iterator` *must have a callable
+// @@iterator property*, and an entry that is not a signal is *Failed to convert
+// value to 'AbortSignal'* — refused as it is read, not after the last one. A
+// `Set`, a generator and any other iterable are seqences like an array is.
+std::vector<JsValue> convert_abort_signals(const JsValue& list, const std::string& who) {
+    if (!list.is_object_like() || list.is_nullish()) {
+        js_throw_type_error(who + "The provided value cannot be converted to a sequence.");
+    }
+    if (!list.get_property(kIteratorKey).is_callable()) {
+        js_throw_type_error(who + "The object must have a callable @@iterator property.");
+    }
+    std::vector<JsValue> signals;
+    IterationCursor cursor(list);
+    while (!cursor.done()) {
+        const JsValue value = cursor.pull();
+        if (cursor.done()) break;
+        if (!state_of<AbortSignalState>(value)) {
+            js_throw_type_error(who + "Failed to convert value to 'AbortSignal'.");
+        }
+        signals.push_back(value);
+    }
+    return signals;
+}
+
+// DOM §3.3 "signal abort". Two things happen in an order a page can see.
+//
+// First the whole dependent closure is marked aborted -- the signal, then its
+// dependent signals in the order they were made -- because a listener on the
+// origin must find every composite it made from that origin already aborted
+// (the `Dependent signals are marked aborted before abort events fire` case).
+//
+// Only then do the signals fire, and the origin fires first: its abort
+// algorithms and its `abort` event, then each dependent's. That is the order
+// `Abort events for signals fire in the right order` asks for (`01234`), and
+// it is why a composite is linked to the signals that abort on their own
+// rather than to another composite -- the origin's dependents are all
+// siblings, in creation order.
 void signal_abort(Realm& realm, const JsValue& signal, const JsValue& reason) {
     AbortSignalState* state = state_of<AbortSignalState>(signal);
     if (!state || state->aborted) return;
-    state->aborted = true;
-    state->reason = reason.is_undefined()
+    const JsValue aborted_reason = reason.is_undefined()
         ? make_dom_exception(realm, "AbortError", "signal is aborted without reason") : reason;
-    auto algorithms = std::move(state->algorithms);
-    state->algorithms.clear();
-    for (auto& algorithm : algorithms) algorithm();
-    fire(realm, signal, "abort");
+    std::vector<JsValue> order;
+    std::function<void(const JsValue&, const JsValue&)> mark = [&](const JsValue& current, const JsValue& why) {
+        AbortSignalState* marking = state_of<AbortSignalState>(current);
+        if (!marking || marking->aborted) return;
+        marking->aborted = true;
+        marking->reason = why;
+        order.push_back(current);
+        const std::vector<JsValue> dependents = marking->dependents;
+        marking->dependents.clear();
+        for (const auto& dependent : dependents) mark(dependent, why);
+    };
+    mark(signal, aborted_reason);
+    for (const auto& fired : order) {
+        AbortSignalState* firing = state_of<AbortSignalState>(fired);
+        if (!firing) continue;
+        auto algorithms = std::move(firing->algorithms);
+        firing->algorithms.clear();
+        for (auto& algorithm : algorithms) algorithm();
+        fire(realm, fired, "abort");
+    }
 }
 
 void setup_abort_signal(Iface& I) {
@@ -1774,30 +1997,52 @@ void setup_abort_signal(Iface& I) {
         Realm* realm = &r;
         EventLoop::default_loop().set_timeout([realm, signal]() {
             if (!realm->alive) return;
+            // A document the window's tree has let go of runs none of its tasks:
+            // a frame removed from the tree keeps its realm standing and alive
+            // but detached, and the timer its `AbortSignal.timeout()` was given
+            // stops with it, so the signal never aborts (Phase 1688). The whole
+            // of a detached document's task queue is this row's next half; this
+            // is the one timer the `dom/abort` family asks about.
+            if (realm->document && document_is_detached_frame(*realm->document)) return;
             signal_abort(*realm, signal, make_dom_exception(*realm, "TimeoutError", "signal timed out"));
         }, delay > 0 ? static_cast<int>(std::min(delay, 2147483647.0)) : 0);
         return signal;
     });
     I.static_method("any", 1, [](Realm& r, Args args) {
         require_args(args, 1, "AbortSignal.any");
-        JsValue result = new_signal(r);
-        Realm* realm = &r;
-        for (const JsValue& source : js_iterable_to_vector(args[0])) {
-            AbortSignalState* state = state_of<AbortSignalState>(source);
-            if (!state) js_throw_type_error("AbortSignal.any: a member of the list is not an AbortSignal");
+        const std::vector<JsValue> signals =
+            convert_abort_signals(args[0], "Failed to execute 'any' on 'AbortSignal': ");
+        std::vector<JsValue> source_signals;
+        for (const JsValue& signal : signals) {
+            AbortSignalState* state = state_of<AbortSignalState>(signal);
+            if (!state) js_throw_type_error("Failed to execute 'any' on 'AbortSignal': "
+                                            "Failed to convert value to 'AbortSignal'.");
+            // An already aborted member makes an already aborted result, with
+            // that member's own reason, before anything is linked.
             if (state->aborted) {
-                AbortSignalState& made = *state_of<AbortSignalState>(result);
+                JsValue already = new_signal(r);
+                AbortSignalState& made = *state_of<AbortSignalState>(already);
                 made.aborted = true;
                 made.reason = state->reason;
-                return result;
+                return already;
+            }
+            // DOM §3.3: a member that is itself a composite contributes the
+            // signals it depends on, so no composite ever depends on another
+            // one. `any(any([a]))` holds `a`.
+            if (state->linked) {
+                for (const auto& own : state->sources) source_signals.push_back(own);
+            } else {
+                source_signals.push_back(signal);
             }
         }
-        for (const JsValue& source : js_iterable_to_vector(args[0])) {
-            JsValue from = source;
-            state_of<AbortSignalState>(source)->algorithms.push_back([realm, result, from]() {
-                if (!realm->alive) return;
-                signal_abort(*realm, result, state_of<AbortSignalState>(from)->reason);
-            });
+        JsValue result = new_signal(r);
+        AbortSignalState& made = *state_of<AbortSignalState>(result);
+        made.linked = true;
+        made.sources = source_signals;
+        for (const auto& source : source_signals) {
+            if (AbortSignalState* state = state_of<AbortSignalState>(source)) {
+                state->dependents.push_back(result);
+            }
         }
         return result;
     });

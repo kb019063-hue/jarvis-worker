@@ -28,9 +28,29 @@ order. Paint inheritance and `currentColor` reach descendants and use instances
 ([phase](../phases/1431-svg-fill-and-stroke-follow-the-document-cascade.md),
 [finding](../findings/1431-svg-fill-and-stroke-did-not-follow-the-document-cascade.md)).
 
-**Still open:** route the other SVG presentation properties (including
-`opacity`) through the same cascade, keeping SVG-only properties that
-`ComputedStyle` does not model.
+Phase 1471 routes **`opacity`, `fill-opacity` and `stroke-opacity`** through
+the document cascade. `opacity` is non-inherited and applied once to the whole
+element or group; the two paint opacities inherit. Presentation hints remain
+below author declarations, including rollback, and computed style exposes the
+same values ([phase](../phases/1471-svg-opacity-follows-the-document-cascade.md),
+[finding](../findings/1471-svg-opacity-did-not-follow-the-document-cascade.md)).
+
+**Phase 1521 routes the stroke geometry and `fill-rule`** ([phase](../phases/1521-svg-stroke-geometry-follows-the-cascade.md), [finding](../findings/1521-svg-stroke-geometry-ignored-the-stylesheet.md)): `stroke-width`, `stroke-dashoffset` (lengths canonicalised to px against font, root and the viewport diagonal), `stroke-miterlimit` (a number), `stroke-linecap`, `stroke-linejoin` and `fill-rule` (keywords) join the probe machinery — hints below author rules, `all:` expanded, inheritance and rollback as for fill. Suite 1471's two `all:` cases pin `stroke-width:6` after the `all:`, since `all:` now honestly resets the width to 1px under them.
+
+**Phase 1595 routes `display` and `visibility`** ([phase](../phases/1595-svg-display-visibility-follow-the-cascade.md), [finding](../findings/1595-svg-display-visibility-ignored-the-stylesheet.md)): both properties join the painter's probe cascade and the script-facing SVG hint cascade, with non-inherited `display`, inherited `visibility`, layer rollback, root SVG and `<use>`/`<symbol>` coverage.
+
+**Phase 1639 routes `stroke-dasharray`** ([phase](../phases/1639-svg-stroke-dasharray-follows-the-cascade.md), [finding](../findings/1639-svg-stroke-dasharray-did-not-follow-the-document-cascade.md)): its comma/whitespace list grammar, computed list, variables, comments, inheritance, `all:` and layer rollback now join the painter and script-facing cascades, with presentation attributes retained as lower-priority hints. Negative literals are invalid; evaluated math is clamped to the permitted non-negative range.
+
+**Done in Phase 1700** ([phase](../phases/1700-a-nested-svgs-own-diagonal-is-the-percentage-basis-inside-it.md),
+[finding](../findings/1700-the-percentage-basis-was-the-roots-diagonal.md)): percentage stroke
+lengths under a nested `<svg>` now resolve against that viewport's own normalised
+diagonal. `SvgFontCascade::basis_for` walks to the nearest enclosing `<svg>`, asks
+`svg_viewport_of` for the coordinate system it establishes (`width`/`height` against
+the enclosing viewport, or its `viewBox`) and caches it per `<svg>`; the outermost
+`<svg>` keeps the basis the cascade was built with, so Phase 1521's answers stand.
+The suite paints six documents and ten pixels, and it fails on the base at the first
+one that separates the two bases. Still open, and not this task's: a `<use>` instance
+of a `<symbol>`, whose viewport is the instance's and not a DOM ancestor's.
 
 ## Files
 
@@ -44,8 +64,13 @@ order. Paint inheritance and `currentColor` reach descendants and use instances
 `docs/phases/1352-letter-spacing-and-word-spacing-reach-svg-text.md`,
 `docs/phases/1366-svg-font-size-follows-the-document-cascade.md`,
 `docs/phases/1428-svg-text-spacing-follows-the-document-cascade.md`,
-`docs/phases/1431-svg-fill-and-stroke-follow-the-document-cascade.md`, SVG 2 §6.4
-(Styling), CSS Cascade 5 §6.1.
+`docs/phases/1431-svg-fill-and-stroke-follow-the-document-cascade.md`,
+`docs/phases/1471-svg-opacity-follows-the-document-cascade.md`,
+`docs/phases/1595-svg-display-visibility-follow-the-cascade.md`,
+`docs/findings/1595-svg-display-visibility-ignored-the-stylesheet.md`,
+`docs/phases/1639-svg-stroke-dasharray-follows-the-cascade.md`,
+`docs/findings/1639-svg-stroke-dasharray-did-not-follow-the-document-cascade.md`,
+SVG 2 §6.4 (Styling), §14.5 (opacity), CSS Cascade 5 §6.1.
 
 ## Note
 

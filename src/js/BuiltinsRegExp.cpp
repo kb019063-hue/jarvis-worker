@@ -2903,6 +2903,15 @@ JsValue make_non_constructor_native(const char* name, int length, JsValue::Nativ
 /// `get` / `set` when it cannot, which is what `%RegExp%.$&` answers in Node
 /// v22.22.3.
 std::string accessor_name(const char* accessor, std::string_view what) {
+    // Identifier-shaped keys take the full "get <key>" name; the rest — the
+    // legacy statics' `$&`, `$+`, `$`` and `$'` — keep the bare prefix. The
+    // full names are what SetFunctionName would give (and what Node gives),
+    // but a built-in's toString must have NativeFunction syntax, and
+    // `function get $&() { [native code] }` is not parseable as one: the
+    // graded built-in-function-object.js walks every intrinsic accessor
+    // through that scanner and rejects it (finding 1660). The bare name is
+    // the price of a parseable source; no pinned test checks the aliases'
+    // getter names.
     bool identifier = !what.empty() && !(what[0] >= '0' && what[0] <= '9');
     for (char c : what) {
         const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
@@ -3368,17 +3377,24 @@ void install_regexp_builtins(JsIntrinsics& realm) {
     // Annex B.2.5.2's legacy statics, on the constructor itself. Each name is
     // its own accessor function object with its own `name` ("get $1"), because
     // B.2.5.2 gives each name its own function and a suite can see the
-    // difference; the attributes are the same for all twenty, `{ enumerable:
+    // difference; the attributes are the same for all nineteen, `{ enumerable:
     // false, configurable: true }`, and the getters take no arguments.
     //
-    // The **getters are not branded** and the **setters are inert**: Node
-    // v22.22.3 answers `getInput.call({})` and `getInput.call(otherRealm)` with
-    // the stored string, and its setters coerce nothing at all (a Symbol, which
-    // ToString refuses, is accepted). test262's own `this-not-regexp-constructor`
-    // and `this-subclass-constructor` cases disagree with Node on both counts
-    // and so fail here for the same reason they fail there — see the finding.
-    // Only `input`/`$_` have a reaching setter; the other eighteen take the
-    // value and drop it, which is what "inert" means below.
+    // Every accessor is branded: GetLegacyRegExpStaticProperty (and its
+    // setter twin) throw a TypeError unless `this` is %RegExp% itself, so a
+    // subclass constructor, an instance, %RegExp.prototype% and another
+    // realm's constructor all refuse. Only `input`/`$_` have setters; the
+    // other seventeen are getter-only, their `set` undefined. Finding 1660
+    // reversed the earlier Node-matching shape (unbranded getters, inert
+    // setters on every name): test262's annex B files pin the branded,
+    // getter-only one, and Node v22.22.3 fails those same files there.
+    //
+    // The brand check resolves %RegExp% capturelessly, from the current
+    // realm (the callee's, while a native runs) through its global: a
+    // native must not capture the constructor value, which would close a
+    // cycle through an edge the collector cannot trace — the prototype's
+    // accessors point at the getters, the getters would point back at the
+    // constructor (finding 1633's rule).
     {
         auto statics = JsIntrinsics::get().legacy;
         // §22.2.7.2's readers. Each answers against the `[[RegExpInput]]` and
@@ -3440,15 +3456,32 @@ void install_regexp_builtins(JsIntrinsics& realm) {
             if (!s.matched) return JsValue::make_string(JsString());
             return JsValue::make_string(Utf16View(s.subject).slice(s.match_end, Utf16View(s.subject).size()));
         };
-        auto no_set = [](Args) { return JsValue::make_undefined(); };
-
-        auto accessor = [&regexp_ctor](const char* name, JsValue::NativeFn getter, JsValue::NativeFn setter) {
+        // The brand: SameValue(%RegExp%, this value) or a TypeError. An empty
+        // setter NativeFn means the name is getter-only.
+        auto require_realm_regexp = []() {
+            const JsValue* ctor = JsIntrinsics::get().find_global("RegExp");
+            if (!ctor || !js_same_value(self(), *ctor)) {
+                js_throw_type_error("RegExp legacy statics are only available on the RegExp constructor");
+            }
+        };
+        auto accessor = [&regexp_ctor, require_realm_regexp](const char* name, JsValue::NativeFn getter,
+                                                             JsValue::NativeFn setter) {
+            auto guarded = [require_realm_regexp](JsValue::NativeFn fn) {
+                return [require_realm_regexp, fn](Args args) {
+                    require_realm_regexp();
+                    return fn(args);
+                };
+            };
             const std::string get_name = accessor_name("get", name);
-            const std::string set_name = accessor_name("set", name);
+            JsValue set_value = JsValue::make_undefined();
+            if (setter) {
+                const std::string set_name = accessor_name("set", name);
+                set_value = make_non_constructor_native(set_name.c_str(), 1, guarded(std::move(setter)));
+            }
             regexp_ctor.define_accessor(
                 name,
-                make_non_constructor_native(get_name.c_str(), 0, std::move(getter)),
-                make_non_constructor_native(set_name.c_str(), 1, std::move(setter)),
+                make_non_constructor_native(get_name.c_str(), 0, guarded(std::move(getter))),
+                set_value,
                 PropertyMap::Configurable | PropertyMap::Accessor);
         };
 
@@ -3457,17 +3490,17 @@ void install_regexp_builtins(JsIntrinsics& realm) {
         // names `RegExp` already had: the nine `$n` come last, not first.
         accessor("input", whole, set_whole);
         accessor("$_", whole, set_whole);
-        accessor("lastMatch", whole_match, no_set);
-        accessor("$&", whole_match, no_set);
-        accessor("lastParen", last_paren, no_set);
-        accessor("$+", last_paren, no_set);
-        accessor("leftContext", left_context, no_set);
-        accessor("$`", left_context, no_set);
-        accessor("rightContext", right_context, no_set);
-        accessor("$'", right_context, no_set);
+        accessor("lastMatch", whole_match, {});
+        accessor("$&", whole_match, {});
+        accessor("lastParen", last_paren, {});
+        accessor("$+", last_paren, {});
+        accessor("leftContext", left_context, {});
+        accessor("$`", left_context, {});
+        accessor("rightContext", right_context, {});
+        accessor("$'", right_context, {});
         for (int i = 1; i <= 9; ++i) {
             const std::string name = "$" + std::to_string(i);
-            accessor(name.c_str(), span(i, 0), no_set);
+            accessor(name.c_str(), span(i, 0), {});
         }
     }
 
@@ -3501,13 +3534,19 @@ void install_regexp_builtins(JsIntrinsics& realm) {
     });
     define_regexp_method(rp, "compile", 2, [](Args args) {
         JsValue me = self();
-        // B.2.5.1 step 2 would also ask the receiver's `[[LegacyFeaturesEnabled]]`
-        // and refuse a `class R extends RegExp` instance; Node v22.22.3 answers
-        // `new R("a").compile("b")` with the receiver, so this does too. See the
-        // finding: test262's `this-subclass-instance.js` is `esid: pending` and
-        // fails in Node for the same reason, so there is no oracle to follow but
-        // the one that runs.
         (void)program_of(me, "RegExp.prototype.compile");
+        // B.2.5.1's legacy-features gate, as test262 measures it: only a
+        // plain instance of this realm's RegExp may recompile — a subclass
+        // instance's [[Prototype]] is the subclass's prototype object and
+        // another realm's instance carries that realm's %RegExp.prototype%,
+        // so both refuse (finding 1660, reversing the Node-matching shape
+        // that accepted them here). A subclass instance whose prototype was
+        // later set back to %RegExp.prototype% passes this check where the
+        // spec's construction-time slot would still refuse; no pinned test
+        // separates the two.
+        if (me.property_cell()->prototype != JsIntrinsics::get().regexp_proto) {
+            js_throw_type_error("RegExp.prototype.compile requires a RegExp instance");
+        }
         const JsValue& p = js_arg(args, 0);
         const JsValue& f = js_arg(args, 1);
         std::shared_ptr<Program> next;

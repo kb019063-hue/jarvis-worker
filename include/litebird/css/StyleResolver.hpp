@@ -99,6 +99,12 @@ enum class Display : uint8_t {
     FlowRoot
 };
 
+/// CSS UI appearance. The native checkbox/radio painter is used for every
+/// value except `none`; the legacy keywords keep their computed spelling.
+enum class Appearance : uint8_t {
+    None, Auto, Button, Textfield, Menulist, Checkbox, Radio, Searchfield, Textarea, Listbox
+};
+
 /// CSS `overflow` values (only "does this establish a BFC" matters to layout).
 enum class Overflow : uint8_t {
     Visible,
@@ -215,6 +221,10 @@ enum class FlexWrap : uint8_t {
 };
 
 enum class JustifyContent : uint8_t {
+    // `normal` is its own value, apart from `start`/`flex-start`: in a
+    // grid, normal stretches auto tracks and start does not (Align 3
+    // §10), while flex layout reads normal as flex-start.
+    Normal,
     FlexStart,
     FlexEnd,
     Center,
@@ -582,6 +592,9 @@ enum class TextDecorationThickness : uint8_t { Auto, FromFont, Length, FontRelat
 /// mean `auto`, and are accepted and not stored.
 enum class UnderlinePosition : uint8_t { Auto, FromFont, Under };
 
+/// CSS Text Decoration 4 §2.4's `text-decoration-skip-ink`.
+enum class SkipInk { Auto, None, All };
+
 /// `text-underline-offset` (CSS Text Decoration 4 §3.3): `auto`, a length, or a
 /// percentage of the element's own 1em. `FontRelative` keeps the factor (`20%`
 /// is 0.2), multiplied by the element's font size at paint time. Positive moves
@@ -694,6 +707,15 @@ struct ComputedStyle {
     std::vector<CounterOp> counter_reset;
     std::vector<CounterOp> counter_increment;
     std::vector<CounterOp> counter_set;
+    /// CSS Generated Content 3 `quotes` (Phase 1751): the opening/closing
+    /// string pairs `open-quote`/`close-quote` insert, one pair per quote
+    /// depth with the last pair reused past the list's end. The initial
+    /// value `auto` is the two curly pairs below; `quotes_none` is
+    /// `quotes: none`, where the depth still moves but nothing is
+    /// inserted. Inherited (both fields travel together).
+    std::vector<std::pair<std::string, std::string>> quotes{
+        {"\u201C", "\u201D"}, {"\u2018", "\u2019"}};
+    bool quotes_none{false};
     Color color{Color::black()};
     Color background_color{Color::transparent()};
     bool has_background_image{false};
@@ -1056,6 +1078,10 @@ struct ComputedStyle {
     /// Inherited (CSS Text Decoration 4 §3.1, §3.3), but not part of the
     /// `text-decoration` shorthand, so the shorthand never resets them.
     UnderlinePosition text_underline_position{UnderlinePosition::Auto};
+    /// `text-decoration-skip-ink` (CSS Text Decoration 4 §2.4), inherited:
+    /// `auto` skips the ink a glyph crosses, `none` draws through it, `all`
+    /// skips whether or not a glyph crosses.
+    SkipInk text_decoration_skip_ink{SkipInk::Auto};
     UnderlineOffset text_underline_offset_kind{UnderlineOffset::Auto};
     float text_underline_offset{0.0f};
     Direction direction{Direction::Ltr};
@@ -1071,6 +1097,12 @@ struct ComputedStyle {
     // not yet implement these properties (see finding 1164).
     bool word_break_all{false};
     bool overflow_wrap_anywhere{false};
+    /// `overflow-wrap: break-word`: the same emergency break as `anywhere`
+    /// (CSS Text 4 §5.5) — a word first on its line that still does not fit
+    /// is split — but no part of the min-content sizing, where the word stays
+    /// whole. Phase 1462's row kept this value unstored; the breaker's
+    /// emergency is the only door it opens.
+    bool overflow_wrap_break_word{false};
     VerticalAlign vertical_align{VerticalAlign::Baseline};
     Visibility visibility{Visibility::Visible};
 
@@ -1110,6 +1142,7 @@ struct ComputedStyle {
                text_decoration_thickness_kind == o.text_decoration_thickness_kind &&
                text_decoration_thickness == o.text_decoration_thickness &&
                text_underline_position == o.text_underline_position &&
+               text_decoration_skip_ink == o.text_decoration_skip_ink &&
                text_underline_offset_kind == o.text_underline_offset_kind &&
                text_underline_offset == o.text_underline_offset;
     }
@@ -1289,10 +1322,17 @@ struct ComputedStyle {
     // Flexbox properties
     FlexDirection flex_direction{FlexDirection::Row};
     FlexWrap flex_wrap{FlexWrap::NoWrap};
-    JustifyContent justify_content{JustifyContent::FlexStart};
+    JustifyContent justify_content{JustifyContent::Normal};
     AlignItems align_items{AlignItems::Stretch};
     AlignContent align_content{AlignContent::Stretch};
     AlignSelf align_self{AlignSelf::Auto};
+    /// `align-self: baseline` or `first baseline` (CSS Align 3 §5.2): an item that
+    /// participates in baseline alignment. Layout still places it as `auto`;
+    /// the baseline of an `inline-flex` box reads it (Phase 1546).
+    bool align_self_baseline{false};
+    /// `order` (CSS Flexbox 1 §5.4). Layout places items in document order; the
+    /// baseline of an `inline-flex` box reads it (Phase 1546).
+    int flex_order{0};
     AlignItems justify_items{AlignItems::Stretch};
     AlignSelf justify_self{AlignSelf::Auto};
     float gap{0.0f};
@@ -1351,6 +1391,14 @@ struct ComputedStyle {
     };
     std::vector<GridAutoRowDef> grid_auto_rows;
     std::vector<GridAutoRowDef> grid_auto_columns;
+    /// `grid-auto-flow` (CSS Grid §7.7): bit 1 is `column` (the auto-placement
+    /// fills a column before the next), bit 2 is `dense`. Zero is `row`.
+    static constexpr uint8_t kGridFlowColumn = 1;
+    static constexpr uint8_t kGridFlowDense = 2;
+    uint8_t grid_auto_flow{0};
+
+    // CSS UI appearance is non-inherited; the UA gives checkbox/radio auto.
+    Appearance appearance{Appearance::None};
 
     // Transitions and Animations
     float opacity{1.0f};
@@ -1373,6 +1421,10 @@ struct ComputedStyle {
     std::string translate_str;
     std::string rotate_str;
     std::string scale_str;
+    // `clip-path` and `clip` as declared (empty for none and auto). Painted by
+    // PaintCommand: `clip-path: inset()` and `clip: rect()` only.
+    std::string clip_path_str;
+    std::string clip_str;
 
     // CSS Custom Properties (Variables)
     std::unordered_map<std::string, std::string> custom_properties;
@@ -1581,6 +1633,15 @@ public:
     bool matches_selector_for_pseudo(const std::shared_ptr<Element>& element,
                                      const Selector& selector, int which) const;
 
+    /// `::part(name)` (CSS Shadow Parts §3): the name a selector's subject
+    /// pseudo-element names, false for any other selector.
+    static bool part_name_of(const Selector& selector, std::string& name);
+    /// Whether `host` matches what precedes the subject `::part()` of
+    /// `selector`; the pseudo-element left out and its type counted in
+    /// `out_spec`, as CSS Selectors 4 §17 counts it.
+    bool matches_part_of_host(const std::shared_ptr<Element>& host, const Selector& selector,
+                              Specificity* out_spec) const;
+
     /// The style of `element`'s `::backdrop` (CSS Positioned Layout 4 §7.2):
     /// the box the size of the viewport that an element in the top layer has
     /// beneath it. The pseudo-element inherits from nothing, so every property
@@ -1622,7 +1683,9 @@ public:
     std::string evaluate_content(const std::string& raw, const Element* element,
                                  const std::unordered_map<std::string, std::string>& vars,
                                  const std::unordered_map<std::string, std::vector<int>>* counters,
-                                 bool* plain = nullptr) const;
+                                 bool* plain = nullptr,
+                                 const ComputedStyle* quote_style = nullptr,
+                                 int* quote_depth = nullptr) const;
     /// Parse `counter-*` properties into `ComputedStyle` (Phase 379).
     static std::vector<CounterOp> parse_counter_ops(const std::string& raw, int default_value);
 
@@ -1660,7 +1723,10 @@ private:
     // origin; with one origin group here they answer alike.
     static bool is_revert_value(const std::string& keyword);
     /// Applies a single longhand property (no shorthand expansion).
-    void apply_longhand(ComputedStyle& style, const std::string& prop, const std::string& val) const;
+    /// `prop` is by value: a logical size is mapped to the physical one it
+    /// names before anything else is done with it, so every branch below reads
+    /// the name the box is actually sized by.
+    void apply_longhand(ComputedStyle& style, std::string prop, const std::string& val) const;
     /// `text-decoration-thickness`: `auto`, `from-font`, a length or a
     /// percentage/`em` (kind and value). False for anything else.
     bool parse_decoration_thickness(std::string_view val, TextDecorationThickness& kind, float& value) const;
@@ -1702,6 +1768,27 @@ private:
     /// the initial containing block being the viewport. -1 when the chain
     /// holds a width this does not read (finding 1275).
     float fast_width_px(const std::shared_ptr<Element>& el) const;
+    /// The block size of `el` as its `height` declares it, the mirror of
+    /// `fast_width_px` on the block axis: a length as written, or a
+    /// percentage of its containing block's own height, each resolved up the
+    /// tree, the initial containing block being the viewport. A block size is
+    /// definite only when the box declares one, so `height: auto` and what
+    /// this cannot read answer -1 (an indefinite block size; the inline-size
+    /// `auto` of `fast_width_px` is definite for a block box, a block size
+    /// `auto` is not). What a container query's block-axis feature is read
+    /// against (task 876).
+    float fast_height_px(const std::shared_ptr<Element>& el) const;
+    /// The inline and block sizes of the query container of `element` for a
+    /// query that names `name` (empty: any container), selected the way CSS
+    /// Conditional 5 §5.4 selects it: the nearest ancestor that is a valid
+    /// query container for every feature in the query. `needs_block` is
+    /// whether the query asks for the block axis; then an `inline-size`
+    /// ancestor is not a valid query container and is passed over, so an
+    /// outer `size` one answers. `inline_out`/`block_out` receive the two
+    /// sizes, each -1 when there is no such container or that size is not
+    /// definite.
+    void query_container_sizes(const std::shared_ptr<Element>& element, const std::string& name,
+                               bool needs_block, float& inline_out, float& block_out) const;
     bool get_inline_property(const Element& el, const std::string& prop, std::string& out) const;
 
     // The legacy UA sheet declares an opaque white body, although the initial
@@ -1738,6 +1825,13 @@ private:
     mutable bool m_inherit_parent_is_slot{false};
     /// The flat-tree parent's style when it makes no box (see `resolve_style`).
     mutable const ComputedStyle* m_flat_parent{nullptr};
+    /// The writing mode the element's own cascade ends with, known before its
+    /// declarations are replayed so that a logical `inline-size` is the axis
+    /// the mode gives it whichever order the two were declared in: Chromium
+    /// 158 lays `inline-size: 50px; writing-mode: vertical-rl` out 12 by 50,
+    /// and the reverse order the same. Empty outside a resolve, where the mode
+    /// already applied is the one to use.
+    mutable std::string m_cascade_writing_mode;
     /// The parent `inherit` takes for a background longhand: none for a slotted
     /// child, so the initial value is kept, as the browser shows; otherwise the
     /// flat-tree parent, which is the box parent unless it makes no box.
@@ -1753,6 +1847,11 @@ private:
     mutable std::unordered_map<const Element*, std::size_t> m_depth_cache;
     mutable std::unordered_map<const Element*, float> m_container_inline_cache;
     mutable std::unordered_map<const Element*, std::unordered_map<std::string, float>> m_named_container_inline_cache;
+    /// The query-container sizes of task 876, keyed by element, then by a
+    /// name composed with whether the query needs the block axis: the
+    /// selection (which ancestor) depends on that, so the inline and block
+    /// sizes of one query are cached apart from another's.
+    mutable std::unordered_map<const Element*, std::unordered_map<std::string, std::pair<float, float>>> m_container_size_cache;
     mutable std::unordered_map<const Selector*, std::unordered_map<const Element*, DescPrefixEntry>> m_desc_prefix_cache;
 
     int layer_rank(const std::string& layer_name) const;

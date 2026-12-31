@@ -12,6 +12,10 @@ void install_object_builtins(JsIntrinsics& realm);      // Object, Function.prot
 /// three attributes true, without invoking a setter. Ordinary rejection is
 /// false; abrupt completions from an exotic definition still propagate.
 bool js_create_data_property(JsValue object, const std::string& key, const JsValue& value);
+/// CreateDataPropertyOrThrow on an object: the same define with Throw on —
+/// an ordinary refusal (a proxy trap that answers falsish among them) throws
+/// the refusal's own sentence instead of returning false.
+void js_create_data_property_or_throw(JsValue object, const std::string& key, const JsValue& value);
 /// The array-index storage path shared with Array methods. `array` must be
 /// an array; ordinary refusals return false rather than throwing.
 bool js_create_array_data_property(JsValue array, size_t index, const JsValue& value);
@@ -119,6 +123,21 @@ JsValue js_regexp_match_all(const JsValue& regex, const JsString& subject);
 double js_regexp_search(const JsValue& regex, const JsString& subject);
 /// String.prototype.split with a regular expression separator.
 JsValue js_regexp_split(const JsValue& regex, const JsString& subject, double limit);
+
+/// A `WebAssembly.Module` for the structured clone algorithm: `true` with
+/// `out` set to a fresh object in the current realm over the same compiled
+/// module, or `false` when the value is not one. The JavaScript API marks
+/// `Module` `[Serializable]`, so a clone of it is a module and not a refusal:
+/// the code is not copied, and both objects run it (Phase 1658). `Instance`,
+/// `Memory`, `Table` and `Global` are not serializable and stay refused.
+bool js_wasm_module_clone(const JsValue& value, JsValue& out);
+/// The compiled module behind a `WebAssembly.Module` object, or null for
+/// anything else: what the structured-clone packet writes down instead of
+/// copying the code (Phase 1658).
+std::shared_ptr<const wasm::Module> js_wasm_module_of(const JsValue& value);
+/// A `WebAssembly.Module` object in the current realm over `module`, over
+/// code it shares rather than copies.
+JsValue js_wasm_module_object(const std::shared_ptr<const wasm::Module>& module);
 
 /// Expands `$&`, `$1`, `$<name>`, "$`", `$'` and `$$` in a replacement template.
 /// `captures[0]` is the whole match; an unmatched group is marked absent.

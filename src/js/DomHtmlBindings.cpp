@@ -10,16 +10,27 @@
 #include "litebird/render/SvgRenderer.hpp"
 #include "litebird/render/ImageDecoder.hpp"
 #include "litebird/render/MediaAudioCodecs.hpp"
+#include "litebird/render/Mp4Container.hpp"
+#include "litebird/render/OggContainer.hpp"
+#include "litebird/render/WebmContainer.hpp"
+#include "litebird/render/Mp3Container.hpp"
+#include "litebird/render/MpegTsContainer.hpp"
+#include "litebird/render/MpegPsContainer.hpp"
+#include "litebird/net/DataUrl.hpp"
 #include "litebird/render/SvgRenderer.hpp"
 #include "litebird/render/WebGL.hpp"
 #include "litebird/js/ImageBitmap.hpp"
 #include "litebird/js/TypedArray.hpp"
 
 #include <array>
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <limits>
+#include <iomanip>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -160,6 +171,309 @@ void media_slot_set_string(const JsValue& wrapper, const char* name, const std::
     set_slot(wrapper, name, str(value));
 }
 
+// --- loading data: media with the row's demuxers ------------------------------
+//
+// The element's load path used to know exactly one kind of bytes — WAV — and
+// answered every other data URL as unsupported. The row's container demuxers
+// landed since (#1464 MP4/Ogg, #1505 WebM, #1537 MP3, #1566 MPEG-TS, #1591
+// MPEG-PS), so the load path now sniffs every container those parsers read
+// and answers what the engine can honestly answer for the bytes:
+//
+//   * files whose audio decodes — WAV PCM, an MP4's PCM (`ipcm`/`fpcm`/`twos`
+//     family) tracks, an MPEG audio stream's layers I and II and MPEG-1
+//     layer III (the decoder #1728 landed) — load metadata:
+//     HAVE_ENOUGH_DATA, a finite duration, `buffered` and `currentSrc` set.
+//   * files whose codecs stay refused — vorbis, opus, flac, Layer III, AAC,
+//     H.264 and the rest — answer the resource-selection failure the HTML
+//     specification answers for codecs the user agent cannot decode:
+//     MEDIA_ERR_SRC_NOT_SUPPORTED carrying the codec's recorded refusal
+//     reason, HAVE_NOTHING, NaN duration — so `play()` rejects instead of
+//     resolving into silence.
+//
+// Duration arithmetic per container: an MP4's track duration over its own
+// timescale (`mdhd`), an MPEG audio stream's frames-times-samples-per-frame
+// over the rate (the demuxer's `duration_ns`), a TS or PS audio track's PES
+// PTS span over the 90 kHz clock. The element never decodes anything here:
+// decodability is the codec's identity, the same identity
+// `decode_mpeg_audio_layers_1_2` and `decode_pcm_track` answer to.
+struct MediaLoadAnswer {
+    bool ok = false;              // true: metadata loads
+    double duration_seconds = 0;  // finite when ok
+    std::string refusal;          // why not, when not ok
+};
+
+std::string media_webm_codec_display(const std::string& codec_id) {
+    // "A_OPUS" reads "opus audio", "V_VP9" reads "VP9 video" — the display
+    // the refusal reasons use, per Matroska's codec registry.
+    if (codec_id == "A_OPUS") return "opus audio";
+    if (codec_id == "A_VORBIS") return "vorbis audio";
+    if (codec_id == "V_VP8") return "VP8 video";
+    if (codec_id == "V_VP9") return "VP9 video";
+    if (codec_id == "V_AV1") return "AV1 video";
+    return codec_id;
+}
+
+/// One track's answer: true when this wiring loads the track's codec.
+bool media_track_loadable_mp4(const Mp4Container::Track& t) {
+    return t.is_audio && t.is_pcm();
+}
+
+MediaLoadAnswer media_load_data_media(const uint8_t* data, std::size_t size) {
+    MediaLoadAnswer ans;
+    auto refuse = [&ans](const std::string& reason) {
+        ans.ok = false;
+        ans.refusal = reason;
+    };
+
+    // WAV: the landed decode answers both the sniff and the duration.
+    if (size >= 12 && std::memcmp(data, "RIFF", 4) == 0 && std::memcmp(data + 8, "WAVE", 4) == 0) {
+        WavAudio wav;
+        std::string err;
+        if (!decode_wav(data, size, wav, err)) {
+            refuse(err);
+            return ans;
+        }
+        ans.ok = true;
+        ans.duration_seconds = wav.duration_seconds;
+        return ans;
+    }
+
+    // Ogg: every codec Ogg carries is compressed, so any Ogg the parser
+    // accepts is refused by the codec the first stream's bos names.
+    if (size >= 4 && std::memcmp(data, "OggS", 4) == 0) {
+        OggContainer::File ogg = OggContainer::parse(data, size);
+        if (ogg.status != OggContainer::Status::Ok) {
+            refuse("Ogg container error: " + ogg.error);
+            return ans;
+        }
+        if (ogg.streams.empty()) {
+            refuse("Ogg file carries no logical bitstream");
+            return ans;
+        }
+        const std::string& codec = ogg.streams.front().codec;
+        refuse(codec.empty() ? "an unrecognized Ogg codec is not decoded"
+                             : codec + " audio is not decoded");
+        return ans;
+    }
+
+    // WebM: the EBML document's tracks name their codecs; every one is
+    // refused here, video and audio alike.
+    if (WebmContainer::looks_like_webm(data, size)) {
+        WebmContainer::File webm = WebmContainer::parse(data, size);
+        if (webm.status != WebmContainer::Status::Ok) {
+            refuse("WebM container error: " + webm.error);
+            return ans;
+        }
+        for (const auto& t : webm.tracks) {
+            if (t.is_video || t.is_audio) {
+                refuse(media_webm_codec_display(t.codec_id) + " is not decoded");
+                return ans;
+            }
+        }
+        refuse("a WebM document with no playable track");
+        return ans;
+    }
+
+    // MP4: a `ftyp` box opens it. A video track, or an audio track this
+    // wiring does not decode (everything but PCM), refuses with the codec
+    // the `stsd` entry names; a fragmented movie refuses with the parser's
+    // own reason.
+    if (size >= 12 && std::memcmp(data + 4, "ftyp", 4) == 0) {
+        Mp4Container::File mp4 = Mp4Container::parse(data, size);
+        if (mp4.status != Mp4Container::Status::Ok) {
+            refuse("MP4 container error: " + mp4.error);
+            return ans;
+        }
+        double duration = 0.0;
+        bool any_audio = false;
+        for (const auto& t : mp4.tracks) {
+            if (t.is_video) {
+                refuse(t.codec_fourcc + " video is not decoded");
+                return ans;
+            }
+            if (t.is_audio) {
+                any_audio = true;
+                if (!media_track_loadable_mp4(t)) {
+                    refuse("MP4 audio codec '" + t.codec_fourcc +
+                           "' is not decoded (only PCM tracks load)");
+                    return ans;
+                }
+                if (t.timescale > 0) {
+                    duration = std::max(duration, static_cast<double>(t.duration_in_timescale) /
+                                                       static_cast<double>(t.timescale));
+                }
+            }
+        }
+        if (!any_audio) {
+            refuse("an MP4 with no audio track");
+            return ans;
+        }
+        ans.ok = true;
+        ans.duration_seconds = duration;
+        return ans;
+    }
+
+    // MPEG audio: an ID3 tag or a frame sync opens it. Layer III refuses
+    // with its recorded reason; layers I and II load with the demuxer's
+    // frames-times-samples duration.
+    if (size >= 3 && std::memcmp(data, "ID3", 3) == 0) {
+        Mp3Container::File mp3 = Mp3Container::parse(data, size);
+        if (mp3.status != Mp3Container::Status::Ok) {
+            refuse("MP3 container error: " + mp3.error);
+            return ans;
+        }
+        // #1728 landed MPEG-1 Layer III's decoder; the low-sampling-
+        // frequency extension's Layer III stays its own piece, and the
+        // refusal is the recorded one.
+        if (mp3.layer == 3 && mp3.version_name != "MPEG1") {
+            refuse("MPEG audio layer III in the low-sampling-frequency "
+                   "extension (MPEG-2/2.5) is not decoded");
+            return ans;
+        }
+        ans.ok = true;
+        ans.duration_seconds = static_cast<double>(mp3.duration_ns) / 1e9;
+        return ans;
+    }
+    if (size >= 2 && data[0] == 0xFF && (data[1] & 0xE0) == 0xE0) {
+        Mp3Container::File mp3 = Mp3Container::parse(data, size);
+        if (mp3.status == Mp3Container::Status::Ok) {
+            if (mp3.layer == 3 && mp3.version_name != "MPEG1") {
+                refuse("MPEG audio layer III in the low-sampling-frequency "
+                       "extension (MPEG-2/2.5) is not decoded");
+                return ans;
+            }
+            ans.ok = true;
+            ans.duration_seconds = static_cast<double>(mp3.duration_ns) / 1e9;
+            return ans;
+        }
+        if (mp3.status == Mp3Container::Status::Malformed) {
+            refuse("MP3 container error: " + mp3.error);
+            return ans;
+        }
+        // A 0xFF 0xEx head is no MPEG audio frame after all: fall through
+        // to the unrecognized answer below.
+    }
+
+    // MPEG audio layers in a TS or PS track: the layer the payload names
+    // decides, the way `decode_mpeg_audio_layers_1_2` would.
+    auto ts_ps_audio_decodable = [](const uint8_t* payload, std::size_t payload_size,
+                                    std::string& why_not) {
+        Mp3Container::File mp3 = Mp3Container::parse(payload, payload_size);
+        if (mp3.status == Mp3Container::Status::Ok
+            && ((mp3.layer >= 1 && mp3.layer <= 2)
+                || (mp3.layer == 3 && mp3.version_name == "MPEG1"))) return true;
+        if (mp3.status == Mp3Container::Status::Ok && mp3.layer == 3) {
+            why_not = "MPEG audio layer III in the low-sampling-frequency "
+                      "extension (MPEG-2/2.5) is not decoded";
+        } else {
+            why_not = "the MPEG audio layer the PES payload names is not identified";
+        }
+        return false;
+    };
+
+    // MPEG-TS: a sync byte every 188 bytes opens it. A video track or an
+    // audio track whose codec is not MPEG audio refuses with the name the
+    // stream_type table gives; MPEG audio loads with the PTS span.
+    if (MpegTsContainer::looks_like_mpegts(data, size)) {
+        MpegTsContainer::File ts = MpegTsContainer::parse(data, size);
+        if (ts.status != MpegTsContainer::Status::Ok) {
+            refuse("MPEG-TS container error: " + ts.error);
+            return ans;
+        }
+        for (const auto& programme : ts.programmes) {
+            for (const auto& t : programme.tracks) {
+                if (t.kind == MpegTsContainer::TrackKind::Video) {
+                    refuse(t.codec_name + " is not decoded");
+                    return ans;
+                }
+                if (t.kind == MpegTsContainer::TrackKind::Audio && !t.samples.empty()) {
+                    if (t.stream_type == 0x03 || t.stream_type == 0x04) {
+                        std::string why_not;
+                        const auto& s = t.samples.front();
+                        if (!ts_ps_audio_decodable(data + s.offset + (s.pes_size - s.payload_size),
+                                                   s.payload_size, why_not)) {
+                            refuse(why_not);
+                            return ans;
+                        }
+                        uint64_t min_pts = 0, max_pts = 0;
+                        bool have_pts = false;
+                        for (const auto& s2 : t.samples) {
+                            if (!s2.has_pts) continue;
+                            if (!have_pts) { min_pts = max_pts = s2.pts; have_pts = true; }
+                            else {
+                                min_pts = std::min(min_pts, s2.pts);
+                                max_pts = std::max(max_pts, s2.pts);
+                            }
+                        }
+                        if (!have_pts) {
+                            refuse("the MPEG audio PES carries no PTS to span a duration from");
+                            return ans;
+                        }
+                        ans.ok = true;
+                        ans.duration_seconds = static_cast<double>(max_pts - min_pts) / 90000.0;
+                        return ans;
+                    }
+                    refuse(t.codec_name + " is not decoded");
+                    return ans;
+                }
+            }
+        }
+        refuse("a transport stream with no audio track");
+        return ans;
+    }
+
+    // MPEG-PS: a pack header opens it, same track rules as the TS.
+    if (size >= 4 && std::memcmp(data, "\x00\x00\x01\xBA", 4) == 0) {
+        MpegPsContainer::File ps = MpegPsContainer::parse(data, size);
+        if (ps.status != MpegPsContainer::Status::Ok) {
+            refuse("MPEG-PS container error: " + ps.error);
+            return ans;
+        }
+        for (const auto& t : ps.tracks) {
+            if (t.kind == MpegPsContainer::TrackKind::Video) {
+                refuse(t.codec_name + " is not decoded");
+                return ans;
+            }
+            if (t.kind == MpegPsContainer::TrackKind::Audio && !t.samples.empty()) {
+                const bool mpeg_audio = (t.stream_id >= 0xC0 && t.stream_id <= 0xDF);
+                if (mpeg_audio) {
+                    std::string why_not;
+                    const auto& s = t.samples.front();
+                    if (!ts_ps_audio_decodable(data + s.offset + (s.pes_size - s.payload_size),
+                                               s.payload_size, why_not)) {
+                        refuse(why_not);
+                        return ans;
+                    }
+                    uint64_t min_pts = 0, max_pts = 0;
+                    bool have_pts = false;
+                    for (const auto& s2 : t.samples) {
+                        if (!s2.has_pts) continue;
+                        if (!have_pts) { min_pts = max_pts = s2.pts; have_pts = true; }
+                        else {
+                            min_pts = std::min(min_pts, s2.pts);
+                            max_pts = std::max(max_pts, s2.pts);
+                        }
+                    }
+                    if (!have_pts) {
+                        refuse("the MPEG audio PES carries no PTS to span a duration from");
+                        return ans;
+                    }
+                    ans.ok = true;
+                    ans.duration_seconds = static_cast<double>(max_pts - min_pts) / 90000.0;
+                    return ans;
+                }
+                refuse(t.codec_name + " is not decoded");
+                return ans;
+            }
+        }
+        refuse("a program stream with no audio track");
+        return ans;
+    }
+
+    refuse("unrecognized media container");
+    return ans;
+}
+
 std::string media_resolve_candidate_src(Element& el) {
     if (const std::string s = el.get_attribute("src"); !s.empty()) return s;
     for (const auto& child : el.children()) {
@@ -192,12 +506,29 @@ void media_sync_source(Realm& r, Element& el, bool force = false) {
 
     const std::string lower_prefix = ascii_lower(src.substr(0, std::min<std::size_t>(src.size(), 5)));
     if (lower_prefix == "data:") {
-        WavAudio wav;
-        std::string err;
-        if (decode_wav_data_uri(src, wav, err)) {
+        // Strip fragment per Fetch data: URL processor contract, then parse
+        // the URL itself; the bytes go to the container sniffers.
+        std::string_view url(src);
+        if (const std::size_t hash = url.find('#'); hash != std::string_view::npos) {
+            url = url.substr(0, hash);
+        }
+        MimeType mime;
+        std::string body;
+        if (!process_data_url(url, mime, body)) {
+            media_slot_set_number(wrapper, "mediaReadyState", 0.0);
+            media_slot_set_number(wrapper, "mediaNetworkState", 3.0); // NETWORK_NO_SOURCE
+            media_slot_set_number(wrapper, "mediaDuration", std::numeric_limits<double>::quiet_NaN());
+            media_slot_set_string(wrapper, "mediaCurrentSrc", "");
+            media_slot_set_number(wrapper, "mediaErrorCode", 4.0); // MEDIA_ERR_SRC_NOT_SUPPORTED
+            media_slot_set_string(wrapper, "mediaErrorMsg", "Malformed data: URL");
+            return;
+        }
+        const MediaLoadAnswer answer =
+            media_load_data_media(reinterpret_cast<const uint8_t*>(body.data()), body.size());
+        if (answer.ok) {
             media_slot_set_number(wrapper, "mediaReadyState", 4.0);   // HAVE_ENOUGH_DATA
             media_slot_set_number(wrapper, "mediaNetworkState", 1.0); // NETWORK_IDLE
-            media_slot_set_number(wrapper, "mediaDuration", wav.duration_seconds);
+            media_slot_set_number(wrapper, "mediaDuration", answer.duration_seconds);
             media_slot_set_string(wrapper, "mediaCurrentSrc", src);
             media_slot_set_number(wrapper, "mediaErrorCode", 0.0);
             media_slot_set_string(wrapper, "mediaErrorMsg", "");
@@ -208,17 +539,18 @@ void media_sync_source(Realm& r, Element& el, bool force = false) {
         media_slot_set_number(wrapper, "mediaDuration", std::numeric_limits<double>::quiet_NaN());
         media_slot_set_string(wrapper, "mediaCurrentSrc", "");
         media_slot_set_number(wrapper, "mediaErrorCode", 4.0); // MEDIA_ERR_SRC_NOT_SUPPORTED
-        media_slot_set_string(wrapper, "mediaErrorMsg", err);
+        media_slot_set_string(wrapper, "mediaErrorMsg", answer.refusal);
     }
 }
 
 // --- canPlayType ------------------------------------------------------------
 //
-// The engine has no demux or codec stack, so it cannot say "probably" to
-// anything. It can say which container/codec pairs are on the machine every
-// browser is installed on, and `maybe` is exactly the answer that is true of
-// them ("might be able to play"). Anything unrecognized, or a codec the type
-// does not carry, is the empty string.
+// canPlayType answers what the machine's installed codec tables answer, not
+// what this engine's demux/decode stack does: `audio/wav` says `maybe` even
+// though the element loads PCM WAV data URLs, because a browser with the
+// same tables could refuse a file this engine loads. `maybe` is exactly the
+// answer that is true of every machine ("might be able to play"). Anything
+// unrecognized, or a codec the type does not carry, is the empty string.
 std::string media_trim(const std::string& text) {
     const std::string::size_type begin = text.find_first_not_of(" \t\r\n");
     if (begin == std::string::npos) return std::string();
@@ -412,6 +744,9 @@ void define_common_element_members(Iface& I, bool (*accepts)(const Node&)) {
 
 void setup_html_element(Iface& I) {
     Html H(I);
+    H.method("attachInternals", 0, [](Realm& r, Element& el, Args) {
+        return attach_element_internals(r, el);
+    });
     reflect(I, "s:title s:lang b:hidden s:accessKey:accesskey b:inert s:inputMode:inputmode "
                "s:enterKeyHint:enterkeyhint s:autocapitalize");
     H.accessor("popover",
@@ -3348,106 +3683,12 @@ struct OffscreenPaintMirrors : JsExotic {
     }
 };
 
-void install_offscreen_canvas_save_restore(Realm& r, JsValue object) {
-    auto mirrors = std::make_shared<OffscreenPaintMirrors>();
-    object.property_cell()->exotic = mirrors;
-    object.set_property("save", make_function(r, "save", 0,
-        [](Realm& r, Args) {
-            JsValue self = JsValue::current_this();
-            auto* mirrors = state_of<OffscreenPaintMirrors>(self);
-            auto context = self.canvas_context();
-            if (!mirrors || !context) throw_dom(r, "TypeError", "OffscreenCanvasRenderingContext2D.save: invalid receiver");
-            const size_t depth = context->dbg_stack();
-            mirrors->saved.resize(depth); // a resize/reset may have cleared it
-            context->save();
-            if (context->dbg_stack() == depth) return undefined(); // stack cap
-            std::array<JsValue, 4> frame = {context->fill_paint, context->stroke_paint};
-            const auto& properties = self.property_cell()->properties;
-            // The renderer's legacy setters accept invalid values. Do not
-            // synchronize from those corrupted fields: the intervening mirror
-            // can coincidentally be the browser's correct answer. Only save a
-            // value when its ordinary mirror is valid and is not an author
-            // shadow. Object paints retain their established identity path.
-            for (size_t i = 0; i < frame.size(); ++i) {
-                if (!frame[i].is_undefined()) continue;
-                auto own = properties.find(mirrors->names[i]);
-                if (own == properties.end() || mirrors->author_defined[i] ||
-                    own->flags != PropertyMap::Default) continue;
-                if (i < 2) {
-                    if (own->second.type == JsType::String) {
-                        const auto text = own->second.to_string();
-                        const Color colour = i == 0 ? context->fill_style : context->stroke_style;
-                        // The overwhelmingly common canonical opaque form is
-                        // already the correct answer. Avoid reparsing it on
-                        // every save in a drawing loop, but only when it still
-                        // agrees with the native field.
-                        static constexpr char hex[] = "0123456789abcdef";
-                        if (text.size() == 7 && colour.a == 255 && text[0] == '#' &&
-                            text[1] == hex[colour.r >> 4] && text[2] == hex[colour.r & 15] &&
-                            text[3] == hex[colour.g >> 4] && text[4] == hex[colour.g & 15] &&
-                            text[5] == hex[colour.b >> 4] && text[6] == hex[colour.b & 15]) {
-                            frame[i] = own->second;
-                        } else {
-                            CssColor parsed;
-                            if (CssColor::parse(text, parsed) && parsed.legacy_srgb && !parsed.is_currentcolor)
-                                frame[i] = HtmlPaintMirrors::colour(colour);
-                        }
-                    }
-                } else if (i == 2 && (own->second.type == JsType::Number ||
-                                      own->second.type == JsType::String ||
-                                      own->second.type == JsType::Boolean)) {
-                    // The legacy setter stores its original value in the
-                    // mirror, even when it converted a string or boolean to
-                    // the native width. Only use it when both conversions
-                    // agree: the legacy parser accepts e.g. "3px", which
-                    // Web IDL's number conversion rejects. No object is
-                    // converted here, so save() cannot call valueOf again.
-                    const double width = js_to_number(own->second);
-                    const float native = context->line_width;
-                    if (std::isfinite(width) && width >= 0 && std::isfinite(native) &&
-                        native >= 0 && static_cast<float>(width) == native)
-                        frame[i] = num(native);
-                } else if (i == 3 && own->second.type == JsType::String) {
-                    static const std::array<const char*, 26> operations = {
-                        "source-over", "source-in", "source-out", "source-atop",
-                        "destination-over", "destination-in", "destination-out", "destination-atop",
-                        "lighter", "copy", "xor", "multiply", "screen", "overlay", "darken", "lighten",
-                        "color-dodge", "color-burn", "hard-light", "soft-light", "difference", "exclusion",
-                        "hue", "saturation", "color", "luminosity"};
-                    const auto& op = context->global_composite_operation;
-                    if (std::find(operations.begin(), operations.end(), op) != operations.end())
-                        frame[i] = str(op);
-                }
-            }
-            mirrors->saved.push_back(std::move(frame));
-            return undefined();
-        }));
-    object.set_property("restore", make_function(r, "restore", 0,
-        [](Realm& r, Args) {
-            JsValue self = JsValue::current_this();
-            auto* mirrors = state_of<OffscreenPaintMirrors>(self);
-            auto context = self.canvas_context();
-            if (!mirrors || !context) throw_dom(r, "TypeError", "OffscreenCanvasRenderingContext2D.restore: invalid receiver");
-            const size_t depth = context->dbg_stack();
-            mirrors->saved.resize(depth);
-            if (!depth) return undefined(); // an empty restore is a true no-op
-            auto frame = std::move(mirrors->saved.back());
-            mirrors->saved.pop_back();
-            context->restore();
-            auto& properties = self.property_cell()->properties;
-            for (size_t i = 0; i < frame.size(); ++i) {
-                if (frame[i].is_undefined()) continue;
-                const char* name = OffscreenPaintMirrors::names[i];
-                auto own = properties.find(name);
-                if (own == properties.end() || mirrors->author_defined[i] ||
-                    own->flags != PropertyMap::Default) continue;
-                // Direct mirror write, not [[Set]]: no author setter and no
-                // second parse/mutation of the renderer's restored colour.
-                // An absent own slot stays absent; the live getter answers it.
-                own->second = std::move(frame[i]);
-            }
-            return undefined();
-        }));
+// The offscreen paint mirrors' per-context state, made with the context.
+// Their stack is driven by the prototype save/restore in
+// setup_canvas_2d_context, which read it off the receiver; the methods
+// themselves are no longer installed per context (Phase 1526).
+void initialize_offscreen_paint_mirrors(JsValue object) {
+    object.property_cell()->exotic = std::make_shared<OffscreenPaintMirrors>();
 }
 
 // --- WebGL 1.0 / 2.0 WebIDL bindings (Khronos WebGL 1.0 §5 / 2.0 §3) --------
@@ -4959,7 +5200,7 @@ double dash_value_to_number(const JsValue& value, JsObject* error_prototype, con
 // The DOMString twin of dash_value_to_number: ToString of the assigned value
 // (@@toPrimitive with the string hint, else toString then valueOf), with the
 // same prefixed, operation-realm TypeErrors. Authored exceptions propagate.
-std::string direction_value_to_string(const JsValue& value, JsObject* error_prototype, const std::string& prefix) {
+std::string dom_string_value_to_string(const JsValue& value, JsObject* error_prototype, const std::string& prefix) {
     if (value.type == JsType::String) return value.string_val.str();
     JsValue prim = value;
     ScopedJsRoots prim_roots{&prim};
@@ -5050,10 +5291,55 @@ std::vector<double> dash_sequence(const JsValue& value, JsObject* error_prototyp
 // while its context is reachable, and lets the collector reclaim the cycle.
 // Separate slots brand the two WebIDL interfaces even if script changes a
 // context's prototype; neither getter accepts an inheriting/forged receiver.
+// The serialised form of a shadow colour, as Chromium answers it:
+// `#rrggbb` when opaque, else `rgba(r, g, b, a)` with the alpha trimmed
+// to the shortest decimal that reads back to the same byte (0.5, not
+// 0.502: Chromium keeps the parsed alpha as a float, the native state
+// here quantises it to a byte, and the shortest round-tripping decimal
+// is the one Chromium prints for the values pages actually write).
+static std::string shadow_colour_string(Color c) {
+    if (c.a == 255) return c.to_hex();
+    const double alpha = static_cast<double>(c.a) / 255.0;
+    std::string text;
+    for (int precision = 0; precision <= 6 && text.empty(); ++precision) {
+        double scale = 1.0;
+        for (int i = 0; i < precision; ++i) scale *= 10.0;
+        const double rounded = std::round(alpha * scale) / scale;
+        if (std::lround(rounded * 255.0) != c.a) continue;
+        std::ostringstream stream;
+        stream << std::fixed << std::setprecision(precision) << rounded;
+        text = stream.str();
+    }
+    if (text.empty()) {  // not reached: a fine precision always round-trips
+        std::ostringstream stream;
+        stream << std::fixed << std::setprecision(3) << alpha;
+        text = stream.str();
+    }
+    if (text.find('.') != std::string::npos) {
+        while (!text.empty() && text.back() == '0') text.pop_back();
+        if (!text.empty() && text.back() == '.') text.pop_back();
+    }
+    return "rgba(" + std::to_string(static_cast<int>(c.r)) + ", " +
+           std::to_string(static_cast<int>(c.g)) + ", " +
+           std::to_string(static_cast<int>(c.b)) + ", " + text + ")";
+}
+
 void setup_canvas_2d_context(Iface& I) {
     const bool offscreen = std::string_view(I.def.name) == "OffscreenCanvasRenderingContext2D";
     const char* owner_slot = offscreen ? "offscreen2dCanvas" : "html2dCanvas";
     const char* interface_name = I.def.name;
+
+    // Whether the owner document was discarded (the coordinate lifetimes'
+    // death, as the font accessor below reads it): Chromium resets a
+    // discarded HTML context's drawing state, and its save/restore are
+    // inert there, while brand checks still throw. Measured in
+    // Chromium 158 (Phase 1526).
+    auto canvas_document_lost = [](const JsValue& receiver) {
+        const JsValue* value = slot(receiver, "canvasCoordinateLifetime");
+        auto state = value && value->property_cell() ?
+            std::dynamic_pointer_cast<CanvasCoordinateLifetime>(value->property_cell()->exotic) : nullptr;
+        return state && state->lost;
+    };
 
     if (!offscreen) {
         // HTML's drawing-state methods are interface methods, not closures
@@ -5061,17 +5347,19 @@ void setup_canvas_2d_context(Iface& I) {
         // stack is the only drawing-state stack. Restoring also refreshes the
         // internal readback values from native state, without calling script
         // setters or touching own/authored prototype properties.
-        I.method("save", 0, [owner_slot, interface_name](Realm&, Args) {
+        I.method("save", 0, [owner_slot, interface_name, canvas_document_lost](Realm&, Args) {
             JsValue self = JsValue::current_this();
             auto context = self.canvas_context();
             if (!context || !slot(self, owner_slot)) throw_illegal_invocation(interface_name);
+            if (canvas_document_lost(self)) return undefined();
             context->save();
             return undefined();
         });
-        I.method("restore", 0, [owner_slot, interface_name](Realm&, Args) {
+        I.method("restore", 0, [owner_slot, interface_name, canvas_document_lost](Realm&, Args) {
             JsValue self = JsValue::current_this();
             auto context = self.canvas_context();
             if (!context || !slot(self, owner_slot)) throw_illegal_invocation(interface_name);
+            if (canvas_document_lost(self)) return undefined();
             context->restore();
             sync_html_canvas_mirrors(self, *context);
             return undefined();
@@ -5092,6 +5380,125 @@ void setup_canvas_2d_context(Iface& I) {
                     self.set_canvas_state_property(name, converted);
                 });
         }
+    } else {
+        // Offscreen save/restore are prototype methods acting on the actual
+        // receiver, as HTML's are above (Phase 1526); formerly each context
+        // carried its own closures. The paint mirrors keep their stack
+        // alongside the native one, read off the receiver's exotic: a frame
+        // is captured only from a valid ordinary mirror (never an author
+        // shadow), and restore writes mirrors back directly, never [[Set]].
+        I.method("save", 0, [owner_slot, interface_name](Realm&, Args) {
+            JsValue self = JsValue::current_this();
+            auto context = self.canvas_context();
+            if (!context || !slot(self, owner_slot)) throw_illegal_invocation(interface_name);
+            auto* mirrors = state_of<OffscreenPaintMirrors>(self);
+            size_t depth = 0;
+            if (mirrors) {
+                depth = context->dbg_stack();
+                mirrors->saved.resize(depth); // a resize/reset may have cleared it
+            }
+            context->save();
+            if (!mirrors || context->dbg_stack() == depth) return undefined(); // stack cap
+            std::array<JsValue, 4> frame = {context->fill_paint, context->stroke_paint};
+            const auto& properties = self.property_cell()->properties;
+            // The renderer's legacy setters accept invalid values. Do not
+            // synchronize from those corrupted fields: the intervening mirror
+            // can coincidentally be the browser's correct answer. Only save a
+            // value when its ordinary mirror is valid and is not an author
+            // shadow. Object paints retain their established identity path.
+            for (size_t i = 0; i < frame.size(); ++i) {
+                if (!frame[i].is_undefined()) continue;
+                auto own = properties.find(mirrors->names[i]);
+                if (own != properties.end() && (mirrors->author_defined[i] ||
+                    own->flags != PropertyMap::Default)) continue;
+                if (i < 2) {
+                    if (own == properties.end()) {
+                        // No mirror slot (the author deleted one, Phase
+                        // 1526): capture the native colour, as Chromium's
+                        // prototype accessors read native state. Restore
+                        // writes it back only if a slot exists again by then.
+                        frame[i] = HtmlPaintMirrors::colour(
+                            i == 0 ? context->fill_style : context->stroke_style);
+                    } else if (own->second.type == JsType::String) {
+                        const auto text = own->second.to_string();
+                        const Color colour = i == 0 ? context->fill_style : context->stroke_style;
+                        // The overwhelmingly common canonical opaque form is
+                        // already the correct answer. Avoid reparsing it on
+                        // every save in a drawing loop, but only when it still
+                        // agrees with the native field.
+                        static constexpr char hex[] = "0123456789abcdef";
+                        if (text.size() == 7 && colour.a == 255 && text[0] == '#' &&
+                            text[1] == hex[colour.r >> 4] && text[2] == hex[colour.r & 15] &&
+                            text[3] == hex[colour.g >> 4] && text[4] == hex[colour.g & 15] &&
+                            text[5] == hex[colour.b >> 4] && text[6] == hex[colour.b & 15]) {
+                            frame[i] = own->second;
+                        } else {
+                            CssColor parsed;
+                            if (CssColor::parse(text, parsed) && parsed.legacy_srgb && !parsed.is_currentcolor)
+                                frame[i] = HtmlPaintMirrors::colour(colour);
+                        }
+                    }
+                } else if (i == 2 && (own == properties.end() ||
+                                      own->second.type == JsType::Number ||
+                                      own->second.type == JsType::String ||
+                                      own->second.type == JsType::Boolean)) {
+                    // The legacy setter stores its original value in the
+                    // mirror, even when it converted a string or boolean to
+                    // the native width. Only use it when both conversions
+                    // agree: the legacy parser accepts e.g. "3px", which
+                    // Web IDL's number conversion rejects. No object is
+                    // converted here, so save() cannot call valueOf again.
+                    const double width = own == properties.end() ?
+                        static_cast<double>(context->line_width) : js_to_number(own->second);
+                    const float native = context->line_width;
+                    if (std::isfinite(width) && width >= 0 && std::isfinite(native) &&
+                        native >= 0 && static_cast<float>(width) == native)
+                        frame[i] = num(native);
+                } else if (i == 3 && (own == properties.end() ||
+                                      own->second.type == JsType::String)) {
+                    static const std::array<const char*, 26> operations = {
+                        "source-over", "source-in", "source-out", "source-atop",
+                        "destination-over", "destination-in", "destination-out", "destination-atop",
+                        "lighter", "copy", "xor", "multiply", "screen", "overlay", "darken", "lighten",
+                        "color-dodge", "color-burn", "hard-light", "soft-light", "difference", "exclusion",
+                        "hue", "saturation", "color", "luminosity"};
+                    const auto& op = context->global_composite_operation;
+                    if (std::find(operations.begin(), operations.end(), op) != operations.end())
+                        frame[i] = str(op);
+                }
+            }
+            mirrors->saved.push_back(std::move(frame));
+            return undefined();
+        });
+        I.method("restore", 0, [owner_slot, interface_name](Realm&, Args) {
+            JsValue self = JsValue::current_this();
+            auto context = self.canvas_context();
+            if (!context || !slot(self, owner_slot)) throw_illegal_invocation(interface_name);
+            auto* mirrors = state_of<OffscreenPaintMirrors>(self);
+            if (!mirrors) {
+                context->restore();
+                return undefined();
+            }
+            const size_t depth = context->dbg_stack();
+            mirrors->saved.resize(depth);
+            if (!depth) return undefined(); // an empty restore is a true no-op
+            auto frame = std::move(mirrors->saved.back());
+            mirrors->saved.pop_back();
+            context->restore();
+            auto& properties = self.property_cell()->properties;
+            for (size_t i = 0; i < frame.size(); ++i) {
+                if (frame[i].is_undefined()) continue;
+                const char* name = OffscreenPaintMirrors::names[i];
+                auto own = properties.find(name);
+                if (own == properties.end() || mirrors->author_defined[i] ||
+                    own->flags != PropertyMap::Default) continue;
+                // Direct mirror write, not [[Set]]: no author setter and no
+                // second parse/mutation of the renderer's restored colour.
+                // An absent own slot stays absent; the live getter answers it.
+                own->second = std::move(frame[i]);
+            }
+            return undefined();
+        });
     }
 
     I.getter("canvas", [owner_slot, interface_name](Realm&) {
@@ -5383,6 +5790,49 @@ void setup_canvas_2d_context(Iface& I) {
         setter.set_payload_captured({type_error_prototype});
         define_accessor_value(I.proto, "globalAlpha", getter, setter);
     }
+    for (const char* name : {"imageSmoothingEnabled", "imageSmoothingQuality"}) {
+        // Both are shared receiver-checked accessors. The boolean converts
+        // without consulting object methods (even for Symbol); the enum uses
+        // DOMString's string hint and silently retains the previous value for
+        // strings outside its exact three spellings. The native fields already
+        // participate in save/restore, reset and resize; sampling is untouched.
+        const bool enabled = std::string_view(name) == "imageSmoothingEnabled";
+        const std::string getter_name = std::string("get ") + name;
+        const std::string setter_name = std::string("set ") + name;
+        const std::string prefix = std::string("Failed to set the '") + name + "' property on '" + interface_name + "': ";
+        JsValue getter = js_make_method(getter_name.c_str(), 0,
+            [owner_slot, enabled](Args) {
+            const JsValue receiver = JsValue::current_this();
+            JsObject* error_prototype = JsValue::current_captured()[0].property_cell();
+            auto context = receiver.canvas_context();
+            if (!context || !slot(receiver, owner_slot))
+                js_throw_type_error("Illegal invocation", error_prototype);
+            return enabled ? JsValue::make_boolean(context->image_smoothing_enabled) :
+                             JsValue::make_string(context->image_smoothing_quality);
+        });
+        JsValue setter = js_make_method(setter_name.c_str(), 1,
+            [owner_slot, enabled, prefix](Args args) {
+            const JsValue receiver = JsValue::current_this();
+            JsObject* error_prototype = JsValue::current_captured()[0].property_cell();
+            auto context = receiver.canvas_context();
+            if (!context || !slot(receiver, owner_slot))
+                js_throw_type_error("Illegal invocation", error_prototype);
+            const JsValue value = args.empty() ? undefined() : args[0];
+            if (enabled) {
+                context->image_smoothing_enabled = value.is_truthy();
+            } else {
+                const std::string text = dom_string_value_to_string(value, error_prototype, prefix);
+                if (text == "low" || text == "medium" || text == "high")
+                    context->image_smoothing_quality = text;
+            }
+            return undefined();
+        });
+        const JsValue type_error_prototype = JsValue::make_object(
+            I.realm.intrinsics->error_protos[static_cast<int>(JsErrorKind::TypeError)]);
+        getter.set_payload_captured({type_error_prototype});
+        setter.set_payload_captured({type_error_prototype});
+        define_accessor_value(I.proto, name, getter, setter);
+    }
     {
         // direction is a shared prototype accessor, not the renderer's
         // captured-owner own accessor: brand-checked before any conversion,
@@ -5410,7 +5860,7 @@ void setup_canvas_2d_context(Iface& I) {
             auto context = receiver.canvas_context();
             if (!context || !slot(receiver, owner_slot))
                 js_throw_type_error("Illegal invocation", error_prototype);
-            const std::string value = direction_value_to_string(args.size() ? args[0] : undefined(), error_prototype, direction_prefix);
+            const std::string value = dom_string_value_to_string(args.size() ? args[0] : undefined(), error_prototype, direction_prefix);
             if (value == "ltr" || value == "rtl" || value == "inherit")
                 context->direction = value;
             return undefined();
@@ -5420,6 +5870,308 @@ void setup_canvas_2d_context(Iface& I) {
         getter.set_payload_captured({type_error_prototype});
         setter.set_payload_captured({type_error_prototype});
         define_accessor_value(I.proto, "direction", getter, setter);
+    }
+    {
+        // The four shadow members are shared prototype accessors like
+        // globalAlpha: brand-checked before any conversion, shadowColor
+        // converting as a DOMString and the three lengths as unrestricted
+        // doubles, each with this property's prefix. An unparseable colour
+        // is ignored and the previous colour retained; a blur that is
+        // negative or non-finite is ignored, as are non-finite offsets;
+        // accepted lengths are narrowed through float, as Blink stores
+        // them. There is no document-lifetime rejection, like globalAlpha:
+        // Chromium resets a discarded HTML context's shadow fields when
+        // its document goes away (discard_canvas_document below) and later
+        // setters still work there.
+        static constexpr std::array<const char*, 4> shadow_names = {
+            "shadowColor", "shadowBlur", "shadowOffsetX", "shadowOffsetY"};
+        for (int which = 0; which < 4; ++which) {
+            const char* name = shadow_names[which];
+            const std::string prefix = std::string("Failed to set the '") + name +
+                "' property on '" + interface_name + "': ";
+            const std::string getter_name = std::string("get ") + name;
+            const std::string setter_name = std::string("set ") + name;
+            JsValue getter = js_make_method(getter_name.c_str(), 0,
+                [owner_slot, interface_name, which](Args) {
+                const JsValue receiver = JsValue::current_this();
+                JsObject* error_prototype = JsValue::current_captured()[0].property_cell();
+                auto context = receiver.canvas_context();
+                if (!context || !slot(receiver, owner_slot))
+                    js_throw_type_error("Illegal invocation", error_prototype);
+                if (which == 0) return str(shadow_colour_string(context->shadow_color));
+                return num(which == 1 ? context->shadow_blur
+                         : which == 2 ? context->shadow_offset_x
+                                      : context->shadow_offset_y);
+            });
+            JsValue setter = js_make_method(setter_name.c_str(), 1,
+                [owner_slot, prefix, which](Args args) {
+                const JsValue receiver = JsValue::current_this();
+                JsObject* error_prototype = JsValue::current_captured()[0].property_cell();
+                auto context = receiver.canvas_context();
+                if (!context || !slot(receiver, owner_slot))
+                    js_throw_type_error("Illegal invocation", error_prototype);
+                const JsValue value = args.size() ? args[0] : undefined();
+                if (which == 0) {
+                    const std::string text =
+                        dom_string_value_to_string(value, error_prototype, prefix);
+                    Color parsed;
+                    if (Color::try_parse(text, parsed, Color::black()))
+                        context->shadow_color = parsed;
+                } else {
+                    const double number =
+                        dash_value_to_number(value, error_prototype, prefix);
+                    if (!std::isfinite(number)) return undefined();
+                    // Blink narrows through float with saturation at the
+                    // float range, not overflow to infinity (1e308 reads
+                    // back as the largest float).
+                    const double limit =
+                        static_cast<double>(std::numeric_limits<float>::max());
+                    const float narrowed = static_cast<float>(
+                        std::clamp(number, -limit, limit));
+                    if (which == 1) {
+                        if (number < 0.0) return undefined();
+                        context->shadow_blur = static_cast<double>(narrowed);
+                    } else if (which == 2) {
+                        context->shadow_offset_x = narrowed;
+                    } else {
+                        context->shadow_offset_y = narrowed;
+                    }
+                }
+                return undefined();
+            });
+            const JsValue type_error_prototype = JsValue::make_object(
+                I.realm.intrinsics->error_protos[static_cast<int>(JsErrorKind::TypeError)]);
+            getter.set_payload_captured({type_error_prototype});
+            setter.set_payload_captured({type_error_prototype});
+            define_accessor_value(I.proto, name, getter, setter);
+        }
+    }
+    {
+        // textAlign is a shared prototype accessor like direction:
+        // brand-checked before any conversion, converting its value as a
+        // DOMString with this property's prefix. Only the exact enum
+        // strings are taken; anything else is ignored and the previous
+        // value retained. Errors carry the operation realm's traced
+        // TypeError prototype; and there is no document-lifetime
+        // rejection, like direction: a removed frame's retained context
+        // still takes a textAlign (Chromium 158, Phase 1544).
+        const std::string textAlign_prefix = std::string("Failed to set the 'textAlign' property on '") + interface_name + "': ";
+        JsValue getter = js_make_method("get textAlign", 0,
+            [owner_slot, interface_name](Args) {
+            const JsValue receiver = JsValue::current_this();
+            JsObject* error_prototype = JsValue::current_captured()[0].property_cell();
+            auto context = receiver.canvas_context();
+            if (!context || !slot(receiver, owner_slot))
+                js_throw_type_error("Illegal invocation", error_prototype);
+            return JsValue::make_string(context->text_align);
+        });
+        JsValue setter = js_make_method("set textAlign", 1,
+            [owner_slot, textAlign_prefix](Args args) {
+            const JsValue receiver = JsValue::current_this();
+            JsObject* error_prototype = JsValue::current_captured()[0].property_cell();
+            auto context = receiver.canvas_context();
+            if (!context || !slot(receiver, owner_slot))
+                js_throw_type_error("Illegal invocation", error_prototype);
+            const std::string value = dom_string_value_to_string(args.size() ? args[0] : undefined(), error_prototype, textAlign_prefix);
+            if (value == "start" || value == "end" || value == "left" || value == "right" || value == "center")
+                context->text_align = value;
+            return undefined();
+        });
+        const JsValue type_error_prototype = JsValue::make_object(
+            I.realm.intrinsics->error_protos[static_cast<int>(JsErrorKind::TypeError)]);
+        getter.set_payload_captured({type_error_prototype});
+        setter.set_payload_captured({type_error_prototype});
+        define_accessor_value(I.proto, "textAlign", getter, setter);
+    }
+    {
+        // textBaseline is textAlign's twin: the same shared prototype
+        // accessor, DOMString conversion, exact enum strings only
+        // (top, hanging, middle, alphabetic, ideographic, bottom),
+        // retention on failure, operation-realm errors, and no
+        // document-lifetime rejection (Phase 1544).
+        const std::string textBaseline_prefix = std::string("Failed to set the 'textBaseline' property on '") + interface_name + "': ";
+        JsValue getter = js_make_method("get textBaseline", 0,
+            [owner_slot, interface_name](Args) {
+            const JsValue receiver = JsValue::current_this();
+            JsObject* error_prototype = JsValue::current_captured()[0].property_cell();
+            auto context = receiver.canvas_context();
+            if (!context || !slot(receiver, owner_slot))
+                js_throw_type_error("Illegal invocation", error_prototype);
+            return JsValue::make_string(context->text_baseline);
+        });
+        JsValue setter = js_make_method("set textBaseline", 1,
+            [owner_slot, textBaseline_prefix](Args args) {
+            const JsValue receiver = JsValue::current_this();
+            JsObject* error_prototype = JsValue::current_captured()[0].property_cell();
+            auto context = receiver.canvas_context();
+            if (!context || !slot(receiver, owner_slot))
+                js_throw_type_error("Illegal invocation", error_prototype);
+            const std::string value = dom_string_value_to_string(args.size() ? args[0] : undefined(), error_prototype, textBaseline_prefix);
+            if (value == "top" || value == "hanging" || value == "middle" || value == "alphabetic" || value == "ideographic" || value == "bottom")
+                context->text_baseline = value;
+            return undefined();
+        });
+        const JsValue type_error_prototype = JsValue::make_object(
+            I.realm.intrinsics->error_protos[static_cast<int>(JsErrorKind::TypeError)]);
+        getter.set_payload_captured({type_error_prototype});
+        setter.set_payload_captured({type_error_prototype});
+        define_accessor_value(I.proto, "textBaseline", getter, setter);
+    }
+    {
+        // lineCap is a shared prototype accessor like textAlign:
+        // brand-checked before any conversion, converting its value as a
+        // DOMString with this property's prefix. Only the exact enum
+        // strings are taken; anything else is ignored and the previous
+        // value retained. Errors carry the operation realm's traced
+        // TypeError prototype, so a saved accessor keeps working after
+        // its realm ends (Chromium 158, Phase 1580).
+        const std::string lineCap_prefix = std::string("Failed to set the 'lineCap' property on '") + interface_name + "': ";
+        JsValue getter = js_make_method("get lineCap", 0,
+            [owner_slot, interface_name](Args) {
+            const JsValue receiver = JsValue::current_this();
+            JsObject* error_prototype = JsValue::current_captured()[0].property_cell();
+            auto context = receiver.canvas_context();
+            if (!context || !slot(receiver, owner_slot))
+                js_throw_type_error("Illegal invocation", error_prototype);
+            return JsValue::make_string(context->line_cap);
+        });
+        JsValue setter = js_make_method("set lineCap", 1,
+            [owner_slot, lineCap_prefix](Args args) {
+            const JsValue receiver = JsValue::current_this();
+            JsObject* error_prototype = JsValue::current_captured()[0].property_cell();
+            auto context = receiver.canvas_context();
+            if (!context || !slot(receiver, owner_slot))
+                js_throw_type_error("Illegal invocation", error_prototype);
+            const std::string value = dom_string_value_to_string(args.size() ? args[0] : undefined(), error_prototype, lineCap_prefix);
+            if (value == "butt" || value == "round" || value == "square")
+                context->line_cap = value;
+            return undefined();
+        });
+        const JsValue type_error_prototype = JsValue::make_object(
+            I.realm.intrinsics->error_protos[static_cast<int>(JsErrorKind::TypeError)]);
+        getter.set_payload_captured({type_error_prototype});
+        setter.set_payload_captured({type_error_prototype});
+        define_accessor_value(I.proto, "lineCap", getter, setter);
+    }
+    {
+        // lineJoin is lineCap's twin: the same shared prototype accessor,
+        // DOMString conversion, exact enum strings only (miter, round,
+        // bevel), retention on failure, and operation-realm errors
+        // (Phase 1580).
+        const std::string lineJoin_prefix = std::string("Failed to set the 'lineJoin' property on '") + interface_name + "': ";
+        JsValue getter = js_make_method("get lineJoin", 0,
+            [owner_slot, interface_name](Args) {
+            const JsValue receiver = JsValue::current_this();
+            JsObject* error_prototype = JsValue::current_captured()[0].property_cell();
+            auto context = receiver.canvas_context();
+            if (!context || !slot(receiver, owner_slot))
+                js_throw_type_error("Illegal invocation", error_prototype);
+            return JsValue::make_string(context->line_join);
+        });
+        JsValue setter = js_make_method("set lineJoin", 1,
+            [owner_slot, lineJoin_prefix](Args args) {
+            const JsValue receiver = JsValue::current_this();
+            JsObject* error_prototype = JsValue::current_captured()[0].property_cell();
+            auto context = receiver.canvas_context();
+            if (!context || !slot(receiver, owner_slot))
+                js_throw_type_error("Illegal invocation", error_prototype);
+            const std::string value = dom_string_value_to_string(args.size() ? args[0] : undefined(), error_prototype, lineJoin_prefix);
+            if (value == "miter" || value == "round" || value == "bevel")
+                context->line_join = value;
+            return undefined();
+        });
+        const JsValue type_error_prototype = JsValue::make_object(
+            I.realm.intrinsics->error_protos[static_cast<int>(JsErrorKind::TypeError)]);
+        getter.set_payload_captured({type_error_prototype});
+        setter.set_payload_captured({type_error_prototype});
+        define_accessor_value(I.proto, "lineJoin", getter, setter);
+    }
+    {
+        // miterLimit is a shared prototype accessor converting its value
+        // as an unrestricted double (the dash conversion above, with this
+        // property's prefix). A non-finite or non-positive result is
+        // ignored and the previous value retained; an accepted value is
+        // narrowed to float with saturation at FLT_MAX, as in Blink, so a
+        // tiny positive double can underflow to the stored float 0
+        // (Chromium 158, Phase 1580). Errors carry the operation realm's
+        // traced TypeError prototype, so a saved accessor keeps working
+        // after its realm ends.
+        const std::string miterLimit_prefix = std::string("Failed to set the 'miterLimit' property on '") + interface_name + "': ";
+        JsValue getter = js_make_method("get miterLimit", 0,
+            [owner_slot, interface_name](Args) {
+            const JsValue receiver = JsValue::current_this();
+            JsObject* error_prototype = JsValue::current_captured()[0].property_cell();
+            auto context = receiver.canvas_context();
+            if (!context || !slot(receiver, owner_slot))
+                js_throw_type_error("Illegal invocation", error_prototype);
+            return num(static_cast<double>(context->miter_limit));
+        });
+        JsValue setter = js_make_method("set miterLimit", 1,
+            [owner_slot, miterLimit_prefix](Args args) {
+            const JsValue receiver = JsValue::current_this();
+            JsObject* error_prototype = JsValue::current_captured()[0].property_cell();
+            auto context = receiver.canvas_context();
+            if (!context || !slot(receiver, owner_slot))
+                js_throw_type_error("Illegal invocation", error_prototype);
+            const double value = dash_value_to_number(args.size() ? args[0] : undefined(), error_prototype, miterLimit_prefix);
+            if (!std::isfinite(value) || value <= 0.0) return undefined();
+            const float maximum = std::numeric_limits<float>::max();
+            context->miter_limit = value > static_cast<double>(maximum) ? maximum
+                : static_cast<float>(value);
+            return undefined();
+        });
+        const JsValue type_error_prototype = JsValue::make_object(
+            I.realm.intrinsics->error_protos[static_cast<int>(JsErrorKind::TypeError)]);
+        getter.set_payload_captured({type_error_prototype});
+        setter.set_payload_captured({type_error_prototype});
+        define_accessor_value(I.proto, "miterLimit", getter, setter);
+    }
+    {
+        // font is a shared prototype accessor like direction: brand-checked
+        // before any conversion, converting its value as a DOMString with
+        // this property's prefix. The native setter then parses the CSS
+        // font shorthand and stores its serialised form; an invalid value
+        // is ignored and the previous font retained. Unlike direction and
+        // globalAlpha, an HTML context whose document was discarded reads
+        // the default font and ignores sets (Chromium's context dies with
+        // its document; conversion errors still throw). The lost check
+        // follows the coordinate lifetimes' idiom below: after conversion
+        // in the setter, since conversion may discard the frame.
+        auto font_document_lost = [](const JsValue& receiver) {
+            const JsValue* value = slot(receiver, "canvasCoordinateLifetime");
+            auto state = value && value->property_cell() ?
+                std::dynamic_pointer_cast<CanvasCoordinateLifetime>(value->property_cell()->exotic) : nullptr;
+            return state && state->lost;
+        };
+        const std::string font_prefix = std::string("Failed to set the 'font' property on '") + interface_name + "': ";
+        JsValue getter = js_make_method("get font", 0,
+            [owner_slot, interface_name, offscreen, font_document_lost](Args) {
+            const JsValue receiver = JsValue::current_this();
+            JsObject* error_prototype = JsValue::current_captured()[0].property_cell();
+            auto context = receiver.canvas_context();
+            if (!context || !slot(receiver, owner_slot))
+                js_throw_type_error("Illegal invocation", error_prototype);
+            if (!offscreen && font_document_lost(receiver))
+                return JsValue::make_string("10px sans-serif");
+            return JsValue::make_string(context->font);
+        });
+        JsValue setter = js_make_method("set font", 1,
+            [owner_slot, font_prefix, offscreen, font_document_lost](Args args) {
+            const JsValue receiver = JsValue::current_this();
+            JsObject* error_prototype = JsValue::current_captured()[0].property_cell();
+            auto context = receiver.canvas_context();
+            if (!context || !slot(receiver, owner_slot))
+                js_throw_type_error("Illegal invocation", error_prototype);
+            const std::string value = dom_string_value_to_string(args.size() ? args[0] : undefined(), error_prototype, font_prefix);
+            if (!offscreen && font_document_lost(receiver)) return undefined();
+            context->set_font(value);
+            return undefined();
+        });
+        const JsValue type_error_prototype = JsValue::make_object(
+            I.realm.intrinsics->error_protos[static_cast<int>(JsErrorKind::TypeError)]);
+        getter.set_payload_captured({type_error_prototype});
+        setter.set_payload_captured({type_error_prototype});
+        define_accessor_value(I.proto, "font", getter, setter);
     }
     {
         // reset() is a shared prototype operation on both interfaces, not the
@@ -5472,6 +6224,7 @@ void associate_canvas_2d(Realm& realm, const JsValue& context, const JsValue& ca
         state->canvas = element;
         if (auto document = element ? element->owner_document() : nullptr)
             state->lost = document->has_window() && !browsing_realm_of(*document);
+        if (state->lost && context.canvas_context()) context.canvas_context()->discard_html_document();
         JsValue value = JsValue::make_object();
         value.object_val->exotic = state;
         set_slot(context, "canvasCoordinateLifetime", value);
@@ -5485,12 +6238,13 @@ void associate_canvas_2d(Realm& realm, const JsValue& context, const JsValue& ca
     // The renderer's standalone JS bridge still supplies its legacy methods;
     // DOM contexts expose only the realm's shared operations, never those
     // captured-owner closures. Do not disturb other legacy context members.
-    for (const char* name : {"createLinearGradient", "createRadialGradient", "createConicGradient", "measureText", "getLineDash", "setLineDash", "lineDashOffset", "globalAlpha", "direction", "reset", "beginPath", "closePath", "moveTo", "lineTo", "rect", "bezierCurveTo", "quadraticCurveTo", "arc", "arcTo", "ellipse", "roundRect"})
+    for (const char* name : {"createLinearGradient", "createRadialGradient", "createConicGradient", "measureText", "getLineDash", "setLineDash", "lineDashOffset", "globalAlpha", "imageSmoothingEnabled", "imageSmoothingQuality", "direction", "font", "reset", "beginPath", "closePath", "moveTo", "lineTo", "rect", "bezierCurveTo", "quadraticCurveTo", "arc", "arcTo", "ellipse", "roundRect", "save", "restore", "textAlign", "textBaseline", "lineCap", "lineJoin", "miterLimit", "shadowColor", "shadowBlur", "shadowOffsetX", "shadowOffsetY"})
         context.property_cell()->properties.erase(name);
     if (!offscreen) {
-        // These four attributes and save/restore are now prototype members.
-        // The other legacy members remain untouched in this bounded repair.
-        for (const char* name : {"fillStyle", "strokeStyle", "lineWidth", "globalCompositeOperation", "save", "restore"})
+        // These four attributes are now prototype members (save/restore are
+        // erased above for both interfaces). The other legacy members
+        // remain untouched in this bounded repair.
+        for (const char* name : {"fillStyle", "strokeStyle", "lineWidth", "globalCompositeOperation"})
             context.property_cell()->properties.erase(name);
         initialize_html_canvas_mirrors(context, *context.canvas_context());
     }
@@ -5813,8 +6567,18 @@ void setup_offscreen_canvas(Iface& I) {
     I.method("getContext", 1, [](Realm& r, Args args) {
         require_args(args, 1, "OffscreenCanvas.getContext");
         auto& st = this_state<OffscreenCanvasState>("OffscreenCanvas");
-        const std::string type = normalize_canvas_context_type(to_str(args[0]));
-        if (type.empty()) return null();
+        // OffscreenRenderingContextType is a Web IDL enum, unlike the
+        // DOMString accepted by HTMLCanvasElement.getContext. Conversion is
+        // case-sensitive and happens even after a context has been selected.
+        const std::string type = to_str(args[0]);
+        if (type != "2d" && type != "webgl" && type != "webgl2" &&
+            type != "bitmaprenderer" && type != "webgpu") {
+            js_throw_type_error("Failed to execute 'getContext' on 'OffscreenCanvas': The provided value '" +
+                                type + "' is not a valid enum value of type OffscreenRenderingContextType.");
+        }
+        // These enum members are valid but their interfaces are not provided;
+        // refusing one must not reserve a rendering context for the canvas.
+        if (type == "bitmaprenderer" || type == "webgpu") return null();
         if (!st.context_kind.empty() && st.context_kind != type) return null();
         if (!st.context) {
             using CtxPtr = decltype(st.context);
@@ -5825,7 +6589,7 @@ void setup_offscreen_canvas(Iface& I) {
                 associate_canvas_2d(r, object, JsValue::current_this(), true);
                 install_image_data_methods(r, object, st.context);
                 install_draw_image(r, object, st.context);
-                install_offscreen_canvas_save_restore(r, object);
+                initialize_offscreen_paint_mirrors(object);
                 st.context_obj = object;
             } else {
                 const bool is_gl2 = (type == "webgl2");
@@ -5856,17 +6620,15 @@ void setup_offscreen_canvas(Iface& I) {
             !RasterBudget::allows(static_cast<std::int64_t>(st.width), static_cast<std::int64_t>(st.height))) {
             return reject_with("IndexSizeError", "OffscreenCanvas.convertToBlob: canvas has invalid or over-budget dimensions.");
         }
-        std::shared_ptr<ImageData> bitmap;
-        if (st.context) {
-            bitmap = st.context->image_data();
-            if (!bitmap || bitmap->width != st.width || bitmap->height != st.height) {
-                return reject_with("IndexSizeError", "OffscreenCanvas.convertToBlob: backing store size mismatch.");
-            }
-        } else {
-            bitmap = std::make_shared<ImageData>();
-            bitmap->width = st.width;
-            bitmap->height = st.height;
-            bitmap->pixels.assign(static_cast<std::size_t>(st.width) * static_cast<std::size_t>(st.height), 0);
+        // HTML requires a rendering context before encoding. Dimension
+        // validation comes first: a zero-sized fresh canvas rejects with
+        // IndexSizeError, not InvalidStateError.
+        if (!st.context) {
+            return reject_with("InvalidStateError", "OffscreenCanvas.convertToBlob: canvas has no rendering context.");
+        }
+        std::shared_ptr<ImageData> bitmap = st.context->image_data();
+        if (!bitmap || bitmap->width != st.width || bitmap->height != st.height) {
+            return reject_with("IndexSizeError", "OffscreenCanvas.convertToBlob: backing store size mismatch.");
         }
         std::vector<uint8_t> png;
         if (!ImageDecoder::encode_png(*bitmap, png)) {
@@ -6643,8 +7405,27 @@ void discard_canvas_document(const Document& document) {
     std::erase_if(canvas_coordinate_lifetimes, [&](const auto& entry) {
         auto state = entry.lock();
         if (!state) return true;
-        if (auto canvas = state->canvas.lock(); canvas && canvas->owner_document().get() == &document)
+        if (auto canvas = state->canvas.lock(); canvas && canvas->owner_document().get() == &document && !state->lost) {
             state->lost = true;
+            // Chromium resets a retained HTML context's smoothing fields
+            // when its document goes away, and its shadow fields too
+            // (Phase 1665), but later setters still work (and an authored
+            // conversion that discards it may write the new value). Only
+            // these fields are touched; offscreen and other members are
+            // independent of this bounded change. The current path is also
+            // discarded, so a retained context cannot close or query a path
+            // that belonged to the ended document (Phase 1724).
+            if (auto context = canvas->canvas_context()) {
+                context->discard_html_document();
+                context->begin_path();
+                context->image_smoothing_enabled = true;
+                context->image_smoothing_quality = "low";
+                context->shadow_blur = 0.0;
+                context->shadow_color = Color(0, 0, 0, 0);
+                context->shadow_offset_x = 0.0f;
+                context->shadow_offset_y = 0.0f;
+            }
+        }
         return false;
     });
 }

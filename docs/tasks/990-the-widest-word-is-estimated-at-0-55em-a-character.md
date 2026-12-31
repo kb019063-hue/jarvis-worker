@@ -36,14 +36,19 @@ layout table's keyword keeps the automatic algorithm: the row comment's own
 probe (`width: min-content` + fixed) reads 6.0px in Chromium, a mid-word
 overflow answer the row family has no breaker for yet.
 
-What that leaves here: `overflow-wrap: break-word` still does not break
-(it is the same emergency as `anywhere` once the value is kept),
-because the computed style keeps neither `normal` nor `break-word`; a hyphen
-and a CJK ideograph are still not opportunities for the breaker, though
-`longest_word_width` reads both; and the row's own zero-width float is still
-19px against Chromium's 80px for a different reason — a zero-width block lays
-its lines out in an 800px fallback (`available_width <= 0.0f`), so the word
-fits and nothing breaks.
+What that leaves here: **Phase 1496**
+([phase](../phases/1496-overflow-wrap-break-word-breaks-the-emergency-word.md),
+[finding](../findings/1496-the-emergencys-pieces-were-as-unbreakable-as-the-word.md))
+answered the `overflow-wrap: break-word` piece — the value is stored, the
+breaker's emergency opens for it, and the pieces the emergency makes wrap as
+soft wrap opportunities of their own, so `abcd efgh` in a 19.28px box is
+ab|cd|ef|gh (four lines) as Chromium 158 paints it; the value stays out of
+the min-content sizing, and the zero-width float's `anywhere` half is already
+on main (9.63x80, as Chromium). A hyphen and a CJK ideograph are still not
+opportunities for the breaker, though `longest_word_width` reads both, and
+`word-break: break-word` maps to the eager `break-all` split here, where
+Chromium's heights agree on every case probed but the characters sit
+elsewhere.
 
 ## Files
 

@@ -1,10 +1,3 @@
-# The subtests of tests/wpt that fail today, and why.
-#
-# Three fields separated by tabs: the test file, the subtest, a word for the
-# reason. README.md, next to this file, says what each word means and what
-# would make the failures go away. "glob:" before a name makes it a pattern.
-# tools/conformance/run_wpt.py fails when a subtest fails that is not here,
-# and when one that is here passes.
 domparsing/XMLSerializer-serializeToString.html	Check if an attribute with namespace and no prefix is serialized with the nearest-declared prefix even if the prefix is assigned to another namespace.	serializer-another-tree
 domparsing/XMLSerializer-serializeToString.html	Check if the prefix of an attribute is NOT preserved in a case where neither its prefix nor its namespace URI is not already used.	serializer-standard-moved
 domparsing/XMLSerializer-serializeToString.html	Check if attribute serialization takes into account of the same prefix declared in an ancestor element	serializer-standard-moved
@@ -12,14 +5,6 @@ domparsing/XMLSerializer-serializeToString.html	Check if "ns1" is generated even
 domparsing/innerhtml-05.xhtml	innerHTML in XHTML	test-checks-parent-global
 domparsing/xml-serialization.xhtml	DocumentType: 'QUOTATION MARK' (U+0022)	serializer-not-well-formed
 domparsing/xml-serialization.xhtml	DocumentType: 'APOSTROPHE' (U+0027) and 'QUOTATION MARK' (U+0022)	serializer-not-well-formed
-# The encoding suite's script tests (the .any.js pages, which the runner makes a
-# page of) have no row here since Phase 1434. Five of the seven Phase 1328
-# listed were fixed in Phase 1337, the EUC-JP restored byte left in Phase 1357
-# (the standard made a throw reset the decoder, and the re-vendored test stopped
-# asking for the byte), and the page the list called too slow for the runner
-# left because the harness was keeping a stack for each of its 1,721,440
-# assertions, which the reporter never reads.
-# CSS Grid and Flexbox parsing (the css-grid and css-flexbox parsing suites)
 css/css-grid/parsing/grid-template-columns-computed-implicit-track.html	Property grid-template-columns value '100% [a] repeat(1, [b] 200% [c]) [d] 300%' computes to '10px 1px [a b] 2px [c d] 3px'	grid-resolved-tracks
 css/css-grid/parsing/grid-template-columns-computed-implicit-track.html	Property grid-template-columns value '100% [a] repeat(auto-fill, [b] 200% [c]) [d] 300%' computes to '10px 1px [a b] 2px [c d] 3px'	grid-resolved-tracks
 css/css-grid/parsing/grid-template-columns-computed-implicit-track.html	Property grid-template-columns value '100% [a] repeat(auto-fit, [b] 200% [c]) [d] 300%' computes to '10px 1px [a b] 0px [c d] 3px'	grid-resolved-tracks
@@ -231,8 +216,6 @@ css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridMin
 css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridMaxContentAndMinContent' grid-template-columns value computes to '70px 20px'	grid-resolved-tracks
 css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridFixedMinContentAndMaxContent' grid-template-columns value computes to '10px 80px'	grid-resolved-tracks
 css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridFixedMaxContentAndMinContent' grid-template-columns value computes to '60px 30px'	grid-resolved-tracks
-css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridMinContentAndMaxContentFixed' grid-template-columns value computes to '20px 70px'	grid-resolved-tracks
-css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridMaxContentFixedAndAuto' grid-template-columns value computes to '65px 25px'	grid-resolved-tracks
 css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridAutoMinContent' grid-template-columns value computes to '70px 20px'	grid-resolved-tracks
 css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridAutoMaxContent' grid-template-columns value computes to '20px 70px'	grid-resolved-tracks
 css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridMaxContentAndMinContentFixed' grid-template-columns value computes to '70px 20px'	grid-resolved-tracks
@@ -241,24 +224,20 @@ css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridMin
 css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridAutoAndAutoUnsortedConstrained' grid-template-columns value computes to '10px 30px'	grid-resolved-tracks
 css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridMinContentAndMinContentFixedUnsortedConstrained' grid-template-columns value computes to '0px 40px'	grid-resolved-tracks
 css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridMaxContentAndMinContentUnsortedConstrained' grid-template-columns value computes to '0px 70px'	grid-resolved-tracks
-css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridFixedMinContentAndMaxContentUnsortedConstrained' grid-template-columns value computes to '10px 70px'	grid-resolved-tracks
 css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridFixedMaxContentAndMinContentUnsortedConstrained' grid-template-columns value computes to '10px 40px'	grid-resolved-tracks
 css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridMinContentAndMaxContentFixedUnsortedConstrained' grid-template-columns value computes to '0px 90px'	grid-resolved-tracks
 css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridMaxContentFixedAndAutoUnsortedConstrained' grid-template-columns value computes to '10px 40px'	grid-resolved-tracks
 css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridAutoMinContentUnsortedConstrained' grid-template-columns value computes to '0px 60px'	grid-resolved-tracks
-css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridAutoMaxContentUnsortedConstrained' grid-template-columns value computes to '0px 90px'	grid-resolved-tracks
 css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridMaxContentAndMinContentFixedUnsortedConstrained' grid-template-columns value computes to '50px 40px'	grid-resolved-tracks
 css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridMaxContentAndMaxContentFixedUnsortedConstrained' grid-template-columns value computes to '40px 70px'	grid-resolved-tracks
 css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridMinContentFixedAndAutoUnsorted' grid-template-columns value computes to '15px 90px'	grid-resolved-tracks
 css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridAutoAndAutoUnsorted' grid-template-columns value computes to '60px 30px'	grid-resolved-tracks
 css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridMinContentAndMinContentFixedUnsorted' grid-template-columns value computes to '0px 40px'	grid-resolved-tracks
 css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridMaxContentAndMinContentUnsorted' grid-template-columns value computes to '0px 70px'	grid-resolved-tracks
-css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridFixedMinContentAndMaxContentUnsorted' grid-template-columns value computes to '10px 70px'	grid-resolved-tracks
 css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridFixedMaxContentAndMinContentUnsorted' grid-template-columns value computes to '50px 40px'	grid-resolved-tracks
 css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridMinContentAndMaxContentFixedUnsorted' grid-template-columns value computes to '0px 90px'	grid-resolved-tracks
 css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridMaxContentFixedAndAutoUnsorted' grid-template-columns value computes to '15px 70px'	grid-resolved-tracks
 css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridAutoMinContentUnsorted' grid-template-columns value computes to '50px 60px'	grid-resolved-tracks
-css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridAutoMaxContentUnsorted' grid-template-columns value computes to '0px 90px'	grid-resolved-tracks
 css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridMaxContentAndMinContentFixedUnsorted' grid-template-columns value computes to '50px 40px'	grid-resolved-tracks
 css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridMaxContentAndMaxContentFixedUnsorted' grid-template-columns value computes to '40px 70px'	grid-resolved-tracks
 css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridMinContentFixedAndAutoAboveLimits' grid-template-columns value computes to '15px 95px'	grid-resolved-tracks
@@ -267,33 +246,6 @@ css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridMin
 css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridAutoAndFixedFixedAndMaxContentFixed' grid-template-columns value computes to '110px 20px 20px'	grid-resolved-tracks
 css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridMaxContentAndMaxContentFixedAndMaxContent' grid-template-columns value computes to '70px 20px 50px'	grid-resolved-tracks
 css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridAutoAndMinContentFixedAndMinContent' grid-template-columns value computes to '55px 30px 65px'	grid-resolved-tracks
-#
-# dom/events (vendored and run in Phase 1440). 289 subtests of the family fail, each
-# with the word below. `make wpt` runs them; tests/wpt/README.md says what each means.
-dom/events/Body-FrameSet-Event-Handlers.html	Forward HTMLBodyElement.onblur to Window	body-handler-own-attribute
-dom/events/Body-FrameSet-Event-Handlers.html	Forward HTMLBodyElement.onerror to Window	body-handler-own-attribute
-dom/events/Body-FrameSet-Event-Handlers.html	Forward HTMLBodyElement.onfocus to Window	body-handler-own-attribute
-dom/events/Body-FrameSet-Event-Handlers.html	Forward HTMLBodyElement.onload to Window	body-handler-own-attribute
-dom/events/Body-FrameSet-Event-Handlers.html	Forward HTMLBodyElement.onresize to Window	body-handler-own-attribute
-dom/events/Body-FrameSet-Event-Handlers.html	Forward HTMLBodyElement.onscroll to Window	body-handler-own-attribute
-dom/events/Body-FrameSet-Event-Handlers.html	Forward HTMLFrameSetElement.onblur to Window	body-handler-own-attribute
-dom/events/Body-FrameSet-Event-Handlers.html	Forward HTMLFrameSetElement.onerror to Window	body-handler-own-attribute
-dom/events/Body-FrameSet-Event-Handlers.html	Forward HTMLFrameSetElement.onfocus to Window	body-handler-own-attribute
-dom/events/Body-FrameSet-Event-Handlers.html	Forward HTMLFrameSetElement.onload to Window	body-handler-own-attribute
-dom/events/Body-FrameSet-Event-Handlers.html	Forward HTMLFrameSetElement.onresize to Window	body-handler-own-attribute
-dom/events/Body-FrameSet-Event-Handlers.html	Forward HTMLFrameSetElement.onscroll to Window	body-handler-own-attribute
-dom/events/Body-FrameSet-Event-Handlers.html	Reflect HTMLBodyElement.onblur	body-handler-own-attribute
-dom/events/Body-FrameSet-Event-Handlers.html	Reflect HTMLBodyElement.onerror	body-handler-own-attribute
-dom/events/Body-FrameSet-Event-Handlers.html	Reflect HTMLBodyElement.onfocus	body-handler-own-attribute
-dom/events/Body-FrameSet-Event-Handlers.html	Reflect HTMLBodyElement.onload	body-handler-own-attribute
-dom/events/Body-FrameSet-Event-Handlers.html	Reflect HTMLBodyElement.onresize	body-handler-own-attribute
-dom/events/Body-FrameSet-Event-Handlers.html	Reflect HTMLBodyElement.onscroll	body-handler-own-attribute
-dom/events/Body-FrameSet-Event-Handlers.html	Reflect HTMLFrameSetElement.onblur	body-handler-own-attribute
-dom/events/Body-FrameSet-Event-Handlers.html	Reflect HTMLFrameSetElement.onerror	body-handler-own-attribute
-dom/events/Body-FrameSet-Event-Handlers.html	Reflect HTMLFrameSetElement.onfocus	body-handler-own-attribute
-dom/events/Body-FrameSet-Event-Handlers.html	Reflect HTMLFrameSetElement.onload	body-handler-own-attribute
-dom/events/Body-FrameSet-Event-Handlers.html	Reflect HTMLFrameSetElement.onresize	body-handler-own-attribute
-dom/events/Body-FrameSet-Event-Handlers.html	Reflect HTMLFrameSetElement.onscroll	body-handler-own-attribute
 dom/events/Event-dispatch-click.html	(harness)	form-activation-on-dispatched-click
 dom/events/Event-dispatch-click.html	disabled checkbox should be checked from dispatchEvent(new MouseEvent("click"))	form-activation-on-dispatched-click
 dom/events/Event-dispatch-click.html	disabled checkbox should get legacy-canceled-activation behavior	form-activation-on-dispatched-click
@@ -327,12 +279,6 @@ dom/events/Event-dispatch-single-activation-behavior.html	When clicking child <F
 dom/events/Event-dispatch-throwing-multiple-globals.html	exception thrown in event listener function should result in error event on listener's global	error-event-across-globals
 dom/events/Event-dispatch-throwing-multiple-globals.html	exception thrown in event listener interface object should result in error event on listener's global	error-event-across-globals
 dom/events/Event-isTrusted.any.js	Event-isTrusted.any.js	is-trusted-not-an-own-accessor
-dom/events/Event-timestamp-high-resolution.html	Constructed FocusEvent timestamp should be high resolution and have the same time origin as performance.now()	no-performance-interface
-dom/events/Event-timestamp-high-resolution.html	Constructed KeyboardEvent timestamp should be high resolution and have the same time origin as performance.now()	no-performance-interface
-dom/events/Event-timestamp-high-resolution.html	Constructed MouseEvent timestamp should be high resolution and have the same time origin as performance.now()	no-performance-interface
-dom/events/Event-timestamp-high-resolution.html	Constructed WheelEvent timestamp should be high resolution and have the same time origin as performance.now()	no-performance-interface
-dom/events/Event-timestamp-high-resolution.https.html	Constructed GamepadEvent timestamp should be high resolution and have the same time origin as performance.now()	no-performance-interface
-dom/events/Event-timestamp-safe-resolution.html	Event timestamp should not have a resolution better than 5 microseconds	unclamped-event-timestamp
 dom/events/EventListener-handleEvent-cross-realm.html	EventListener is cross-realm callable revoked Proxy	cross-realm-handle-event
 dom/events/EventListener-handleEvent-cross-realm.html	EventListener is cross-realm non-callable revoked Proxy	cross-realm-handle-event
 dom/events/EventListener-handleEvent-cross-realm.html	EventListener is cross-realm plain object with non-callable 'handleEvent' property	cross-realm-handle-event
@@ -350,7 +296,6 @@ dom/events/EventListener-invoke-legacy.html	Listener of animationend	no-animatio
 dom/events/EventListener-invoke-legacy.html	Listener of animationstart	no-animation-timeline
 dom/events/EventListener-invoke-legacy.html	Listener of transitionend	no-animation-timeline
 dom/events/click-on-absolute-pseudo.html	Click on pseudo-element that disappears on mousedown	no-user-input-channel
-dom/events/event-global-event-targets.html	window.event is set when dispatching on Performance	no-performance-interface
 dom/events/event-global-is-still-set-when-coercing-beforeunload-result.html	window.event is still set when 'beforeunload' result is coerced to string	window-event-semantics
 dom/events/event-global-is-still-set-when-reporting-exception-onerror.html	window.onerror handler restores window.event after it reports an exception	window-event-semantics
 dom/events/event-global-replaceable.html	Dispatching does not affect window.event after it's been replaced	window-event-semantics
@@ -358,21 +303,16 @@ dom/events/event-global-replaceable.html	Setting window.event replaces it	window
 dom/events/event-global.html	window.event is undefined if the target is in a shadow tree (event dispatched inside shadow tree)	window-event-semantics
 dom/events/event-global.html	window.event is undefined inside window.onerror if the target is in a shadow tree (ErrorEvent dispatched inside shadow tree)	window-event-semantics
 dom/events/event-listener-not-fully-active-adopted-node.html	Adopting the target into a removed iframe's document during dispatch	not-fully-active-listeners
-dom/events/event-listener-not-fully-active-adopted-node.html	Node created in this realm and adopted into an iframe's document, iframe removed	not-fully-active-listeners
 dom/events/event-listener-not-fully-active-navigated.html	Targets in a document that its iframe has navigated away from	not-fully-active-listeners
 dom/events/event-listener-not-fully-active-navigated.html	Targets in a nested iframe whose parent document is no longer fully active	not-fully-active-listeners
 dom/events/event-listener-not-fully-active-navigated.html	Targets in a nested iframe whose parent iframe was removed	not-fully-active-listeners
 dom/events/event-listener-not-fully-active-target.html	Abort listeners on an AbortSignal from a removed iframe do not run	not-fully-active-listeners
 dom/events/event-listener-not-fully-active-target.html	Dispatch still happens for an EventTarget in a removed iframe, only the listeners are skipped	not-fully-active-listeners
-dom/events/event-listener-not-fully-active-target.html	Document of a removed iframe	not-fully-active-listeners
-dom/events/event-listener-not-fully-active-target.html	Element of a removed iframe	not-fully-active-listeners
-dom/events/event-listener-not-fully-active-target.html	Event handler IDL attribute on an element in a removed iframe	not-fully-active-listeners
 dom/events/event-listener-not-fully-active-target.html	EventTarget created in a removed iframe	not-fully-active-listeners
 dom/events/event-listener-not-fully-active-target.html	EventTarget created in a removed iframe, with a listener added after removal	not-fully-active-listeners
 dom/events/event-listener-not-fully-active-target.html	EventTarget created in a removed iframe, with an event from that iframe	not-fully-active-listeners
 dom/events/event-listener-not-fully-active-target.html	Removing the iframe during the capture phase skips the remaining objects in the event path	not-fully-active-listeners
 dom/events/event-listener-not-fully-active-target.html	Removing the iframe from within a listener skips the remaining listeners on the same target	not-fully-active-listeners
-dom/events/event-listener-not-fully-active-target.html	Window of a removed iframe	not-fully-active-listeners
 dom/events/event-listener-not-fully-active-target.html	handleEvent is not looked up for an EventTarget in a removed iframe	not-fully-active-listeners
 dom/events/focus-event-document-move.html	(harness)	no-user-input-channel
 dom/events/focus-event-document-move.html	Moving a node during mousedown should not crash	no-user-input-channel
@@ -419,7 +359,6 @@ dom/events/non-cancelable-when-passive/passive-wheel-event-listener-on-div.html	
 dom/events/non-cancelable-when-passive/passive-wheel-event-listener-on-document.html	passive wheel event listener on document	no-user-input-channel
 dom/events/non-cancelable-when-passive/passive-wheel-event-listener-on-root.html	passive wheel event listener on root	no-user-input-channel
 dom/events/non-cancelable-when-passive/passive-wheel-event-listener-on-window.html	passive wheel event listener on window	no-user-input-channel
-dom/events/passive-by-default-non-node.html	wheel listeners on Performance are not passive by default	no-performance-interface
 dom/events/pointer-event-document-move.html	Moving a node to new document should move the registered event listeners together	no-user-input-channel
 dom/events/scrolling/iframe-chains.html	Wheel scroll in iframe chains to containing element.	no-user-input-channel
 dom/events/scrolling/input-text-scroll-event-when-using-arrow-keys.html	(harness)	no-scroll-animation
@@ -555,7 +494,31 @@ dom/events/Event-dispatch-on-disabled-elements.html	glob:CSS Transitions*	no-ani
 dom/events/Event-dispatch-on-disabled-elements.html	glob:CSS Animation*	no-animation-timeline
 dom/events/Event-dispatch-on-disabled-elements.html	glob:Real clicks on disabled*	no-user-input-channel
 dom/events/scrolling/scrollend-event-fired-for-scrollIntoView.html	glob:Tests scrollend event for*	no-scroll-animation
-# Response.formData() is not there: the engine writes multipart/form-data and does not read it.
-fetch/api/response/response-error-from-stream.any.js	ReadableStream start() Error propagates to Response.formData() Promise	no-body-form-data
-fetch/api/response/response-error-from-stream.any.js	ReadableStream pull() Error propagates to Response.formData() Promise	no-body-form-data
-fetch/api/response/response-stream-bad-chunk.any.js	ReadableStream with non-Uint8Array chunk passed to Response.formData() causes TypeError	no-body-form-data
+url/historical.any.js	(harness)	no-browsing-context
+url/idlharness.any.js	(harness)	no-idlharness
+url/url-constructor.any.js	(harness)	variant-not-run
+url/url-setters.any.js	(harness)	variant-not-run
+url/urlsearchparams-constructor.any.js	URLSearchParams constructor, DOMException as argument	anchor-reflection-url-data
+css/css-flexbox/parsing/flex-invalid.html	e.style['flex'] = "-2" should not set the property value	flex-negative-number-accepted
+css/css-flexbox/parsing/flex-invalid.html	e.style['flex'] = "1 -1" should not set the property value	flex-negative-number-accepted
+css/css-flexbox/parsing/flex-invalid.html	e.style['flex'] = "-1 5" should not set the property value	flex-negative-number-accepted
+css/css-flexbox/parsing/flex-invalid.html	e.style['flex'] = "-1 -1" should not set the property value	flex-negative-number-accepted
+css/css-flexbox/parsing/flex-invalid.html	e.style['flex'] = "1 3px 2" should not set the property value	flex-component-after-length-accepted
+css/css-flexbox/parsing/flex-invalid.html	e.style['flex'] = "1 auto 1" should not set the property value	flex-component-after-length-accepted
+css/css-flexbox/parsing/flex-invalid.html	e.style['flex'] = "1 -2 3px" should not set the property value	flex-negative-number-accepted
+css/css-flexbox/parsing/flex-invalid.html	e.style['flex'] = "0 0px 0" should not set the property value	flex-component-after-length-accepted
+css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridMinContentAndMaxContentFixed' grid-template-columns value computes to '60px 30px'	grid-resolved-tracks
+css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridMaxContentFixedAndAuto' grid-template-columns value computes to '15px 75px'	grid-resolved-tracks
+css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridFixedMinContentAndMaxContentUnsortedConstrained' grid-template-columns value computes to '30px 50px'	grid-resolved-tracks
+css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridAutoMaxContentUnsortedConstrained' grid-template-columns value computes to '40px 50px'	grid-resolved-tracks
+css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridFixedMinContentAndMaxContentUnsorted' grid-template-columns value computes to '30px 50px'	grid-resolved-tracks
+css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridAutoMaxContentUnsorted' grid-template-columns value computes to '40px 50px'	grid-resolved-tracks
+dom/nodes/Node-normalize.html	normalize() merges text inside an element before merging its following text siblings	normalize-descendants-after-siblings
+hr-time/idlharness.any.js	(harness)	no-idlharness
+hr-time/performance-tojson.html	Test performance.toJSON()	no-performance-timing
+hr-time/test_cross_frame_start.html	Child and parent time bases are correct	no-performance-timing
+hr-time/test_cross_frame_start.html	Child created at least 1 second after parent	no-performance-timing
+hr-time/timeOrigin.html	Window and worker timeOrigins are close when created one after another.	no-object-url
+hr-time/timeOrigin.html	Window and worker timeOrigins differ when worker is created after a delay.	no-object-url
+hr-time/timing-attack.html	The recommended minimum resolution of the Performance interface has been set to 100 microseconds for cross-origin isolated contexts.	no-cross-origin-isolation
+hr-time/clamped-time-origin.html	timeOrigins are clamped.	no-cross-origin-isolation

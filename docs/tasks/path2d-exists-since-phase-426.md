@@ -12,7 +12,9 @@
 
 **Phase 1472** ([phase](../phases/1472-canvas-serialization-falls-back-to-png.md), [finding](../findings/1472-unsupported-canvas-types-refused-instead-of-png.md)) makes HTML and OffscreenCanvas serialization fall back to PNG when the requested encoding is unsupported, instead of returning `data:,`, null or an `EncodingError`.
 
-**Still open:** no cached Path2D flattening; Canvas and OffscreenCanvas encode PNG only (JPEG/WebP encoders and quality settings remain unimplemented); `convertToBlob` without a rendering context resolves here but Chromium rejects it with `InvalidStateError` (measured in Phase 1472).
+**Phase 1489** ([phase](../phases/1489-offscreen-blob-needs-a-context.md), [finding](../findings/1489-offscreen-blob-fabricated-a-bitmap.md)) makes `convertToBlob` reject a nonzero OffscreenCanvas without a rendering context with `InvalidStateError`; zero dimensions still reject first with `IndexSizeError`.
+
+**Still open:** no cached Path2D flattening; Canvas and OffscreenCanvas encode PNG only (JPEG/WebP encoders and quality settings remain unimplemented).
 
 ## Files
 

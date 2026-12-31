@@ -20,6 +20,13 @@ namespace litebird {
 ///
 /// Not done: a host name with letters outside ASCII is kept as written and
 /// not converted to its `xn--` form.
+/// Whether `url` is potentially trustworthy (Secure Contexts §2.2): an
+/// encrypted scheme, a file, or a loopback host -- `localhost` and its
+/// subdomains, `127.0.0.0/8`, `::1`. `isSecureContext`, and whether
+/// `navigator.serviceWorker` exists at all, ask this.
+struct Url;
+bool url_is_potentially_trustworthy(const Url& url);
+
 struct Url {
     std::string scheme;                 ///< "https": lower case, no colon
     std::string username;

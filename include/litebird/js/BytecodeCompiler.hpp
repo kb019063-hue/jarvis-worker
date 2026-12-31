@@ -34,18 +34,34 @@ public:
     /// slot: what a loop, a switch, an `if` arm or a `try` leaves where it
     /// wrote nothing (ECMA-262 14.6.3, 14.7.4, 14.12.11, 14.15.3).
     void emit_empty_completion();
+    /// Marks the current completion slot as settled (`completion_empty = false`)
+    /// when a statement construct that owns its completion finishes normally
+    /// or via break.
+    void emit_settle_completion();
 
 private:
     void compile_stmt(const Stmt* stmt);
     // Only a bare identifier operand of typeof may quietly miss a global.
     void compile_expr(const Expr* expr, const std::string* name_hint = nullptr,
                       bool quiet_unresolvable = false);
+    void compile_in_chain(const Expr* expr, std::vector<size_t>* short_circuit_jumps);
+    void emit_nullish_short_circuit(size_t pop_count, std::vector<size_t>& short_circuit_jumps);
+    void compile_call_args(const std::vector<std::unique_ptr<Expr>>& args, bool& has_spread);
+    void compile_call(const CallExpr* call, std::vector<size_t>* short_circuit_jumps);
+    void compile_optional_delete(const Expr* expr, std::vector<size_t>& short_circuit_jumps);
     /// `switch (d) { … }` (ECMA-262 14.13): the discriminant is evaluated
     /// once, each clause's test is evaluated in source order until the first
     /// strict equality holds, and the body then runs from that clause to the
     /// end (fall-through), with a plain `break` leaving the switch. One block
     /// scope surrounds the whole switch, as in the tree-walker.
     void compile_switch(const SwitchStmt* stmt);
+    void emit_resolve_load(const std::string& name);
+    void emit_resolve_ref(const std::string& name, uint8_t& out_is_local, uint8_t& out_idx);
+    void emit_super_ref(const SuperMemberExpr* sm);
+    void compile_class(const ClassNode& cls, const std::string* name_hint,
+                       bool has_stack_hint, bool name_from_definition);
+    std::shared_ptr<BytecodeFunction> compile_field_initializer(
+        const Expr* init_expr, const std::string* static_name_hint, bool has_stack_hint);
     static void require_simple_function(const FunctionNode& node);
 
     void begin_scope();
@@ -67,11 +83,13 @@ private:
     void emit_upvalue_get(int upval, const std::string& name);
     void emit_upvalue_set(int upval, const std::string& name);
     bool is_self_name(const std::string& name) const;
-    void emit_self_write_noop_or_throw();
+    void emit_self_write_noop_or_throw(const std::string& name);
+    void emit_assign_identifier(const std::string& name);
     bool has_captured_local_from(size_t from_slot) const;
     void emit_close_upvalues_from(size_t from_slot);
     void emit_function_value(const FunctionNode& node, const std::string* name_hint = nullptr,
-                             bool is_function_expr = false);
+                             bool is_function_expr = false,
+                             const ClassNode* class_owner = nullptr);
     /// Finds a function-scoped `var` slot at depth 0 for Annex B.3.3 updates.
     int resolve_var_local(const std::string& name) const;
     /// The BindingIdentifier case of a declarator: `var a = v`, including
@@ -89,6 +107,13 @@ private:
     /// The ObjectBindingPattern case: `var { a, b: [c] = [1], ...rest } = v`,
     /// recursively. The value is on top of the stack; it consumes it.
     void compile_object_binding(const Pattern& pattern, JsDeclKind kind);
+    /// Assignment destructuring (`[a, b.c] = v`, `({a: x[k]} = v)`, `for ([x] of it)`):
+    /// consumes the value on top of the stack.
+    void compile_assign_pattern(const Pattern& pattern);
+    void compile_array_assign(const Pattern& pattern);
+    void compile_object_assign(const Pattern& pattern);
+    int push_assign_target(const Pattern& pattern);
+    void store_assign_target(const Pattern& pattern);
     /// Records a local at `depth` rather than at the scope being compiled, for
     /// a `var` nested in a block: it belongs to the enclosing function.
     void add_local_at(const std::string& name, int depth);
@@ -145,6 +170,10 @@ private:
         int finalizer_depth{0};      ///< active finalizers when the loop was entered
         int inlined_finalizer_depth{0};
         int catch_depth{0};          ///< active catch handlers when the loop was entered
+        bool is_for_in{false};
+        bool is_label{false};
+        std::vector<std::string> labels;
+        size_t unwinder_depth{0};
     };
 
     std::shared_ptr<BytecodeFunction> m_function;
@@ -155,6 +184,7 @@ private:
     std::vector<Local> m_locals;
     int m_scope_depth{0};
     bool m_is_function{false};
+    size_t m_body_var_start{1};
     int m_protected_depth{0};
     int m_catch_depth{0};
     // Direct eval cannot see VM destructuring catch lexical slots.
@@ -175,9 +205,20 @@ private:
         int inlined_finalizer_depth{0};
         int catch_depth{0};
         int array_catch_depth{0};
+        size_t unwinder_depth{0};
     };
     std::vector<ReturnHandler> m_return_handlers;
+    struct CompletionUnwinder {
+        enum class Kind { RestoreFrame, SettleTry };
+        Kind kind{Kind::RestoreFrame};
+        int saved_comp_slot{-1};
+        int saved_empty_slot{-1};
+    };
+    std::vector<CompletionUnwinder> m_completion_unwinders;
+    void emit_unwind_completions(size_t from_depth, size_t to_depth);
     int m_completion_slot{-1};
+    int m_completion_empty_slot{-1};
+    std::vector<std::string> m_pending_labels;
     std::vector<Loop> m_loops;
 };
 

@@ -157,6 +157,21 @@ session's), and
 `URL_FLOOR` and `WPT_FLOOR` in the Makefile, which it also maintains: a floor
 that would go down is a regression, and it is reported instead.
 
+A new source file goes into `SRCS` in the Makefile, and `make check-srcs` is what
+means it. The engine's objects come from one hand-maintained block (`SRCS = src/...
+\` and its continuation lines), and for as long as this repository had 142 files under
+`src/` nothing compared that list with the directory — not `AGENTS.md`, not `docs/rules/`,
+not any `make check-*`, not CI. Both ways the fault is silent and expensive: a file in
+`src/` and not in the list compiles for whoever wrote it, because their own tests link it
+in, and does nothing in anyone else's binary; and six names lost from the block, which is
+what `git checkout <older-commit> -- Makefile` during a conflict resolution does without
+saying anything, fail at the linker with undefined symbols that name no file and point at
+nothing near the list (CI lot 52141293196). `tools/ci/check_srcs.py` reports `NOT BUILT`,
+`NOT ON DISK` and `LISTED TWICE`, and it is the second step of the build job so the answer
+comes before the objects do. A source with a rule of its own (`src/main.cpp`, whose object
+line names it) is built and is not a finding; a commented-out mention is not. Six names
+lost from the real Makefile is the self-test's worst case, and the guard prints all six.
+
 A number without a marker is history — a phase write-up quoting the figure of
 its own day — and history is left alone. `ARCHITECTURE.md` and `AUDIT.md` are
 frozen append targets, so their rows are not marked either.
@@ -185,3 +200,25 @@ that marker with the count you just measured -- it reads like a gap being
 filled -- but the number is stale the moment another pull request adds a suite,
 and the ledger is then claiming a measurement nobody made. Phase 884 did this
 and the tree had already moved from 855 to 874 by the time it landed.
+
+- **28 December 2026: a row that no pull request may strike.** Rows 118 and
+  121 have said in their own files since 10 and 11 December that their strike
+  "waits for room" in `AGENTS.md`, which was then over its budget. On 28
+  December it was not — and they still could not be struck. A row is struck by
+  the pull request that lands its work, in that pull request's own number:
+  #609 replaced `608` with `609` through the whole file and rewrote two other
+  tasks' rows, and `check_pr.py` has refused a row that does not name the
+  change's phase ever since. The rule is right, and it has this cost: work that
+  lands under one number, or whose strike was impossible when it landed, leaves
+  a row that no later pull request may correct. An agent's first hour on that
+  day went to four rows the tree had already finished — 120, 121, 117 and 113 —
+  and seven more were found by checking, eleven in all of 151.
+
+  So a pull request that takes no phase and no finding may strike such a row,
+  and the strike has to be the only change to it: the title in `~~`, then
+  `**Done in Phases N**` with links to the write-ups, every phase named being
+  one `main` has. `struck_only` takes the marks off, takes the marker and the
+  links it brought away, and asks whether the row is `main`'s word for word;
+  anything else is another task's row and is refused as before. The tool is
+  the rule here, as with the row a replaced number rewrites: the landing
+  session reads a diff, and 151 rows of it are more than a reading catches.

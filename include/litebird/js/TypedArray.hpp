@@ -158,10 +158,19 @@ bool array_buffer_transfer(const JsValue& value, JsValue& out);
 /// An `ArrayBuffer` over bytes someone else keeps using: a WebAssembly
 /// memory's. The bytes move into the buffer and `bytes` then points at them
 /// there, so both see every write. A script cannot detach such a buffer: a
-/// transfer of one is refused.
-JsValue array_buffer_over_external(std::shared_ptr<std::vector<std::uint8_t>>& bytes);
+/// transfer of one is refused. A resizable external buffer supplies the hook
+/// that grows its owner; `external_owner` keeps that owner alive while the
+/// buffer can be reached.
+using ExternalBufferResize = void (*)(void* context, std::size_t new_byte_length);
+JsValue array_buffer_over_external(std::shared_ptr<std::vector<std::uint8_t>>& bytes,
+                                   bool resizable = false, std::size_t max_byte_length = 0,
+                                   ExternalBufferResize resize = nullptr, void* resize_context = nullptr,
+                                   JsObject* external_owner = nullptr);
 /// Ends that: the buffer is detached, and `bytes` holds them alone again.
 void array_buffer_release_external(const JsValue& buffer, std::shared_ptr<std::vector<std::uint8_t>>& bytes);
+/// Whether an ArrayBuffer has the resizable internal slot. This reads the
+/// slot, never an author-writable JavaScript property.
+bool array_buffer_is_resizable(const JsValue& value);
 
 /// A BigInt from the 64 bits of an integer, and ToBigInt (it throws what that
 /// throws) reduced to them: what a BigInt64Array's element and an i64 are.

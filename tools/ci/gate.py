@@ -37,7 +37,7 @@ the session's name and the heads as `N:SHA`); the workflow that event starts
 runs with GitHub's own token for the run, which may post statuses, and it
 runs the file of `main`, never a pull request's. This file is what it runs:
 
-- the name is a landing session's (Lander, Junco, Virel: docs/rules/landing.md);
+- the name is a landing session's (Junco: docs/rules/landing.md);
 - the last status on the board is that session's `WATCH ON` (a watch that is
   past its hour or has not looked for a while is still that session's:
   nobody else has begun one);
@@ -50,7 +50,7 @@ runs the file of `main`, never a pull request's. This file is what it runs:
 All of them or none: a lot of which one head is refused gets no status.
 
 What it is not. It is no identity. Any session could send the same event
-under a landing session's name, as any session could write `Lander: WATCH ON`
+under a landing session's name, as any session could write `Junco: WATCH ON`
 on the board. What it changes is what a merge takes: `gh pr merge` was one
 command an agent ran from habit, with the tool's "do not merge" three lines
 above it; now GitHub refuses that command, and to get round it an agent has
@@ -81,12 +81,13 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import ghjson  # the one GitHub JSON reader: tools/ci/ghjson.py
 import check_pr  # noqa: E402  (the board, and what a status line is: one definition)
 
 CONTEXT = check_pr.GATE                 # "Lands through a watch", the name the rule on `main` asks for; watch.sh and rule.py have it too
 TRIED = "The gate, tried"               # what a pull request that changes the gate posts on its own head
 EVENT = "landing"                       # the `repository_dispatch` type .github/workflows/landing.yml listens for
-LANDING = ("Lander", "Junco", "Virel")  # docs/rules/landing.md; added there and here on the person's word, 18 December 2026: Virel, the second lander, under Junco's supervision
+LANDING = ("Junco",)  # docs/rules/landing.md; Junco (since 8 December 2026) is the senior landing session since 29 December 2026, on the person's word: the first landing session is no longer a landing session and Virel stepped down from landing that day; the second lander under Junco's supervision is added here on the person's word when named
 HEAD_RE = re.compile(r"(\d+):([0-9a-f]{40})")
 FIELDS = "number,title,body,state,isDraft,headRefOid,baseRefName"
 
@@ -178,7 +179,7 @@ def read_watch():
     """The watch the board shows now; None when the board cannot be read."""
     code, listed = gh("pr", "list", "--state", "open", "--limit", "400", "--json", "number,title")
     try:
-        board = check_pr.board_number(json.loads(listed)) if code == 0 else None
+        board = check_pr.board_number(ghjson.loads(listed)) if code == 0 else None
     except (ValueError, KeyError, TypeError):
         board = None
     comments = check_pr.board_comments(board, back_to=None)
@@ -190,7 +191,7 @@ def read_prs(pairs: list[tuple[int, str]] | None) -> dict[int, dict]:
     for number, _ in pairs or []:
         code, answer = gh("pr", "view", str(number), "--json", FIELDS)
         try:
-            prs[number] = json.loads(answer) if code == 0 else None
+            prs[number] = ghjson.loads(answer) if code == 0 else None
         except ValueError:
             prs[number] = None
     return prs
@@ -217,7 +218,7 @@ def run() -> int:
     if os.environ.get("GITHUB_EVENT_NAME") == "pull_request":
         return tried()
     try:
-        payload = json.loads(os.environ.get("PAYLOAD") or "{}")
+        payload = ghjson.loads(os.environ.get("PAYLOAD") or "{}")
         payload = payload if isinstance(payload, dict) else {}
         name, heads = str(payload.get("name") or ""), str(payload.get("heads") or "")
         opened, refused = decide(name, heads)
@@ -273,41 +274,41 @@ def self_test(quiet: bool = False) -> int:
     lot = [(7, a), (8, b)]
     two = {7: pr(), 8: pr(b, agent="Tamarix")}
     cases = [
-        ("a lot of two under the asking session's watch: open", judge("Lander", lot, watch("on", "Lander"), two), []),
+        ("a lot of two under the asking session's watch: open", judge("Junco", lot, watch("on", "Junco"), two), []),
         ("...and under Junco's, asked by Junco", judge("Junco", lot, watch("on", "Junco"), two), []),
         ("a watch past its hour, or one that has not looked for a while, is still that session's",
          [judge("Junco", lot, watch(state, "Junco"), two) for state in ("over", "quiet")], [[], []]),
         ("an agent's name: shut, and it is told who lands",
-         shut("Puffin", lot, watch("on", "Lander"), two), "`Puffin` is no landing session (they are Lander, Junco and V"),
-        ("no name: the same", shut("", lot, watch("on", "Lander"), two)[:33], "`(no name)` is no landing session"),
-        ("no watch on: shut", shut("Lander", lot, watch("off", "Lander"), two)[:58], "the last status on the board is not `Lander: WATCH ON`: no"),
+         shut("Puffin", lot, watch("on", "Junco"), two), "`Puffin` is no landing session (they are Junco: docs/rules/l"),
+        ("no name: the same", shut("", lot, watch("on", "Junco"), two)[:33], "`(no name)` is no landing session"),
+        ("no watch on: shut", shut("Junco", lot, watch("off", "Junco"), two)[:58], "the last status on the board is not `Junco: WATCH ON`: no "),
         ("no status at all on the board: shut",
-         shut("Lander", lot, check_pr.Watch("none", "", None, None, None), two)[36:], "`Lander: WATCH ON`: no w"),
+         shut("Junco", lot, check_pr.Watch("none", "", None, None, None), two)[36:], "`Junco: WATCH ON`: no wa"),
         ("the other session's watch is on: shut, and whose it is",
-         "(Junco's)" in " ".join(judge("Lander", lot, watch("on", "Junco"), two)), True),
-        ("the board could not be read: shut", shut("Lander", lot, None, two)[:31], "the board could not be read, so"),
+         "(Virel's)" in " ".join(judge("Junco", lot, watch("on", "Virel"), two)), True),
+        ("the board could not be read: shut", shut("Junco", lot, None, two)[:31], "the board could not be read, so"),
         ("a head that was pushed to since: shut, with both commits",
-         shut("Lander", [(7, c)], watch("on", "Lander"), two)[:57], "#7 is at aaaaaaa now and the request names ccccccc: it wa"[:57]),
+         shut("Junco", [(7, c)], watch("on", "Junco"), two)[:57], "#7 is at aaaaaaa now and the request names ccccccc: it wa"[:57]),
         ("one of a lot refused: nothing opens (the caller posts only when nothing is refused)",
-         len(judge("Lander", [(7, a), (8, c)], watch("on", "Lander"), two)), 1),
+         len(judge("Junco", [(7, a), (8, c)], watch("on", "Junco"), two)), 1),
         ("a draft, `WIP:`, a merged one, a closed one, the board, one into another branch, one that cannot be read",
-         [shut("Lander", [(7, a)], watch("on", "Lander"), {7: that})[:26] for that in (
+         [shut("Junco", [(7, a)], watch("on", "Junco"), {7: that})[:26] for that in (
              pr(isDraft=True), pr(title="WIP: a row"), pr(state="MERGED"), pr(state="CLOSED"), pr(title="BOARD: who has what"),
              pr(baseRefName="other"), None)],
          ["#7 is a draft", "#7 is under `WIP:`", "#7 is not open (merged)", "#7 is not open (closed)",
           "#7 is the board, which is ", "#7 is not into `main` (int", "#7 could not be read as a "]),
         ("a landing session's own pull request is the other's to land",
-         [shut("Lander", [(7, a)], watch("on", "Lander"), {7: pr(agent="Lander")})[:34],
-          judge("Junco", [(7, a)], watch("on", "Junco"), {7: pr(agent="Lander")})],
-         ["#7 is Lander's own pull request an", []]),
+         [shut("Junco", [(7, a)], watch("on", "Junco"), {7: pr(agent="Junco")})[:34],
+          judge("Junco", [(7, a)], watch("on", "Junco"), {7: pr(agent="Tamarix")})],
+         ["#7 is Junco's own pull request and", []]),
         ("...but its watch's own is its own to merge, and not the other's",
-         [judge("Lander", [(7, a)], watch("on", "Lander"), {7: pr(title="WATCH: 10 December", agent="Lander")}),
-          shut("Junco", [(7, a)], watch("on", "Junco"), {7: pr(title="WATCH: 10 December", agent="Lander")})[:44]],
-         [[], "#7 is the own pull request of Lander's watch"]),
+         [judge("Junco", [(7, a)], watch("on", "Junco"), {7: pr(title="WATCH: 10 December", agent="Junco")}),
+          shut("Junco", [(7, a)], watch("on", "Junco"), {7: pr(title="WATCH: 10 December", agent="Virel")})[:44]],
+         [[], "#7 is the own pull request of Virel's watch,"]),
         ("the heads as they are sent: whole commits only",
          [parse(f"7:{a} 8:{b}"), parse(f"7:{a[:7]}"), parse(""), parse(f"7:{a} x"), parse(f"#7:{a}")],
          [lot, None, None, None, None]),
-        ("no heads: shut, and how they are written", shut("Lander", None, watch("on", "Lander"), {})[:27], "the request names no head: "),
+        ("no heads: shut, and how they are written", shut("Junco", None, watch("on", "Junco"), {})[:27], "the request names no head: "),
         ("the agent's name as the body gives it", [agent_of("Task: x\nAgent: Lander\n"), agent_of("Agent: Junco, since 8 December"),
                                                     agent_of("no such line")], ["Lander", "Junco", ""]),
         ("what the status says fits GitHub's 140 characters",

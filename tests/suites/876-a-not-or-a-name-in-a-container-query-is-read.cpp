@@ -8,8 +8,9 @@
 // Both readers answer the same here: the cascade that layout and paint use,
 // and the one behind `getComputedStyle`. `applies` is what CSS Conditional 5
 // §5.4 says of the page (CSS Containment 3 §4.4 until the rule moved there);
-// `rgb(34, 34, 34)` is the colour a rule that does not apply leaves on the
-// text, `rgb(0, 0, 0)` what `getComputedStyle` answers then.
+// `rgb(0, 0, 0)` — the initial colour, the browser's own answer — is what a
+// rule that does not apply leaves on the text, painted and read alike
+// (Phase 1481 removed the UA sheet's invented `#222222` body floor).
 TEST(a_not_or_a_name_in_a_container_query_is_read) {
     using namespace litebird;
 
@@ -150,7 +151,7 @@ TEST(a_not_or_a_name_in_a_container_query_is_read) {
         html += "<div id=a>a</div>";
         if (*c.inner) html += "</div>";
         html += std::string("</div><style>") + c.sheet + RULE + "</style>";
-        const std::string want_painted = c.applies ? "rgb(1, 2, 3)" : "rgb(34, 34, 34)";
+        const std::string want_painted = c.applies ? "rgb(1, 2, 3)" : "rgb(0, 0, 0)";
         const std::string want_computed = c.applies ? "rgb(1, 2, 3)" : "rgb(0, 0, 0)";
         const std::string got_painted = painted(html);
         const std::string got_computed = computed(html);

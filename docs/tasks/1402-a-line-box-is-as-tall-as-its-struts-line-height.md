@@ -28,8 +28,15 @@ agrees on all 150 grid lines and all 12 short-line cases.
 
 - **The table cell layout has its own `finish_line`** (`src/layout/FloatTableLayout.cpp`),
   and it was not measured or changed here.
-- The same arithmetic decides what a *replaced* inline does to a short line;
-  #1386 (Tern) holds the image-on-the-baseline question in this same function.
+- ~~The same arithmetic decides what a *replaced* inline does to a short line.~~
+  **Done in Phase 1503** ([phase](../phases/1503-a-replaced-inline-in-a-short-line.md),
+  [finding](../findings/1503-the-short-line-shortened-its-picture.md)): the line
+  takes the union of its boxes' extents rather than a clamped ascent plus a
+  descent, and its baseline is the highest edge a box claimed, so a 4px picture
+  in a `font:16px/8px monospace` line is 9 tall as Chromium 158 answers, and 22
+  of 22 ladder rows (two picture heights, ten line-heights, one mixed line)
+  agree. #1386 (Tern) holds the image-on-the-baseline question in this same
+  function and is untouched.
 
 ## Files
 

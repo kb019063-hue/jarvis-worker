@@ -41,6 +41,11 @@ float inline_content_height(const ComputedStyle& style) {
 
 struct CounterContext {
     std::unordered_map<std::string, std::vector<int>> stacks;
+    // The document's quote depth (CSS Generated Content 3 §2.4, Phase
+    // 1751): `open-quote`/`close-quote` in generated content move it in
+    // layout (document) order across the whole tree, unlike the counter
+    // stacks above, which are scoped and restored per element.
+    int quote_depth{0};
     // Apply reset: push new level for each name, return names pushed for later pop
     std::vector<std::string> apply_reset(const std::vector<CounterOp>& ops) {
         std::vector<std::string> pushed;
@@ -709,16 +714,78 @@ std::shared_ptr<LayoutBox> blockified_element_item(const std::shared_ptr<LayoutB
 // Whether the element's inline box is the only box of its element among a
 // container's children. `split_inline_box_around_blocks` gives an inline
 // element that contains a block-level child several boxes — the inline
-// pieces beside the blocks — and those are not one item here: the piece and
-// its siblings stay what they were, which is what they were before this
-// blockification existed, rather than becoming several block items where
-// the browser lays one.
+// pieces beside the lifted blocks — and those are gathered back into one
+// item by `split_item_element`/`blockified_split_element_item` below
+// (Phase 1631); this asks only whether what is left is the unsplit case
+// `blockified_element_item` above handles.
 bool inline_box_is_its_element_only_box(const std::shared_ptr<LayoutBox>& inline_box,
                                         const std::vector<std::shared_ptr<LayoutBox>>& siblings) {
     for (const auto& other : siblings) {
         if (other && other != inline_box && other->node == inline_box->node) return false;
     }
     return true;
+}
+
+// The inline element of a flex or grid container a child box belongs to
+// through the split of `split_inline_box_around_blocks` (Phase 1631): an
+// inline piece of the element, or a block-level descendant the split lifted
+// beside the pieces. The element is the ancestor-or-self of the box's node
+// whose own parent is the container's element. A genuine block child of the
+// container answers null (it is its own item, its parent the container),
+// and so does a box of a descendant of a block item, which is never a child
+// of the container to begin with. Out-of-flow and floated boxes are not
+// lifted by the split and are no part of the item.
+std::shared_ptr<Element> split_item_element(const std::shared_ptr<LayoutBox>& container,
+                                            const std::shared_ptr<LayoutBox>& ch) {
+    if (!container || !container->node || !container->node->is_element() ||
+        !ch || !ch->node || !ch->node->is_element() || !ch->style ||
+        ch->style->is_out_of_flow() || ch->style->is_floated()) {
+        return nullptr;
+    }
+    for (auto anc = ch->node; anc; anc = anc->parent()) {
+        if (anc == container->node) return nullptr;
+        if (anc->parent() != container->node) continue;
+        if (anc == ch->node) {
+            // The box itself: only an inline piece carries its element here.
+            if (ch->box_type == BoxType::InlineNode && ch->style->is_inline()) {
+                return std::static_pointer_cast<Element>(anc);
+            }
+            return nullptr;
+        }
+        // A lifted descendant: the ancestor is the item's element. That it
+        // was an inline box is settled by a piece of it in the same run,
+        // which `blockified_split_element_item` requires.
+        return std::static_pointer_cast<Element>(anc);
+    }
+    return nullptr;
+}
+
+// One flex or grid item for a split inline element and the lifted blocks
+// beside its pieces: the element's own style with `display: block` (as
+// `blockified_element_item`), its pieces inside it shedding the box model
+// the item carries, and the in-flow run between the blocks wrapped as a
+// block container's mixed children are (`normalize_block_children`), so the
+// text stands as line boxes above and below the blocks. Phase 1631: before
+// this, the pieces and the lifted block were separate items in a row —
+// `<span>before<div style="height:30px">in</div>after</span>` of an
+// inline-flex was three items 78.27px wide and 30px high, where the browser
+// lays one item 54px high (the two 12px lines and the block).
+std::shared_ptr<LayoutBox> blockified_split_element_item(
+        const std::shared_ptr<LayoutBox>& piece,
+        const std::vector<std::shared_ptr<LayoutBox>>& run,
+        ComputedStylePool& pool) {
+    ComputedStyle item_style = *piece->style;
+    item_style.display = Display::Block;
+    SharedComputedStyle interned = pool.intern(std::move(item_style));
+    auto item = LayoutBox::create_block(piece->node, interned);
+    for (const auto& ch : run) {
+        if (ch && ch->node == piece->node && ch->box_type == BoxType::InlineNode && ch->style) {
+            ch->style = pool.inherited_only(ch->style, Display::Inline);
+        }
+        item->append_child(ch);
+    }
+    normalize_block_children(item, item->style, pool);
+    return item;
 }
 
 // CSS Flexbox 1 §4 and CSS Grid 1 §4: each in-flow child of a flex or grid
@@ -759,6 +826,54 @@ void normalize_flex_or_grid_children(const std::shared_ptr<LayoutBox>& box,
     bool preceded_by_kept_text = false;
     bool changed = false;
 
+    // An inline element child split around block-level descendants
+    // (`split_inline_box_around_blocks`) stands among the container's
+    // children as its inline pieces with the lifted blocks between and
+    // around them. Gather each such run — consecutive boxes of one element
+    // (`split_item_element`) holding at least one of its pieces — back into
+    // the one blockified item it is in the browser (Phase 1631), before the
+    // walk below items what is left. Three separate children that merely
+    // stand in a row (`<span>before</span><div>…</div><span>after</span>`)
+    // are not gathered: the block's parent is the container, so it belongs
+    // to no inline element's run.
+    {
+        std::vector<std::shared_ptr<LayoutBox>> gathered;
+        gathered.reserve(box->children.size());
+        for (std::size_t i = 0; i < box->children.size();) {
+            const auto& ch = box->children[i];
+            const auto element = split_item_element(box, ch);
+            std::size_t j = i + 1;
+            std::shared_ptr<LayoutBox> piece = nullptr;
+            if (element) {
+                if (ch->node == element && ch->box_type == BoxType::InlineNode) piece = ch;
+                while (j < box->children.size() &&
+                       split_item_element(box, box->children[j]) == element) {
+                    const auto& next = box->children[j];
+                    if (!piece && next->node == element &&
+                        next->box_type == BoxType::InlineNode) {
+                        piece = next;
+                    }
+                    ++j;
+                }
+            }
+            if (piece && j > i + 1) {
+                const std::vector<std::shared_ptr<LayoutBox>> run(
+                    box->children.begin() + static_cast<std::ptrdiff_t>(i),
+                    box->children.begin() + static_cast<std::ptrdiff_t>(j));
+                gathered.push_back(blockified_split_element_item(piece, run, pool));
+                changed = true;
+                i = j;
+                continue;
+            }
+            gathered.push_back(ch);
+            ++i;
+        }
+        if (changed) {
+            box->children = std::move(gathered);
+            for (auto& ch : box->children) ch->parent = box;
+        }
+    }
+
     for (const auto& ch : box->children) {
         const bool is_text = ch && ch->style && ch->box_type == BoxType::TextNode &&
                              !ch->style->is_out_of_flow();
@@ -767,9 +882,10 @@ void normalize_flex_or_grid_children(const std::shared_ptr<LayoutBox>& box,
             // (CSS Display 3 §2.7): Chromium 158 gives the `span` of
             // `nav { display: flex }` a 24x12 rectangle and `display: block`.
             // Out of flow or floated, it is not an item; its box stays what
-            // it was. A split element's pieces are not items of their own
-            // (`inline_box_is_its_element_only_box`), and a `br` or a `wbr`
-            // stays in the run of text (`element_stays_in_the_text_run`).
+            // it was. A split element's pieces and lifted blocks were
+            // gathered into one item above (`blockified_split_element_item`),
+            // so what reaches here is an unsplit element, and a `br` or a
+            // `wbr` stays in the run of text (`element_stays_in_the_text_run`).
             if (ch && ch->node && ch->box_type == BoxType::InlineNode && ch->style &&
                 ch->style->is_inline() && !ch->style->is_out_of_flow() && !ch->style->is_floated() &&
                 !element_stays_in_the_text_run(ch->node) &&
@@ -1511,14 +1627,16 @@ void LayoutTree::build_boxes(
         }
 
         // Synthesize visual content for void/form controls (<input>, <select>, dirty <textarea>).
+        // Checkbox/radio ASCII is the terminal fallback for native appearance;
+        // appearance:none removes it without removing the control's box.
         if (!element->is_foreign() && tag == "input") {
             const std::string itype = forms::input_type(*element);
             SharedComputedStyle ctrl_style = pool.inherited_only(style, Display::Inline);
             std::string label;
             if (itype == "checkbox") {
-                label = forms::checked(*element) ? "[x]" : "[ ]";
+                if (style->appearance != Appearance::None) label = forms::checked(*element) ? "[x]" : "[ ]";
             } else if (itype == "radio") {
-                label = forms::checked(*element) ? "(*)" : "( )";
+                if (style->appearance != Appearance::None) label = forms::checked(*element) ? "(*)" : "( )";
             } else if (itype == "submit" || itype == "reset" || itype == "button") {
                 label = forms::value(*element);
                 if (label.empty()) {
@@ -1609,10 +1727,15 @@ void LayoutTree::build_boxes(
                     // reader of the box's used size (Phase 1249).
                     bool plain = true;
                     if (t_counter_ctx)
-                        final_content = resolver.evaluate_content(pseudo.content_raw, element.get(), pseudo.custom_properties, &t_counter_ctx->stacks, &plain);
+                        final_content = resolver.evaluate_content(pseudo.content_raw, element.get(), pseudo.custom_properties, &t_counter_ctx->stacks, &plain, &pseudo, &t_counter_ctx->quote_depth);
                     else
-                        final_content = resolver.evaluate_content(pseudo.content_raw, element.get(), pseudo.custom_properties, nullptr, &plain);
-                    if (!final_content.empty()) element->set_generated_text(which == 1 ? 0 : 1, final_content, plain);
+                        final_content = resolver.evaluate_content(pseudo.content_raw, element.get(), pseudo.custom_properties, nullptr, &plain, &pseudo, nullptr);
+                    // The evaluated text is kept even when it is empty: a list
+                    // that holds only a `close-quote` at depth 0 (or nothing
+                    // under `quotes: none`) evaluates to nothing, and the
+                    // computed-style reader asks here for the laid-out text
+                    // to size the box (Phase 1751).
+                    element->set_generated_text(which == 1 ? 0 : 1, final_content, plain);
                 } else {
                     final_content = pseudo.content;
                 }
@@ -2248,12 +2371,14 @@ std::shared_ptr<LayoutBox> LayoutTree::build(
                                 // the box has a fragment on, rather than
                                 // counting a painted spacer twice.
                                 const ComputedStyle& is = *cur->style;
+                                // The used border (a width under a style that draws nothing is no edge).
+                                const EdgeSizes is_bdr = used_border(is.border_width, is.border_style);
                                 const bool spacer_painted =
                                     (is.is_visible() && !is.background_color.is_transparent()) ||
-                                    (is.is_visible() && (is.border_width.left > 0.0f ||
-                                                         is.border_width.top > 0.0f ||
-                                                         is.border_width.right > 0.0f ||
-                                                         is.border_width.bottom > 0.0f));
+                                    (is.is_visible() && (is_bdr.left > 0.0f ||
+                                                         is_bdr.top > 0.0f ||
+                                                         is_bdr.right > 0.0f ||
+                                                         is_bdr.bottom > 0.0f));
                                 Rect border_rect = frag.rect;
                                 border_rect.x -= descendant_shift_x;
                                 border_rect.y -= descendant_shift_y;
@@ -2306,8 +2431,8 @@ std::shared_ptr<LayoutBox> LayoutTree::build(
                                 // over, painted spacer or not. The horizontal
                                 // edges are the ones a painted spacer already
                                 // carries.
-                                border_rect.y -= is.border_width.top + is.padding.top;
-                                border_rect.height += is.border_width.top + is.border_width.bottom +
+                                border_rect.y -= is_bdr.top + is.padding.top;
+                                border_rect.height += is_bdr.top + is_bdr.bottom +
                                                       is.padding.top + is.padding.bottom;
                                 if (!spacer_painted) {
                                     // The horizontal edges do not stand
@@ -2317,8 +2442,8 @@ std::shared_ptr<LayoutBox> LayoutTree::build(
                                     // -- so they wait for the flush below.
                                     PendingEdgeRect entry;
                                     entry.rect = border_rect;
-                                    entry.grow_left = is.border_width.left + is.padding.left;
-                                    entry.grow_right = is.border_width.right + is.padding.right;
+                                    entry.grow_left = is_bdr.left + is.padding.left;
+                                    entry.grow_right = is_bdr.right + is.padding.right;
                                     pending_edges[cur->node->as_element()].push_back(entry);
                                 } else {
                                     cur->node->as_element()->union_layout_box(border_rect);

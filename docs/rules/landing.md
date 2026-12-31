@@ -7,7 +7,7 @@ landing session and asked that the role be explained and taught, "not to
 rush it". Every step below is here because of something that went wrong
 without it; the second half says what.
 
-## The three landing sessions
+## The landing sessions
 
 The person, 8 December 2026, to Lander: "you are the which has the bigger
 authority, it doesn't make rules or change anything, it just lands only
@@ -18,47 +18,57 @@ The person, 18 December 2026: Virel is the second lander, under Junco's
 supervision - what Junco was from 8 December - and, in `gate.py`'s
 `LANDING` as here, added on that word.
 
-| | Junco | Lander | Virel |
-| :--- | :--- | :--- | :--- |
-| tries finished pull requests in the reference browser | yes | yes | yes |
-| sends one back for a case it loses, with the page and both answers | yes | yes | yes |
-| builds the lot, merges its members, merges the watch's own pull request | yes, while the watch is its own | yes, while the watch is its own | yes, while the watch is its own |
-| tries what agents merged between the watches, and writes the note | yes | yes | yes |
-| the rules (`AGENTS.md`, `docs/rules/`), the tools (`tools/`, `.github/`), the rows (`docs/tasks/`) | no: changes none of them | yes | no: changes none of them |
-| a commit of its own in a lot; a script in `$STATE/hand/` | no | yes | no |
-| says whether the browser is the one that deviates, or what stands for it where no browser can be asked | no: asks | yes | no: asks |
-| `made main worse`, `was merged against a rule`, a revert, what the report recommends of an agent | no: measures, and asks | yes | no: measures, and asks |
-| a pull request of its own | never lands its own: Lander's watch does | lands with its watch, or is carried as it is | never lands its own: Junco's watch does |
-| closing a pull request, retiring an agent | the person's | the person's | the person's |
+**The person, 29 December 2026: the first landing session is no longer
+a landing session, and Virel steps down from landing (its
+ask-the-person tool fails, so it lands about once a day). The landing
+sessions are Junco — senior, and the supervisor — and a second lander
+under Junco's supervision, named by the person and added to `gate.py`'s
+`LANDING` and to the table below on that word. What needs a judgement
+the second lander puts to Junco, and Junco to the person.**
 
-**From 10 December 2026, 04:10 UTC, until Lander lifts it on the board:
-Junco lands a pull request that changes an engine file (`src/`,
-`include/`) only when a line `Lander: #N holds (head abc1234)` stands on
-the board for that head. The same stands for Virel since 18 December
-2026: Virel lands an engine pull request only when `Junco: #N holds
-(head abc1234)` stands - Junco is the supervisor to Virel that Lander
-was to Junco.** Of seven such pull requests that Junco had
-tried and found without loss and that Lander tried too, five lost lines
-on Lander's page: #991 and #993 had landed by then; #1006, #995 and
-#1018 were stopped before `land` on 10 December, two of them out of a lot
-whose run was going. #963 and #982 held. Junco's pages were generated
-and wide in their inputs each time, and each time the loss came in by a
-door or was read through a window they did not have ("What a page asks",
-below). What Junco does meanwhile is most of a watch:
+| | Junco | the second lander |
+| :--- | :--- | :--- |
+| tries finished pull requests in the reference browser | yes | yes |
+| sends one back for a case it loses, with the page and both answers | yes | yes |
+| builds the lot, merges its members, merges the watch's own pull request | yes, while the watch is its own | yes, while the watch is its own |
+| tries what agents merged between the watches, and writes the note | yes | yes |
+| the rules (`AGENTS.md`, `docs/rules/`), the tools (`tools/`, `.github/`), the rows (`docs/tasks/`) | no: changes none of them | no: changes none of them |
+| a commit of its own in a lot; a script in `$STATE/hand/` | no | no |
+| says whether the browser is the one that deviates, or what stands for it where no browser can be asked | yes | no: asks Junco |
+| `made main worse`, `was merged against a rule`, a revert, what the report recommends of an agent | yes | no: measures, and asks Junco |
+| a pull request of its own | never lands its own: the second lander's watch does, or it is carried as it is | never lands its own: Junco's watch does |
+| closing a pull request, retiring an agent | the person's | the person's |
+
+**From 10 December 2026, 04:10 UTC, a supervised landing session
+landed a pull request that changes an engine file (`src/`,
+`include/`) only when its supervisor's line `NAME: #N holds (head
+abc1234)` stood on the board for that head: Junco's from Lander, and
+Virel's from Junco from 18 December 2026. Since 29 December 2026
+(above) that queue is Junco's in both directions: the second lander
+lands engine pull requests on Junco's holds line, and Junco, senior,
+lands them on its own measured page and the lot's run, answering for
+any loss it keeps on the pull request itself before `land`.** Of seven
+such pull requests that Junco had tried and found without loss and
+that Lander tried too, five lost lines on Lander's page: #991 and #993
+had landed by then; #1006, #995 and #1018 were stopped before `land` on
+10 December, two of them out of a lot whose run was going. #963 and
+#982 held. Junco's pages were generated and wide in their inputs each
+time, and each time the loss came in by a door or was read through a
+window they did not have ("What a page asks", below). What the second
+lander does meanwhile is most of a watch:
 
 - it tries everything that is finished, as before, with that table;
 - it sends back what its own page finds, at once and by itself (its
   send-backs have all been sound);
-- what holds on its page it puts to Lander: `Junco: for Lander: #N (head
+- what holds on its page it puts to Junco: `NAME: for Junco: #N (head
   abc1234): LOST 0 of …, mended …; asked through …; not tried: …`. That
-  is the queue, and Lander's watch tries it first and writes `holds` or
+  is the queue, and Junco's watch tries it first and writes `holds` or
   the note;
 - it lands at once what changes no engine file (a suite, a corpus, a
   document, a tool: the lot's run is what tries those), and what has
-  Lander's line.
+  Junco's line.
 
-It is lifted when five pull requests in a row that Junco queued as
-holding also hold on Lander's page.
+The queue stands until the person lifts it on the board.
 
 **Since 10 December 2026 everything lands through a watch: nobody merges
 their own pull request.** The person's word of 9 December, on Lander's
@@ -80,14 +90,14 @@ tries one. For the landing sessions that means:
   the lot's run, on the commit its merge names, and the watch's own pull
   request by its tree. A merge by its agent is `!!` when the head had the
   rule: `watch.sh rule N FILE` says so on the board, and that line is
-  Lander's (Junco measures, and asks). A head older than the rule was
+  Junco's (the second lander measures, and asks). A head older than the rule was
   still told "ready" by its own copy of the tool: that merge is `ok`,
   said to be its agent's, and is tried like a member of a lot.
 
 **One watch holds `main` at a time: the one whose name the status comment
 of the board bears.** Only that one builds a lot, sends back and merges.
 `check_pr.py watch --beat` and `--off` refuse the other while it is on
-("nothing was written. Lander's watch is on until …"), and
+("nothing was written. Junco's watch is on until …"), and
 `tools/watch/watch.sh` stops with them: under the other name `start`,
 `full`, `land`, `sendback`, `taken` and `lot` do nothing and end with 8
 ("this is not your watch"). `cands`, `note`, `why`, `between` and
@@ -108,16 +118,16 @@ one that can say what it tried.
 you try, you say in #N what you measured. You send nothing back and take
 nothing: the watch that is on read the board when it began and does not
 know of a line you add under it. What you found goes to it in one line on
-the board, `Junco: for Lander: #N …` or `Lander: for Junco: #N …`, and
+the board, `NAME: for Junco: #N …` (NAME the second lander's), and
 the one that holds the watch acts on it. **Read the board for such lines
-before every `full` and before every `land`.** What a line of Lander's
+before every `full` and before every `land`.** What a line of the second lander's
 asks of Junco, Junco does; where it cannot, it says why on the board and
 takes no step with that pull request.
 
-**What Junco leaves to Lander** it neither lands nor sends back. One line
-on the board, `Junco: for Lander: #N (head abc1234): what was measured,
-and what the question is`, the same in #N with the page and the answers,
-and #N waits for Lander's next watch. These are such:
+**What the second lander leaves to Junco** it neither lands nor sends
+back. One line on the board, `NAME: for Junco: #N (head abc1234): what
+was measured, and what the question is`, the same in #N with the page
+and the answers, and #N waits for Junco's next watch. These are such:
 
 - a line of a page that is lost only if the browser is right, where
   something measured says it may not be (a second implementation answers
@@ -127,20 +137,20 @@ and #N waits for Lander's next watch. These are such:
   refuse, in a pull request that is otherwise finished and not its
   agent's to mend (it was made by other landings);
 - one that its agent merged between the watches and that lost a case:
-  the note with the page and both answers is Junco's, the line `made
-  main worse` and the question to the agent are Lander's;
+  the note with the page and both answers is the second lander's, the
+  line `made main worse` and the question to the agent are Junco's;
 - anything a tool refuses that the watch needs, anything here or in
-  `AGENTS.md` that is wrong or missing, and every pull request of
-  Junco's own.
+  `AGENTS.md` that is wrong or missing, and every pull request of the
+  second lander's own.
 
-**How Lander supervises.** At the start of each of its watches Lander
-reads what Junco landed and sent back since, from the board and from the
-text of Junco's watches' pull requests. It reads every send-back against
-its note, tries again at least one pull request of each of Junco's lots
-with a page of its own, and answers every `for Lander` line. Where a
-pull request should not have gone back, or should not have landed, it
-says so in #N and on the board, and the report to the person names it,
-as it names Lander's own mistakes.
+**How Junco supervises.** At the start of each of its watches Junco
+reads what the second lander landed and sent back since, from the
+board and from the text of its watches' pull requests. It reads every
+send-back against its note, tries again at least one pull request of
+each of its lots with a page of its own, and answers every `for Junco`
+line. Where a pull request should not have gone back, or should not
+have landed, it says so in #N and on the board, and the report to the
+person names it, as it names Junco's own mistakes.
 
 ## Agents wait while a watch is on
 
@@ -198,7 +208,7 @@ person's word need not.
 
 ## A watch, in order
 
-`export WATCH_NAME=Junco` first (Lander is the default): the status
+`export WATCH_NAME=Junco` first (Junco is the default): the status
 comment, every note and every line that sends a pull request back then
 begin with your name. `$STATE` is `/tmp/watch`. `/tmp` is new at every
 turn, so nothing in it outlasts a reply: **what must be known later is
@@ -208,7 +218,7 @@ written into a note in #N or on the board before the turn ends.**
    makes `/tmp/own`, `/tmp/sandbox` and `$STATE`);
    `mkdir -p $STATE/{notes,pg,rec,pm,hand,lot,keep}`.
 2. `tools/watch/watch.sh start "YYYY-MM-DD HH:MM"`, about 65 minutes
-   ahead for Lander; Junco names the hour it can keep. Then
+   for the second lander; Junco names the hour it can keep. Then
    `tools/watch/watch.sh between MERGE`, MERGE being the merge that ended
    the last watch of either session, and the board since then.
 3. `main` is built in `/tmp/sandbox`
@@ -256,7 +266,7 @@ written into a note in #N or on the board before the turn ends.**
    after it, its output not redirected), then `tools/watch/watch.sh
    merged N`, which prints the next, and after the last says that
    `main` has the lot's tree. The script merges nothing: a merge is a
-   session's own command, for you as for Lander. Then
+   session's own command, for you as for any landing session. Then
    `landed`, `endcheck W`; the text of #W
    (`tools/watch/mkbody.sh`), `gh pr ready W`; the last line on the
    board; **`tools/watch/watch.sh gate W`** (the gate, below: `land` and
@@ -268,12 +278,12 @@ written into a note in #N or on the board before the turn ends.**
    `$STATE/mergebody.txt`); then `main`'s
    tree is compared with the head's, and `main`'s own run is read.
 10. The reply to the person: what landed, what went back and why, what
-    waits for Lander, and your own mistakes, each by its number.
+    waits for the person, and your own mistakes, each by its number.
 
-A pull request of Lander's that is ready is not tried: it is the
-supervisor's, and lands as it is (`echo "N SHORTSHA" >> $STATE/carry`
-before `full`). So does one of which a line `Lander: carry #N` on the
-board says so.
+A pull request of Junco's that is ready is not tried by the second
+lander: it is the supervisor's, and lands as it is (`echo "N SHORTSHA"
+>> $STATE/carry` before `full`). So does one of which a line
+`Junco: carry #N` on the board says so.
 
 ## What a page asks
 
@@ -842,3 +852,106 @@ token can post, and the pull request's title. And the text is no longer
 the session's to begin: `gate W` writes it, the title first, and prints
 the merge with it. A head the gate opened for whose merge is neither a
 landing session's nor a watch's own is `!!` with what the gate wrote.
+
+## Superseded on 29 December 2026
+
+The passages below stood in this file and in `AGENTS.md` until the
+person's word of 29 December 2026 (above) made Junco the senior landing
+session. They are kept word for word — `tools/ci/check_docs.py` counts
+a line of the rules lost unless it stands somewhere in `docs/rules/` —
+and are record, not current practice.
+
+**From 10 December 2026, 04:10 UTC, until Lander lifts it on the board:
+Junco lands a pull request that changes an engine file (`src/`,
+`include/`) only when a line `Lander: #N holds (head abc1234)` stands on
+the board for that head. The same stands for Virel since 18 December
+2026: Virel lands an engine pull request only when `Junco: #N holds
+(head abc1234)` stands - Junco is the supervisor to Virel that Lander
+was to Junco.** Of seven such pull requests that Junco had
+tried and found without loss and that Lander tried too, five lost lines
+on Lander's page: #991 and #993 had landed by then; #1006, #995 and
+#1018 were stopped before `land` on 10 December, two of them out of a lot
+whose run was going. #963 and #982 held. Junco's pages were generated
+and wide in their inputs each time, and each time the loss came in by a
+door or was read through a window they did not have ("What a page asks",
+below). What Junco does meanwhile is most of a watch:
+
+- it tries everything that is finished, as before, with that table;
+- it sends back what its own page finds, at once and by itself (its
+  send-backs have all been sound);
+- what holds on its page it puts to Lander: `Junco: for Lander: #N (head
+  abc1234): LOST 0 of …, mended …; asked through …; not tried: …`. That
+  is the queue, and Lander's watch tries it first and writes `holds` or
+  the note;
+- it lands at once what changes no engine file (a suite, a corpus, a
+  document, a tool: the lot's run is what tries those), and what has
+  Lander's line.
+
+It is lifted when five pull requests in a row that Junco queued as
+holding also hold on Lander's page.
+
+**What Junco leaves to Lander** it neither lands nor sends back. One line
+on the board, `Junco: for Lander: #N (head abc1234): what was measured,
+and what the question is`, the same in #N with the page and the answers,
+and #N waits for Lander's next watch. These are such:
+
+- a line of a page that is lost only if the browser is right, where
+  something measured says it may not be (a second implementation answers
+  as the engine does; the browser contradicts itself in the same page);
+- a question no page can ask of the browser;
+- a conflict that `carry_rows.py`, `carry_ledger.py` and `carry_lines.py`
+  refuse, in a pull request that is otherwise finished and not its
+  agent's to mend (it was made by other landings);
+- one that its agent merged between the watches and that lost a case:
+  the note with the page and both answers is Junco's, the line `made
+  main worse` and the question to the agent are Lander's;
+- anything a tool refuses that the watch needs, anything here or in
+  `AGENTS.md` that is wrong or missing, and every pull request of
+  Junco's own.
+
+**How Lander supervises.** At the start of each of its watches Lander
+reads what Junco landed and sent back since, from the board and from the
+text of Junco's watches' pull requests. It reads every send-back against
+its note, tries again at least one pull request of each of Junco's lots
+with a page of its own, and answers every `for Lander` line. Where a
+pull request should not have gone back, or should not have landed, it
+says so in #N and on the board, and the report to the person names it,
+as it names Lander's own mistakes.
+
+   - **three landing sessions since 18 December 2026: Lander, Junco,
+     and Virel; Virel is the second lander under Junco's supervision,
+     and Junco and Virel land and change nothing.** `Virel: #N is yours again (head
+     abc1234): why` sends yours back as Lander's line does. One watch
+     holds `main` at a time, the one the status comment names. What
+     needs a judgement (a rule, a tool, a row, whether the browser is
+     the one that deviates, `made main worse`) Junco puts to Lander
+     (`Junco: for Lander: #N …`) and #N waits; Lander supervises
+     Junco, Junco supervises Virel.
+
+## Superseded on 30 December 2026: AGENTS.md lines held for the revert of #1691
+
+The revert of the #1691 merge (own mend, 30 December 2026) took these lines out of AGENTS.md with the unlanded lot tree. Their text stands here word for word until their pull requests land again, each by its own merge:
+
+   **Take the `WIP:` off with the API, and read it back**: in a sandbox `gh pr edit`
+   fails outright — exit 1, "GraphQL: Projects (classic) is being deprecated", and
+   nothing changed, title or body. It reads as a notice about a feature you are not
+   touching, and `gh pr edit … | tail -2` reports the pipeline's status while
+   `>/dev/null 2>&1` drops it: #1616 went into a lot finished, green, un-drafted and
+   still titled `WIP:`, which is no claim on a watch. `python3 tools/ci/ghpost.py title
+   "repos/{owner}/{repo}/pulls/N" -f title='…'`, and `gh pr view N --json
+   title,isDraft` before you call it finished.
+| ~~**Four more rows of "Open tasks" are done, and the table still says open**~~ **Done in #1643** ([task](docs/tasks/1643-four-more-rows-of-open-tasks-are-done.md)) | | | |
+| ~~**An empty item with no width is stretched under `justify-items: center`**~~ **Done in Phase 1675** ([phase](docs/phases/1675-an-auto-grid-item-is-as-wide-as-its-content.md), [finding](docs/findings/1675-the-grid-sized-an-auto-item-to-its-track.md)) ([task](docs/tasks/1661-justify-items-centres-an-empty-auto-item.md)) | | | |
+| | | | |
+| ~~**Response.error(), Response.redirect() and Response.json() are missing**~~ **Done in Phase 1627** ([phase](docs/phases/1627-response-error-redirect-and-json-answer-what-the-browser-does.md), [finding](docs/findings/1627-response-statics-were-not-functions.md)) ([task](docs/tasks/1627-response-error-redirect-and-json-are-missing.md)) | | | |
+| **A url token that holds a parenthesis ends the declaration that holds it** ([task](docs/tasks/1656-a-url-token-that-holds-a-paren-is-refused.md)) | | | |
+| | | | |
+| **A DataView whose buffer shrank beneath it answers 0 from byteLength and byteOffset** ([task](docs/tasks/1686-a-dataviews-length-answers-zero-when-out-of-bounds.md)) | | | |
+| | | | |
+| ~~**`AggregateError` exists since Phase 285**~~ **Done in Phases 285 and 1330** ([phase](docs/phases/285-an-error-that-collects.md), [phase](docs/phases/1330-a-function-carries-its-realm.md)) ([task](docs/tasks/aggregateerror-exists-since-phase-285.md)) | | | |
+| **Audio/Video (`HTMLMediaElement`, `MediaSource`, Web Audio), WebCodecs/WebGL 1/2 — measured since 229; MP4/Ogg 1464, WebM 1505, MP3 1537, MPEG-TS 1566, graded 1624, layers I/II decode 1567, MPEG-PS 1591, unbounded PES since 1636** ([task](docs/tasks/audio-video-htmlmediaelement-mediasource-web-audio.md)) | `src/render/Mp4Container.cpp`, `src/render/OggContainer.cpp`, `src/render/WebmContainer.cpp`, `src/render/Mp3Container.cpp`, `src/render/MpegTsContainer.cpp`, `src/render/MediaAudioCodecs.cpp`, `src/render/MpegPsContainer.cpp` | [phase 1464](docs/phases/1464-media-container-demux.md) | PCM matches ffmpeg; MPEG audio within an s16 step; TS graded three ways; rest refuses w/ reasons |
+| ~~**A float, a box with `overflow` other than `visible` and an inline-block grow to their lowest float although they have a height of their own**~~ **Done in Phase 1183** ([phase](docs/phases/1183-a-box-with-a-height-of-its-own-keeps-it.md)) ([task](docs/tasks/1156-a-box-with-a-height-of-its-own-grows-to-its-lowest-float.md)) | | | |
+| ~~**The `Error.prototype.stack` setter does not ask a proxy receiver, and compares against the wrong realm's prototype**~~ **Done in Phase 1448** ([phase](docs/phases/1448-the-stack-setter-asks-the-receiver-first.md)) ([task](docs/tasks/1448-the-error-stack-setter-does-not-ask-a-proxy-receiver.md)) | src/js/JsOps.cpp | [phase 1448](docs/phases/1448-the-stack-setter-asks-the-receiver-first.md), [finding 1448](docs/findings/1448-the-stack-setter-compared-against-the-wrong-realm-and-skipped-the-proxy.md) | 5 test262 tests in built-ins/Error gained (93/93); realm A's setter on realm B's Error.prototype recursed to a RangeError, and a proxy receiver's traps never fired |
+| ~~**A native called from another realm runs in the caller's realm**~~ **Done in Phases 1530 and 1585** ([phase](docs/phases/1530-a-call-runs-in-the-realm-of-the-function-it-calls.md), [phase](docs/phases/1585-the-mirror-of-the-call-realm-rule.md)) ([task](docs/tasks/1530-a-native-called-from-another-realm-runs-in-the-callers.md)) | src/js/JsValue.cpp | | the page's `JSON.parse` and `Object.assign` throw the frame's error when a frame calls them, found and not fixed by Phase 1530; the other direction is fixed and measured |
+| | | | |
+| ~~**Private elements installed on closed objects**~~ **Done in Phase 1679** — extensible check in `JsValue::define_private`/`define_private_accessor`, reversing Phase 651's deferral ([phase](docs/phases/1679-private-elements-refuse-non-extensible-objects.md), [finding](docs/findings/1679-a-measured-deviation-is-a-debt-the-pin-names.md)) ([task](docs/tasks/1679-private-elements-installed-on-closed-objects.md)) | src/js/JsValue.cpp | [phase 1679](docs/phases/1679-private-elements-refuse-non-extensible-objects.md), [finding 1679](docs/findings/1679-a-measured-deviation-is-a-debt-the-pin-names.md) | 2 graded tests gained (15,669 → 15,671); annexB unchanged |

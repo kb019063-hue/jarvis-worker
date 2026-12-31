@@ -1,0 +1,22 @@
+<!doctype html><meta charset="utf-8"><style>html{margin:0}body{margin:0;background:white}canvas{display:block}</style><canvas id="c" width="800" height="600"></canvas><script>
+var out=document.getElementById('c').getContext('2d');out.fillStyle='white';out.fillRect(0,0,800,600);
+// Offset shadows without blur: the shadow colour/offset members set here
+// must move a hard-edged copy of each shape. Bands: offscreen (putImageData),
+// detached (drawImage of a detached canvas), connected (the page canvas).
+function paint(x,y0){
+ x.fillStyle='white';x.fillRect(0,y0,800,200);
+ x.shadowColor='rgba(255, 0, 0, 0.75)';x.shadowBlur=0;x.shadowOffsetX=24;x.shadowOffsetY=12;
+ x.fillStyle='#0033cc';x.fillRect(60,y0+30,140,70);
+ x.shadowColor='#008000';x.shadowOffsetX=-18;x.shadowOffsetY=9;
+ x.fillStyle='#cc6600';x.fillRect(320,y0+30,140,70);
+ x.shadowColor='rgba(0, 0, 255, 0.5)';x.shadowOffsetX=14;x.shadowOffsetY=-8;
+ x.fillStyle='#222222';x.fillRect(580,y0+40,140,70);
+ x.shadowColor='rgba(136, 0, 136, 0.85)';x.shadowOffsetX=10;x.shadowOffsetY=10;
+ x.fillStyle='#008888';x.fillRect(330,y0+125,140,50);
+ x.shadowColor='rgba(0, 0, 0, 0)';x.shadowOffsetX=0;x.shadowOffsetY=0;
+ x.fillStyle='#000000';x.fillRect(60,y0+150,120,24);
+}
+var b=new OffscreenCanvas(800,200),x=b.getContext('2d');paint(x,0);out.putImageData(x.getImageData(0,0,800,200),0,0);
+var a=document.createElement('canvas');a.width=800;a.height=200;paint(a.getContext('2d'),0);out.drawImage(a,0,200);
+paint(out,400);
+</script>

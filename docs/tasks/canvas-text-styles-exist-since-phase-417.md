@@ -10,7 +10,26 @@
 
 **Phase 1483** ([write-up](../phases/1483-canvas-letter-spacing-counts-every-character.md), [finding](../findings/1483-the-canvas-counted-one-space-too-few.md)) closes the spacing count and the ligature: every character ends with a letter space, the last one's in the advance and not the ink, every `U+0020` takes the word spacing unless the string opens with one, and a non-zero `letterSpacing` shapes with `kLigNone` so `fi` is two glyphs 20px wider than the ligature. 70 of 70 fresh-canvas Chromium readings agree within 0.02px.
 
-**Still open:** `fontVariantCaps` is stored and selects no face; `optimizeSpeed`'s ligature half waits for a shaper parameter (the canvas layer cannot gate GSUB without breaking combining marks). CSS `font-stretch` still needs to reach its cascade/layout font selection, and the CSS `@font-face` `font-stretch` descriptor is not modeled; webfont registrations keep the normal-width default in this Canvas-only change.
+**Phase 1529** ([write-up](../phases/1529-canvas-optimizespeed-drops-the-ligatures.md),
+[finding](../findings/1529-the-speed-setting-kept-the-ligature.md)) closes
+`optimizeSpeed`'s ligature half: the canvas shapes with `kLigContextual` when
+the attribute says so — `liga`/`clig` off, `calt` and every required feature
+still on — so `AB` on `tests/font/977-space.ttf` at 20px is 44px, the two
+letters, where it was 32, one ligature, and an Arabic word is unchanged. The
+row's old note that this "waits for a shaper parameter" was wrong: the flag
+existed, it just was not asked for.
+
+**Still open:** CSS `text-rendering` is stored and read by nothing — neither its
+kerning half nor its ligature half reaches layout, so a page that writes it gets
+the text it would have got without it (a row of its own, like Phase 717 was for
+the canvas). `font-variant-ligatures` does not exist, so `kLigDiscretionary` and
+`kLigHistorical` are reachable only from a test. The caps and width clauses this
+file used to carry were stale and are struck: `fontVariantCaps` asks the face
+for its six features since [Phase 1392](../phases/1392-canvas-caps-reach-the-shaper.md),
+synthesises them since [Phase 1395](../phases/1395-small-caps-a-font-does-not-have-are-synthesized.md)
+and paints a synthesised capital at the size it measured since
+[Phase 1506](../phases/1506-canvas-synthesised-caps-paint-at-the-size-they-measure.md),
+and `fontStretch` selects width faces since [Phase 902](../phases/902-canvas-font-stretch-selects-width-faces.md).
 
 ## Files
 

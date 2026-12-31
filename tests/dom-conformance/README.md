@@ -50,6 +50,7 @@ behaviour is asserted in `tests/test_suite.cpp` instead. Known so far:
 | A promise callback queued before a mutation is observed | Runs before the observer's callback (one microtask queue, in order) | Runs after it |
 | `getComputedStyle(document.body).marginTop` | `8px` | `0px` |
 | An `auto` horizontal margin read back | The used length (`0px` for a full-width `div`, the split for a centred one) | `auto` |
+| `min-width`/`min-height` computed from the initial `auto` | `0px` on every box but a flex or grid item, which keeps `auto` (Chromium 158 agrees) | `auto` everywhere |
 | `line-height: 200%`, computed | A length, here and where it is inherited | `200%` |
 | `word-spacing` | A length | `normal` |
 | Computed shorthands: `border`, `outline`, `text-decoration`, `list-style`, `flex-flow`, `border-spacing`, `box-shadow` | Whole: `0px none rgb(0, 0, 0)`, `none solid rgb(0, 0, 0)`, `outside none disc`, `row nowrap`, `0px 0px`, `none` | Parts left out, or `currentcolor none` |
@@ -64,6 +65,10 @@ the declared length. Chromium answers the declared length too, so Phase 781
 departure from jsdom. It is asserted in
 `computed_style_answers_for_every_property` with the rest of the computed style.
 
+The min sizes' row is Phase 1504's: its case asked `min-width`/`min-height` of an
+element nobody declared, which is exactly where the two disagree, so the two
+were taken out of that case (and its expectation re-recorded) and the browser's
+answer is asserted in `tests/suites/1504-the-min-sizes-compute-auto-to-zero-unless-an-item.cpp`.
 The first five rows are asserted in `dom_follows_the_standard_where_jsdom_does_not`,
 the computed style in `computed_style_answers_for_every_property`, the last
 two in `ranges_follow_the_tree`, and the auto margin's used length in

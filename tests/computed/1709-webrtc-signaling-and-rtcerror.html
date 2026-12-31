@@ -1,0 +1,352 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>WebRTC signalling pending/current split, session versions, EventTarget, and RTCError</title>
+<iframe id="gate" style="display:none"></iframe>
+<script>
+window.__webrtc_lines = [];
+(function () {
+  var out = window.__webrtc_lines;
+  function rec(k, v) { out.push(k + " => " + v); }
+
+  var gateFrame = document.getElementById("gate");
+  var gateDoc = gateFrame && gateFrame.contentDocument;
+  if (gateDoc && gateDoc.open) gateDoc.open();
+  function finishGate() {
+    if (gateDoc && gateDoc.close) {
+      try { gateDoc.close(); } catch (_) {}
+      gateDoc = null;
+    }
+  }
+
+  // 1. Synchronous globals, prototypes, EventTarget, RTCError, RTCErrorEvent
+  rec("window_globals", [
+    typeof RTCPeerConnection,
+    typeof RTCSessionDescription,
+    typeof RTCIceCandidate,
+    typeof RTCDataChannel,
+    typeof RTCError,
+    typeof RTCErrorEvent
+  ].join(","));
+
+  rec("pc_proto_chain", [
+    Object.getPrototypeOf(RTCPeerConnection.prototype) === EventTarget.prototype,
+    Object.getPrototypeOf(RTCPeerConnection) === EventTarget,
+    RTCPeerConnection.prototype.constructor === RTCPeerConnection
+  ].join(","));
+
+  rec("dc_proto_chain", [
+    Object.getPrototypeOf(RTCDataChannel.prototype) === EventTarget.prototype,
+    Object.getPrototypeOf(RTCDataChannel) === EventTarget,
+    RTCDataChannel.prototype.constructor === RTCDataChannel
+  ].join(","));
+
+  rec("rtc_error_proto_chain", [
+    Object.getPrototypeOf(RTCError.prototype) === DOMException.prototype,
+    Object.getPrototypeOf(RTCError) === DOMException,
+    RTCError.prototype.constructor === RTCError
+  ].join(","));
+
+  rec("rtc_error_event_proto_chain", [
+    Object.getPrototypeOf(RTCErrorEvent.prototype) === Event.prototype,
+    Object.getPrototypeOf(RTCErrorEvent) === Event,
+    RTCErrorEvent.prototype.constructor === RTCErrorEvent
+  ].join(","));
+
+  var pcSync = new RTCPeerConnection();
+  var dcSync = pcSync.createDataChannel("ctrl");
+  rec("initial_pc_attrs", [
+    pcSync instanceof EventTarget,
+    dcSync instanceof EventTarget,
+    pcSync.localDescription === null,
+    pcSync.pendingLocalDescription === null,
+    pcSync.currentLocalDescription === null,
+    pcSync.remoteDescription === null,
+    pcSync.pendingRemoteDescription === null,
+    pcSync.currentRemoteDescription === null,
+    pcSync.canTrickleIceCandidates === null
+  ].join(","));
+
+  var pcDispatched = 0;
+  pcSync.addEventListener("custom-pc", function () { pcDispatched++; });
+  pcSync.dispatchEvent(new Event("custom-pc"));
+  var dcDispatched = 0;
+  dcSync.addEventListener("custom-dc", function () { dcDispatched++; });
+  dcSync.dispatchEvent(new Event("custom-dc"));
+  rec("event_target_dispatch", pcDispatched + "," + dcDispatched);
+
+  rec("pc_event_handlers_null", [
+    pcSync.onsignalingstatechange === null,
+    pcSync.onicecandidate === null,
+    pcSync.onicecandidateerror === null,
+    pcSync.oniceconnectionstatechange === null,
+    pcSync.onicegatheringstatechange === null,
+    pcSync.onconnectionstatechange === null,
+    pcSync.onnegotiationneeded === null,
+    pcSync.ondatachannel === null,
+    pcSync.ontrack === null
+  ].join(","));
+
+  rec("dc_event_handlers_null", [
+    dcSync.onopen === null,
+    dcSync.onbufferedamountlow === null,
+    dcSync.onerror === null,
+    dcSync.onclosing === null,
+    dcSync.onclose === null,
+    dcSync.onmessage === null
+  ].join(","));
+
+  pcSync.close();
+  try {
+    pcSync.createDataChannel("after-close");
+    rec("closed_create_dc", "no_throw");
+  } catch (e) {
+    rec("closed_create_dc", (e instanceof DOMException) + ":" + e.name);
+  }
+
+  var sdEmpty = new RTCSessionDescription();
+  rec("sd_default_ctor", JSON.stringify(sdEmpty.toJSON()));
+
+  // RTCError details & conversions
+  var errDefault = new RTCError({errorDetail: "sdp-syntax-error"});
+  rec("rtc_error_defaults", [
+    errDefault instanceof RTCError,
+    errDefault instanceof DOMException,
+    errDefault instanceof Error,
+    Object.prototype.toString.call(errDefault),
+    errDefault.name,
+    errDefault.code,
+    JSON.stringify(errDefault.message),
+    errDefault.errorDetail,
+    errDefault.sdpLineNumber === null,
+    errDefault.sctpCauseCode === null,
+    errDefault.receivedAlert === null,
+    errDefault.sentAlert === null,
+    errDefault.httpRequestStatusCode === null
+  ].join("|"));
+
+  var errFull = new RTCError({
+    errorDetail: "sctp-failure",
+    sdpLineNumber: -3,
+    sctpCauseCode: 12,
+    receivedAlert: -1,
+    sentAlert: "9",
+    httpRequestStatusCode: null
+  }, "boom");
+  rec("rtc_error_conversions", [
+    errFull.errorDetail,
+    errFull.message,
+    errFull.sdpLineNumber,
+    errFull.sctpCauseCode,
+    errFull.receivedAlert,
+    errFull.sentAlert,
+    errFull.httpRequestStatusCode
+  ].join("|"));
+
+  var allDetails = [
+    "data-channel-failure", "dtls-failure", "fingerprint-failure", "sctp-failure",
+    "sdp-syntax-error", "hardware-encoder-not-available", "hardware-encoder-error",
+    "idp-bad-script-failure", "idp-execution-failure", "idp-load-failure",
+    "idp-need-login", "idp-timeout", "idp-tls-failure", "idp-token-expired",
+    "idp-token-invalid"
+  ];
+  rec("rtc_error_all_15_details", allDetails.every(function (d) {
+    return new RTCError({errorDetail: d}).errorDetail === d;
+  }));
+
+  rec("rtc_error_rejections", [
+    (function () { try { RTCError({errorDetail: "dtls-failure"}); return "ok"; } catch (e) { return e.name; } })(),
+    (function () { try { new RTCError(); return "ok"; } catch (e) { return e.name; } })(),
+    (function () { try { new RTCError({}); return "ok"; } catch (e) { return e.name; } })(),
+    (function () { try { new RTCError({errorDetail: "bogus"}); return "ok"; } catch (e) { return e.name; } })(),
+    (function () { try { RTCError.prototype.errorDetail; return "ok"; } catch (e) { return e.name; } })()
+  ].join(","));
+
+  var errEv = new RTCErrorEvent(" icecandidateerror ".trim(), {
+    error: errFull,
+    bubbles: true,
+    cancelable: true
+  });
+  rec("rtc_error_event", [
+    errEv instanceof RTCErrorEvent,
+    errEv instanceof Event,
+    Object.prototype.toString.call(errEv),
+    errEv.type,
+    errEv.bubbles,
+    errEv.cancelable,
+    errEv.error === errFull
+  ].join("|"));
+
+  rec("rtc_error_event_rejections", [
+    (function () { try { RTCErrorEvent("e", {error: errFull}); return "ok"; } catch (e) { return e.name; } })(),
+    (function () { try { new RTCErrorEvent("e"); return "ok"; } catch (e) { return e.name; } })(),
+    (function () { try { new RTCErrorEvent("e", {}); return "ok"; } catch (e) { return e.name; } })(),
+    (function () { try { new RTCErrorEvent("e", {error: new DOMException("x", "OperationError")}); return "ok"; } catch (e) { return e.name; } })(),
+    (function () { try { RTCErrorEvent.prototype.error; return "ok"; } catch (e) { return e.name; } })()
+  ].join(","));
+
+  function descSnap(p) {
+    function t(d) { return d ? d.type : "null"; }
+    return [
+      p.signalingState,
+      t(p.localDescription),
+      t(p.pendingLocalDescription),
+      t(p.currentLocalDescription),
+      t(p.remoteDescription),
+      t(p.pendingRemoteDescription),
+      t(p.currentRemoteDescription),
+      String(p.canTrickleIceCandidates)
+    ].join(",");
+  }
+
+  function parseOrigin(sdp) {
+    var m = sdp.match(/\bo=- (\d+) (\d+) IN IP4 127\.0\.0\.1\r\n/);
+    return m ? {id: m[1], ver: m[2]} : {id: "bad", ver: "bad"};
+  }
+
+  // 2. Async signalling handshake, renegotiation, glare, pranswer, rollback, and validation
+  var pcA = new RTCPeerConnection();
+  var pcB = new RTCPeerConnection();
+  var aEvents = [];
+  pcA.addEventListener("signalingstatechange", function () {
+    aEvents.push(pcA.signalingState);
+  });
+  pcA.createDataChannel("chat");
+
+  var o1, o2, ans1, o3, ans2;
+  pcA.createOffer().then(function (firstOffer) {
+    o1 = firstOffer;
+    return pcA.createOffer();
+  }).then(function (secondOffer) {
+    o2 = secondOffer;
+    var orig1 = parseOrigin(o1.sdp);
+    var orig2 = parseOrigin(o2.sdp);
+    var fp1 = o1.sdp.match(/a=fingerprint:(.*)\r\n/)[1];
+    var fp2 = o2.sdp.match(/a=fingerprint:(.*)\r\n/)[1];
+    rec("origin_versions_1_2", [
+      /^[1-9]\d*$/.test(orig1.id),
+      orig1.id === orig2.id,
+      fp1 === fp2,
+      orig1.ver,
+      orig2.ver
+    ].join(","));
+    var tampered = o2.sdp.replace(/a=fingerprint:sha-256 [0-9A-F:]+/, "a=fingerprint:sha-256 00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00");
+    return pcA.setLocalDescription({type: "offer", sdp: tampered}).then(
+      function () { rec("tampered_offer_sld", "resolved"); },
+      function (e) { rec("tampered_offer_sld", e.name); }
+    );
+  }).then(function () {
+    return pcA.setLocalDescription(o2);
+  }).then(function () {
+    rec("after_a_sld_offer", descSnap(pcA));
+    return pcB.setRemoteDescription(o2);
+  }).then(function () {
+    rec("after_b_srd_offer", descSnap(pcB));
+    return pcB.createAnswer();
+  }).then(function (a1) {
+    ans1 = a1;
+    // Apply pranswer first on pcB, then final answer
+    return pcB.setLocalDescription({type: "pranswer", sdp: ans1.sdp});
+  }).then(function () {
+    rec("after_b_sld_pranswer", descSnap(pcB));
+    return pcB.setLocalDescription(ans1);
+  }).then(function () {
+    rec("after_b_sld_answer", descSnap(pcB));
+    // Apply remote pranswer on pcA, then final remote answer
+    return pcA.setRemoteDescription({type: "pranswer", sdp: ans1.sdp});
+  }).then(function () {
+    rec("after_a_srd_pranswer", descSnap(pcA));
+    return pcA.setRemoteDescription(ans1);
+  }).then(function () {
+    rec("after_a_srd_answer", descSnap(pcA));
+    rec("a_listener_events_initial", aEvents.join(","));
+
+    // Renegotiation: current* stays answer/offer while pending* holds new offer!
+    return pcA.setLocalDescription();
+  }).then(function () {
+    o3 = pcA.pendingLocalDescription;
+    rec("reneg_pending_vs_current", [
+      descSnap(pcA),
+      parseOrigin(o3.sdp).id === parseOrigin(o1.sdp).id,
+      parseOrigin(o3.sdp).ver,
+      parseOrigin(pcA.currentLocalDescription.sdp).ver,
+      parseOrigin(pcA.pendingLocalDescription.sdp).ver !== parseOrigin(pcA.currentLocalDescription.sdp).ver
+    ].join("|"));
+    // Rollback renegotiation offer -> current* preserved, pendingLocal cleared!
+    return pcA.setLocalDescription({type: "rollback"});
+  }).then(function () {
+    rec("after_reneg_local_rollback", [
+      descSnap(pcA),
+      parseOrigin(pcA.currentLocalDescription.sdp).ver,
+      parseOrigin(pcA.currentRemoteDescription.sdp).ver
+    ].join("|"));
+
+    // Glare + non-trickle remote offer + remote rollback
+    var glarePc = new RTCPeerConnection();
+    var glareStates = [];
+    glarePc.addEventListener("signalingstatechange", function () {
+      glareStates.push(glarePc.signalingState);
+    });
+    glarePc.createDataChannel("g");
+    var noTrickleOffer = o2.sdp.replace("a=ice-options:trickle\r\n", "");
+    return glarePc.setLocalDescription({}).then(function () {
+      return glarePc.setRemoteDescription({type: "offer", sdp: noTrickleOffer});
+    }).then(function () {
+      rec("after_glare_srd", glareStates.join(",") + "|" + descSnap(glarePc));
+      return glarePc.setRemoteDescription({type: "rollback"});
+    }).then(function () {
+      rec("after_remote_rollback", descSnap(glarePc));
+    });
+  }).then(function () {
+    // Error matrix: foreign SLD, illegal rollback, createAnswer in stable, SDP RTCError, missing ICE/fp, session-only SDP
+    var pErr = new RTCPeerConnection();
+    var results = [];
+    return pErr.setLocalDescription(o2).then(
+      function () { results.push("foreign:ok"); },
+      function (e) { results.push("foreign:" + e.name); }
+    ).then(function () {
+      return pErr.setLocalDescription({type: "rollback"}).then(
+        function () { results.push("rb_stable:ok"); },
+        function (e) { results.push("rb_stable:" + e.name); }
+      );
+    }).then(function () {
+      return pErr.createAnswer().then(
+        function () { results.push("ca_stable:ok"); },
+        function (e) { results.push("ca_stable:" + e.name); }
+      );
+    }).then(function () {
+      return pErr.setRemoteDescription({type: "offer", sdp: ""}).then(
+        function () { results.push("empty_sdp:ok"); },
+        function (e) { results.push("empty_sdp:" + (e instanceof DOMException) + ":" + e.name); }
+      );
+    }).then(function () {
+      return pErr.setRemoteDescription({type: "offer", sdp: "v=0\r\no=- 1 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\nbadline\r\n"}).then(
+        function () { results.push("bad_line:ok"); },
+        function (e) { results.push("bad_line:" + (e instanceof DOMException) + ":" + e.name); }
+      );
+    }).then(function () {
+      var noIce = o2.sdp.replace(/a=ice-ufrag:.*\r\n/, "").replace(/a=ice-pwd:.*\r\n/, "");
+      return pErr.setRemoteDescription({type: "offer", sdp: noIce}).then(
+        function () { results.push("no_ice:ok"); },
+        function (e) { results.push("no_ice:" + e.name); }
+      );
+    }).then(function () {
+      var noFp = o2.sdp.replace(/a=fingerprint:.*\r\n/, "");
+      return pErr.setRemoteDescription({type: "offer", sdp: noFp}).then(
+        function () { results.push("no_fp:ok"); },
+        function (e) { results.push("no_fp:" + e.name); }
+      );
+    }).then(function () {
+      var sessionOnly = "v=0\r\no=- 9876543210123456789 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\n";
+      return pErr.setRemoteDescription({type: "offer", sdp: sessionOnly}).then(
+        function () { results.push("session_only:" + pErr.signalingState + ":" + pErr.canTrickleIceCandidates); },
+        function (e) { results.push("session_only:err:" + e.name); }
+      );
+    }).then(function () {
+      rec("validation_matrix", results.join(" | "));
+    });
+  }).then(finishGate, function (err) {
+    rec("unexpected_error", String(err));
+    finishGate();
+  });
+})();
+</script>

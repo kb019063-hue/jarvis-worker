@@ -429,10 +429,18 @@ template <typename Fn> JsValue make_function(Realm& realm, const char* name, int
     Realm* r = &realm;
     return js_make_native(name, length, [r, fn](Args args) -> JsValue {
         if (!r->alive) return JsValue::make_undefined();
-        JsIntrinsics* prev_intrinsics = &JsIntrinsics::get();
+        // Whose call this is: the realm that was current before the call, not
+        // the realm the built-in belongs to. Since Phase 1530 a call makes the
+        // callee's realm current (CallRealmScope), so `get()` here would
+        // answer with this interface's own realm and every operation that
+        // asks who called it -- `postMessage`'s source, a reaction's
+        // initiator -- would name the wrong one. `js_caller_realm()` is that
+        // earlier realm, and is null outside any call.
+        JsIntrinsics* prev_intrinsics = js_caller_realm();
+        if (!js_intrinsics_alive(prev_intrinsics)) prev_intrinsics = &JsIntrinsics::get();
         JsIntrinsics* prev_caller = caller_intrinsics_slot();
         caller_intrinsics_slot() = prev_intrinsics;
-        if (r->intrinsics) JsIntrinsics::set_current(r->intrinsics);
+        if (r->intrinsics && js_intrinsics_alive(r->intrinsics)) JsIntrinsics::set_current(r->intrinsics);
         struct RestoreIntrinsics {
             JsIntrinsics* prev;
             JsIntrinsics* caller;
@@ -808,6 +816,8 @@ void abort_signal(Realm& realm, const JsValue& signal, const JsValue& reason);
 JsValue abort_signal_reason(const JsValue& signal);
 /// Milliseconds since the realm's time origin.
 double time_now(Realm& realm);
+/// The realm's `Performance` object: hr-time's window clock, one per realm.
+JsValue performance_object(Realm& realm);
 /// `window.event`: the event whose listener is running, or undefined.
 JsValue current_event(Realm& realm);
 /// Dispatches `event` at `target` (a node object, the window or any other
@@ -927,6 +937,12 @@ bool blob_bytes(const JsValue& value, std::string& out);
 JsValue make_blob(Realm& realm, const std::string& bytes, const std::string& type);
 /// A new File holding `bytes`.
 JsValue make_file(Realm& realm, const std::string& bytes, const std::string& name, const std::string& type);
+/// A File whose type is the one a body's part carries: kept as written
+/// (`TEXT/PLAIN` stays upper case, `text / plain` keeps its spaces), and
+/// empty only when it holds a character outside printable ASCII — which is
+/// what the browser answers for a part's Content-Type, where a File a
+/// script constructs lower-cases its own.
+JsValue make_file_from_part(Realm& realm, const std::string& bytes, const std::string& name, const std::string& type);
 /// A File with the bytes and type of `blob` and the name `name`.
 JsValue file_from_blob(Realm& realm, const JsValue& blob, const std::string& name);
 std::string file_name(const JsValue& file);
@@ -956,6 +972,15 @@ bool is_form_data(const JsValue& value);
 /// a FormData's entries into `bytes_out` (RFC 7578) and the `content-type` value
 /// to put in `content_type_out`. False when `value` is not a FormData.
 bool form_data_body_init(const JsValue& value, std::string& bytes_out, std::string& content_type_out);
+/// The other direction, which `Request.prototype.formData()` and
+/// `Response.prototype.formData()` read a body with: `multipart/form-data`
+/// (RFC 7578, parsed as Chromium's `MultipartParser` parses it) or
+/// `application/x-www-form-urlencoded` (the URL encoding parser). False, with
+/// `error` the sentence the browser rejects with, when the type is neither or
+/// the body does not parse. `present` is false for a body that has no bytes at
+/// all, which the browser words differently.
+bool form_data_from_body(Realm& realm, const std::string& content_type, const std::string& bytes, bool present,
+                         JsValue& out, std::string& error);
 /// What a click does besides its listeners: the standard's activation
 /// behaviour. `before` runs ahead of the dispatch (a checkbox changes first)
 /// and returns what `after` needs to finish or undo it.
@@ -1080,6 +1105,11 @@ bool image_element_complete(const Element& element);
 JsValue iframe_content_window(Realm& caller_realm, Element& iframe);
 JsValue iframe_content_document(Realm& caller_realm, Element& iframe);
 Realm* browsing_realm_of(const Document& document);
+/// True when `document` is the retained document of a removed frame: the
+/// realm made for it stands and is alive, but detached, so
+/// `browsing_realm_of` answers null for it. A document with no realm at all
+/// (DOMParser's, an XML tree) is not one. Phase 1498.
+bool document_is_detached_frame(const Document& document);
 bool same_effective_origin(const Realm& a, const Realm& b);
 void register_interpreter_for_realm(uint64_t realm_id, void* interp);
 void* find_interpreter_for_realm(uint64_t realm_id);
@@ -1109,6 +1139,10 @@ private:
     Realm& m_realm;
     Node* m_previous;
 };
+/// Attach the branded internal-defaults object to an eligible autonomous
+/// custom element. Enforces definition, disabled-feature and one-attachment gates.
+JsValue attach_element_internals(Realm& realm, Element& element);
+
 /// `window.customElements`.
 JsValue custom_elements_object(Realm& realm);
 /// Asks for `element` to be upgraded if a definition for it exists. Like

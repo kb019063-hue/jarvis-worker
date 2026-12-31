@@ -48,11 +48,28 @@ the component options — `weekday`, `era`, `year`, `month`, `day`, `hour`,
   **`roundingIncrement`/`roundingPriority`/`trailingZeroDisplay`**. Every one
   is an option Phase 1311 reads and ignores. **`signDisplay` is implemented
   in Phase 1360**, including negative zero after rounding and non-finite values.
+  **`scientific` and `engineering` notation and the two significant-digit
+  options are implemented in [phase 1678](../phases/1678-the-notation-a-number-names.md)**
+  ([finding 1678](../findings/1678-the-notation-was-read-and-ignored.md)): the
+  mantissa carries the fraction digits, the significant digits are ECMA-402
+  1.5's ToRawPrecision, the BigInt door answers both, and `resolvedOptions()`
+  reports `notation` and the significant pair. Two things that phase leaves
+  here: **`compact` notation is read and answers standard notation** (its three
+  widths are CLDR patterns per locale, which this engine does not carry), and
+  the four 2023 rounding options are still refused by name. One measured
+  disagreement is written down there: Chromium 158 drops a currency's own
+  fraction digits under an exponential notation (`€1.235E4`) where Node
+  v22.22.3 keeps them (`€1.23E4`), and the engine follows the browser.
 - **Locale negotiation** — `localeMatcher: "best fit"`, the lookup beyond a
   language's default, and the Unicode extension keywords (`-u-nu-…`,
   `-u-ca-…`) that this phase carries as text. A fifth locale's pattern is a
   measurement against the reference, not a table entry.
-- **`Intl.Segmenter`**, **`Intl.DisplayNames`**,
+- **`Intl.Segmenter`**'s Han, Hiragana and Hangul *words* — the dictionary
+  that joins them is data the engine does not carry, so they stay possible-word
+  boundaries (`grapheme` is phase 1442's, `word` is phase 1551's, and
+  `sentence` landed in [phase 1578](../phases/1578-intl-segmenter-segments-sentences.md)
+  over Unicode's own `Sentence_Break` table: 512/512 of
+  `SentenceBreakTest.txt`, 40/40 strings against Node's ICU) —
   **`Intl.RelativeTimeFormat`**, **`Intl.DurationFormat`**. (**`Intl.ListFormat`**
   landed in [phase 1384](../phases/1384-intl-listformat.md) over the same four
   locale patterns, and **`Intl.PluralRules`** in
@@ -64,10 +81,25 @@ the component options — `weekday`, `era`, `year`, `month`, `day`, `hour`,
   over the UCA 17.0 root collation Phase 60 landed: the five options, the
   requested tag's `-u-kf-` and `-u-kn-` keywords, `compare` as the accessor
   ECMA-402 makes it, and a `-u-co-` keyword refused by name because the engine
-  carries no tailoring.)
+  carries no tailoring. **`Intl.DisplayNames`** landed in
+  [phase 1486](../phases/1486-intl-displaynames-answers-a-code-in-words.md):
+  the six types, the three styles (`narrow` as ICU redirects it), `fallback`
+  and `languageDisplay`, over a 544-row table of names read out of Node.
   **`Intl.Segmenter`** landed in
   [phase 1442](../phases/1442-intl-segmenter.md) for `granularity:
-  "grapheme"`; `"word"` and `"sentence"` still throw a RangeError.
+  "grapheme"` and [phase 1551](../phases/1551-intl-segmenter-segments-words.md)
+  added `"word"`; `"sentence"` still throws a RangeError.
+  **`Intl.RelativeTimeFormat`** landed in
+  [phase 1507](../phases/1507-intl-relativetimeformat.md) for `en` and
+  `en-US` only: the three styles, numeric `auto`, and the rounding ICU
+  uses for this pattern. `en-GB` followed in [phase 1568](../phases/1568-intl-relativetimeformat-en-gb.md),
+  and `de` and `de-DE` in [phase 1600](../phases/1600-intl-relativetimeformat-de.md).
+  `fr` and `fr-FR` landed in [phase 1628](../phases/1628-intl-relativetimeformat-fr.md),
+  including French patterns, narrow signs, spacing and plural operands; `ja`
+  and `ja-JP` landed in [phase 1730](../phases/1730-intl-relativetimeformat-ja.md),
+  with Japanese unit words, the auto words (`今`, `1 分以内`, `一昨日`,
+  `先週`, `前四半期`, `今年`), the narrow style's missing space and `前`/`後`
+  suffixes. `supportedLocalesOf` remains open.
 - **`Number.prototype.toLocaleString`, `BigInt.prototype.toLocaleString`,
   `Date.prototype.toLocale{,Date,Time}String`, and `Array` / `%TypedArray%`
   `toLocaleString` 2-arg forwarding** — done in
@@ -111,3 +143,10 @@ and write the answers into a suite before the implementation, the way
 `tests/suites/1311-intl-numberformat.cpp` was written. The four number
 patterns here were read that way, and two of them (`1.005` -> `1.01`, `US$`
 in `en-GB`) are answers a reading of CLDR gets wrong.
+
+- **A requested locale is answered as it was asked** — since
+  [phase 1677](../phases/1677-a-requested-locale-is-answered-as-it-was-asked.md)
+  one `BestAvailableLocale` over the tags the engine carries serves every
+  `Intl` object, so `en` is `en` and `en-ZZ` is `en` where both used to be
+  `en-US`; `fr-CA` is answered as itself and formatted from `fr-FR`'s data,
+  which is the one tag whose patterns are still missing.

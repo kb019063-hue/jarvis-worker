@@ -54,8 +54,16 @@ block. An open group can consume the apparent block and subsequent rules to
 EOF, leaving no rule; a group that closes can be followed by a real block or
 statement.
 
-**Still open:** some balanced nested-block `insertRule` and independent paint
-parser recovery cases remain outside the slice, as recorded in the phase.
+**Done in Phase 1517**
+([phase](../phases/1517-media-prelude-insert-rule-recovery.md),
+[finding](../findings/1517-media-prelude-insert-rule-recovery.md)): the outer
+`insertRule` scanner now consumes balanced component values, mending the six
+balanced nested-block cases with 12 readings mended and none lost.
+
+**Still open:** the independent paint parser's broader bracket, escape and
+nested-block recovery, and the three media-prelude serialization differences
+recorded in Phase 1307 (calculated-value folding, a quoted `(` and comment
+preservation). Those are separate from the completed `insertRule` slice.
 
 What was open before, as measured:
 

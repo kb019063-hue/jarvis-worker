@@ -40,9 +40,10 @@ or run the whole sanitizer unit binary as a workaround.
 
 The successfully built sanitizer CLI has SHA256
 `a62d3d1ae5a2acaaf9f0dfcf0d83cad7ae117deb6ff21ace05150ae0b63cc42c`.
-It can be used for the separately permitted exclusive fuzz checks without
-compiling the unit translation unit; those checks **cannot replace** the
-unexecuted feature sanitizer suite. The normal feature and 1605 regression
+It was subsequently used by the unchanged `make -j1 asan-fuzz` recipe,
+exclusively and sequentially: all seven parts complete, exit 0, zero findings.
+Those checks avoid compiling the unit translation unit and **cannot replace**
+the unexecuted feature sanitizer suite. The normal feature and 1605 regression
 suites pass, as documented in [the phase](../phases/1638-element-internals-shadow-root.md).
 
 Generated build output: `/tmp/bramble1638-own-asan-suite.log`. The command,

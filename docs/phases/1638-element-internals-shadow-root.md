@@ -271,9 +271,52 @@ This is neither an assertion failure nor a sanitizer pass. The separate
 records exact flags, evidence and completion boundary. No repeated near-limit
 compile, manual unit workaround, full local asan/deep/asan-unit, or build-policy
 change. The normal corpus passes do not replace this pending sanitizer suite.
-Exclusive fuzz is running alone using the already completed sanitizer CLI;
-its result is not yet claimed.
+Exclusive sanitizer fuzz subsequently completes using the already built CLI,
+as recorded below; it does not replace the unexecuted sanitizer unit suite.
 
 Generated corpus logs/statuses and fresh browser output are under
 `build/bramble1638-focused/`; build/native logs are `/tmp/bramble1638-focused-*`.
 The table above is durable evidence if those generated files are lost again.
+
+### Exclusive sanitizer fuzz: completed
+
+After the interrupted unit-translation-unit compile was fully stopped and
+available memory recovered, ran **`make -j1 asan-fuzz`**, alone. It exits **0**.
+All seven parts run sequentially under the repository's unchanged sanitizer
+recipe, including its established `ASAN_OPTIONS=detect_leaks=0` and
+`BROTLI_VERIFY_FLAGS=--skip-node`. Engine flags, input counts, timeouts,
+assertions and finding gates are not overridden. This is ASan/UBSan execution,
+**not a LeakSanitizer result** and not a full sanitizer unit run.
+
+Sanitizer CLI SHA256:
+`a62d3d1ae5a2acaaf9f0dfcf0d83cad7ae117deb6ff21ace05150ae0b63cc42c`.
+Media/colour/Brotli helpers were built with the same sanitizer flags by the
+existing `asan-fuzz` recipe, not substituted with normal binaries.
+
+| part | observed coverage | result |
+| --- | --- | --- |
+| parser | 400 HTML mutations | 0 findings |
+| pipeline | 400 runs: 150 HTML inputs through layout and render, plus 100 image cases | 0 findings |
+| XML | 600 mutations from 3,074 seed entries (3,061 suite-derived); 1,927 whole documents through the DOM, 1,554 accepted | 0 findings; accepted trees preserved on write/read |
+| media | JPEG/GIF/WebP/SVG, 600 cases each, 2,400 total | 0 crashes/timeouts |
+| colour | 5,009 inputs: 1,122 valid and 3,887 rejected | 0 crashes |
+| Brotli | 11 valid, 8 bomb-cap, 6 invalid, 2,000 mutations; Node-compressed vectors omitted by the existing sanitizer recipe | all passed cleanly |
+| network | 57 curated cases and 150 mutations | 0 findings, 0 KNOWN; 4/4 planted-fault controls caught |
+
+Generated log: `/tmp/bramble1638-exclusive-asan-fuzz.log`. No failed-input
+exclusions or new expected-failure entries were added. All build/test/browser/
+fuzz jobs are stopped; no test server remains running. Post-run MemAvailable
+is about 3.6 GiB and the parent cgroup's high/max/OOM counters remain zero.
+No diagnostic pressure group was created in this focused-verification step.
+
+**Current completion boundary:** focused native suites, fresh independent
+browser agreement, all eight normal conformance/differential targets and the
+seven-part sanitizer fuzz recipe are complete. The own sanitizer **unit
+suite** remains unexecuted because its approved combined translation-unit
+compile was stopped near the memory limit; a larger permitted verification
+environment or a separately claimed safe wrapper improvement is needed.
+The original ordinary whole-process Worker blocker is still open. Neither
+fuzz nor the allocator/pressure diagnostics substitutes for those two gaps.
+No production feature/Worker/Heap/EventLoop source, timeout, allocator policy,
+CI policy, expectation ledger or scoreboard changed in this step. No ready
+handoff, final short-CI head, or merge is claimed; PR #1638 remains draft/WIP.

@@ -22,6 +22,8 @@ measurements recorded in [the phase](../phases/1638-element-internals-shadow-roo
 The approved own-sanitizer wrapper was stopped near the sandbox memory limit
 while compiling the combined unit translation unit, before the feature suite
 ran; [that separate build blocker](../tasks/1638-own-sanitizer-suite-build-exhausts-sandbox-headroom.md)
-keeps sanitizer verification pending. No manual unit workaround is used.
+keeps sanitizer-unit verification pending. The separately permitted seven-part
+sanitizer fuzz recipe completed with zero findings, but is not a replacement
+for the unexecuted feature suite. No manual unit workaround is used.
 
 Declarative roots and the other Internals/accessibility APIs remain open.

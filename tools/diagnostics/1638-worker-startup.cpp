@@ -37,6 +37,11 @@
 #include <string>
 #include <sys/resource.h>
 #include <sys/syscall.h>
+#include <sys/mman.h>
+#include <sys/vfs.h>
+#include <sys/stat.h>
+#include <cerrno>
+#include <cstring>
 #include <thread>
 #include <unistd.h>
 #include <vector>
@@ -76,6 +81,98 @@ struct NativeTraceScope {
             after.ru_nvcsw-before.ru_nvcsw,after.ru_nivcsw-before.ru_nivcsw,syscall(SYS_gettid),
             std::chrono::duration_cast<std::chrono::microseconds>(end.time_since_epoch()).count());
     }
+};
+long rss_kib();
+// Reclaim experiment only: anonymous charge stays well below the controller's
+// 512 MiB hard cap. A regular-file mapping supplies reclaimable cache instead
+// of forcing anonymous OOM. Neither mapping escapes this driver process.
+class ReclaimLoad {
+    static constexpr size_t MiB = 1024*1024;
+    static constexpr size_t bytes = 256*MiB;
+    const size_t anonymous_bytes;
+    void* anonymous = MAP_FAILED;
+    void* file = MAP_FAILED;
+    int fd = -1;
+    std::jthread reader;
+    std::atomic<size_t> scanned{0};
+    std::atomic<unsigned long long> checksum{0};
+    void release() {
+        stop();
+        if (file!=MAP_FAILED) { munmap(file,bytes); file=MAP_FAILED; }
+        if (fd>=0) { close(fd); fd=-1; }
+        if (anonymous!=MAP_FAILED) { munmap(anonymous,anonymous_bytes); anonymous=MAP_FAILED; }
+    }
+    static void require(bool ok, const char* what) {
+        if (!ok) throw std::runtime_error(std::string(what)+": "+std::strerror(errno));
+    }
+public:
+    explicit ReclaimLoad(size_t anonymous_mib):anonymous_bytes(anonymous_mib*MiB) {
+        if (anonymous_mib!=256 && anonymous_mib!=352)
+            throw std::runtime_error("unknown bounded reclaim profile");
+        // Reserve at least 32 MiB beyond pre-load RSS and the ballast. The
+        // cgroup ceiling and watchdog still bound any unexpected growth.
+        if (static_cast<size_t>(rss_kib())*1024+anonymous_bytes+32*MiB>512*MiB)
+            throw std::runtime_error("insufficient anonymous headroom for reclaim control");
+        try {
+            anonymous=mmap(nullptr,anonymous_bytes,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS,-1,0);
+            require(anonymous!=MAP_FAILED,"anonymous ballast mmap");
+            for (size_t offset=0; offset<anonymous_bytes; offset+=4096)
+                static_cast<volatile char*>(anonymous)[offset]=1;
+            char name[]="build/bramble1638-trace/reclaim-XXXXXX";
+            fd=mkstemp(name);
+            require(fd>=0,"regular-file working set create");
+            // Unlink immediately: no large fixture is left after kill or error.
+            if (unlink(name)!=0) {
+                const int saved=errno; close(fd); fd=-1; errno=saved;
+                throw std::runtime_error("cannot unlink diagnostic working set");
+            }
+            struct stat status{};
+            struct statfs fs{};
+            require(fstat(fd,&status)==0 && S_ISREG(status.st_mode),"working set not regular");
+            require(fstatfs(fd,&fs)==0,"working set filesystem");
+            // tmpfs/ramfs would turn the intended reclaimable file cache into
+            // unswappable memory under this swap-zero control.
+            if (fs.f_type==0x01021994 || fs.f_type==0x858458f6)
+                throw std::runtime_error("reclaim control requires disk-backed regular storage, not tmpfs/ramfs");
+            require(ftruncate(fd,bytes)==0,"working set size");
+            file=mmap(nullptr,bytes,PROT_READ|PROT_WRITE,MAP_SHARED,fd,0);
+            require(file!=MAP_FAILED,"file working set mmap");
+            for (size_t offset=0; offset<bytes; offset+=4096)
+                static_cast<volatile char*>(file)[offset]=1;
+            require(msync(file,bytes,MS_SYNC)==0,"working set initial writeback");
+            require(mprotect(file,bytes,PROT_READ)==0,"working set read protection");
+            // Drop PTEs, not the file cache; the timed reader must refault its
+            // working set while the hard cap reclaims cache as needed.
+            require(madvise(file,bytes,MADV_DONTNEED)==0,"working set PTE reset");
+        } catch (...) { release(); throw; }
+    }
+    void start() {
+        std::cout << "TRACE_RECLAIM_ACTIVE anonymous_bytes=" << anonymous_bytes
+                  << " file_bytes=" << bytes << " max_scan_bytes=" << 2*bytes
+                  << " duration_limit_s=6\n" << std::flush;
+        reader=std::jthread([this](std::stop_token stop) {
+            const auto deadline=Clock::now()+std::chrono::seconds(6);
+            // At most 512 MiB scanned, paced at <=100 MiB/s, not an I/O stress
+            // benchmark. Warm preparation is outside the message timing window.
+            for (size_t block=0; block<2*bytes && !stop.stop_requested() && Clock::now()<deadline; block+=MiB) {
+                unsigned long long sum=0;
+                for (size_t offset=0; offset<MiB; offset+=4096)
+                    sum+=static_cast<volatile const unsigned char*>(file)[(block%bytes)+offset];
+                checksum.fetch_add(sum);
+                scanned.fetch_add(MiB);
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            }
+        });
+    }
+    void stop() {
+        if (reader.joinable()) { reader.request_stop(); reader.join(); }
+    }
+    void report() {
+        stop();
+        std::cout << "TRACE_RECLAIM_STOP scanned_bytes=" << scanned.load()
+                  << " checksum=" << checksum.load() << '\n' << std::flush;
+    }
+    ~ReclaimLoad() { release(); }
 };
 struct Timing {
     double total_ms{}, construct_ms{}, ready_ms{}, teardown_ms{}, collect_ms{};
@@ -191,7 +288,7 @@ Timing one_realm(JsInterpreter& owner, const std::string& mode) {
     JsIntrinsics::set_current(&owner.intrinsics());
     return timing;
 }
-void concurrent_wave(JsInterpreter& owner, bool prestarted) {
+void concurrent_wave(JsInterpreter& owner, bool prestarted, size_t reclaim_mib) {
     for (int n=0; n<32; ++n) { check_room(); one_worker(owner); }
     census("concurrent-warmup", 32, {});
     bramble1638_record("trace-warmup",0,0,0,0,0,0,0,0);
@@ -209,6 +306,11 @@ void concurrent_wave(JsInterpreter& owner, bool prestarted) {
         }
         return owner.eval(condition).is_truthy();
     };
+    std::unique_ptr<ReclaimLoad> load;
+    if (reclaim_mib && !prestarted) {
+        load=std::make_unique<ReclaimLoad>(reclaim_mib);
+        load->start();
+    }
     const auto began = Clock::now();
     if (prestarted) {
         owner.eval("var done=0,sum=0,readyCount=0,xs=[];for(var i=1;i<=8;i++){"
@@ -222,6 +324,10 @@ void concurrent_wave(JsInterpreter& owner, bool prestarted) {
         owner.eval("var done=0,sum=0;for(var i=1;i<=8;i++){(function(n){"
                    "var x=new Worker('data:text/javascript,postMessage('+n+');self.close();');"
                    "x.onmessage=function(e){sum+=e.data;done++;};})(i);}");
+    }
+    if (reclaim_mib && prestarted) {
+        load=std::make_unique<ReclaimLoad>(reclaim_mib);
+        load->start();
     }
     std::cout << "TRACE_WAVE_CONSTRUCTED elapsed_ms=" << elapsed(began) << '\n' << std::flush;
     const auto observed = prestarted ? Clock::now() : began;
@@ -252,6 +358,11 @@ void concurrent_wave(JsInterpreter& owner, bool prestarted) {
     const double sum = owner.eval("sum").to_number();
     std::cout << "TRACE_RECOVERY done=" << owner.eval("done").to_number()
               << " sum=" << sum << " elapsed_ms=" << elapsed(observed) << '\n' << std::flush;
+    if (load) {
+        load->report();
+        NativeTraceScope release("reclaim-release");
+        load.reset();
+    }
     { NativeTraceScope shutdown("shutdown-all-workers"); WorkerObject::shutdown_all_workers(); }
     trace_enabled.store(false);
     if (!recovered || sum!=36) throw std::runtime_error("concurrent diagnostic did not recover all eight messages");
@@ -259,8 +370,8 @@ void concurrent_wave(JsInterpreter& owner, bool prestarted) {
 }
 } // namespace
 int main(int argc, char** argv) {
-    if (argc != 2) {
-        std::cerr << "usage: 1638-worker-startup workers|realms|realms-trimmed|agents|agents-collected|concurrent|concurrent-ready\n";
+    if (argc != 2 && argc != 3) {
+        std::cerr << "usage: 1638-worker-startup workers|realms|realms-trimmed|agents|agents-collected|concurrent|concurrent-ready [--reclaim|--reclaim-tight]\n";
         return 2;
     }
     const std::string mode = argv[1];
@@ -268,11 +379,16 @@ int main(int argc, char** argv) {
         std::cerr << "unknown mode\n";
         return 2;
     }
+    const bool reclaim = argc==3;
+    if (reclaim && ((std::string(argv[2])!="--reclaim" && std::string(argv[2])!="--reclaim-tight") || (mode!="concurrent" && mode!="concurrent-ready"))) {
+        std::cerr << "--reclaim is only valid for controller-only concurrent modes\n";
+        return 2;
+    }
     try {
         if (mode=="concurrent" || mode=="concurrent-ready") {
             auto owner = std::make_unique<JsInterpreter>(nullptr);
             owner->eval("var ready=false,w=null;");
-            concurrent_wave(*owner, mode=="concurrent-ready");
+            concurrent_wave(*owner, mode=="concurrent-ready",reclaim ? (std::string(argv[2])=="--reclaim-tight" ? 352 : 256) : 0);
             { NativeTraceScope destroy("owner-destruction"); owner.reset(); }
             return 0;
         }

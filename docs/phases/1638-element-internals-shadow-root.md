@@ -141,6 +141,19 @@ hard deadline and is unchanged. This narrows the artificial control's kernel
 mechanism, not the old full run's exact cause. Exact eight-arm results and
 source hashes are saved in the blocker task; no production fix/readiness claim.
 
+A closer capped-reclaim comparison is now complete: `memory.high=max`, 512 MiB
+child ceiling, fixed 256/352 MiB anonymous ballast plus a reclaimable 256 MiB
+regular-file set. All 12 baseline/loaded startup/ready arms deliver all eight
+(sum 36), startup in 28.7–39.5 ms and ready dispatch in 5.6–6.6 ms. Loaded
+measurement windows record direct scans/refaults, tight peak anonymous charge
+about 459.76 MiB; no high/OOM events and no sandbox-wide pressure. Therefore
+local direct reclaim with this working set does not reproduce the old wait
+failure. It neither proves the old larger JS/allocator working set harmless
+nor makes the earlier artificial over-high sleep a capture of its cause.
+The finite comparison, exact table/source hashes and limitations are saved
+in the blocker task. No production fix or verification substitution; no
+further escalation/full default rerun. All jobs stopped, isolated group removed.
+
 Own sanitizer and exclusive fuzz are also pending.
 
 ## Added-work cost

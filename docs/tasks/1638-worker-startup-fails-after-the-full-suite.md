@@ -609,16 +609,166 @@ was restored/removed; no job remains running. Post-run system MemAvailable
 was about 3.6 GiB. PR #1638 remains draft/WIP with its ordinary full run and
 remaining feature-specific verification pending.
 
-## Capped reclaim control (claimed, not yet measured)
+## Capped direct-reclaim control: negative reproduction without over-high sleep
 
-The person selected **Investigate the remaining causal gap**. Next compare
-fresh startup and already-ready message waves under a dedicated 512 MiB
-`memory.max` with `memory.high=max`, using bounded anonymous ballast plus a
-reclaimable regular-file working set. Keep the resident anonymous allocation
-well below the hard cap; leave file cache as the reclaimable headroom and
-record `memory.stat` direct-scan/refault counters, task wait channels, and
-fault/CPU spans. Do not lower the parent cap or consume sandbox-wide RAM.
-The existing six-second over-high control is not the intended mechanism here.
-Any negative result must distinguish actual reclaim evidence from merely
-allocating ballast. No whole default full run, production change, or timeout/
-allocator/CI workaround is authorized by this experiment.
+The person selected **Investigate the remaining causal gap**. Claimed at
+`26f465b6d`, then extended only the standalone diagnostic sources. A replacement
+sandbox had the pushed files over the old Git base: verified all 289 remote
+changed paths byte-for-byte before restoring HEAD/index to the existing
+branch, without overwriting any working files. Fresh `make -j2 build/litebird`
+and scratch tracer builds completed before memory experiments began.
+
+### A different, safely bounded pressure mechanism
+
+New mutually exclusive flags:
+
+- `--reclaim`: keep `memory.high=max`; touch **256 MiB anonymous ballast**
+  and a **256 MiB regular-file working set** under the existing 512 MiB cap.
+- `--reclaim-tight`: same file working set, **352 MiB anonymous ballast**.
+  These are the only two permitted ballast sizes, not an arbitrary memory
+  stress option. A pre-load guard rejects RSS + ballast + 32 MiB above 512 MiB.
+- Neither may be combined with `--pressure` (the separate over-high control).
+
+The native driver creates a unique regular file under ignored
+`build/bramble1638-trace/`, unlinks it immediately, rejects tmpfs/ramfs, writes
+one byte per 4 KiB page, synchronously flushes the initial dirty working set,
+then makes the mapping read-only and drops its PTEs. Initial preparation is
+**outside** the message timing interval. A background reader then touches
+one page per 4 KiB through 1 MiB chunks with a 10 ms pause between chunks:
+**at most 512 MiB scanned and at most six seconds**. The driver stops and
+joins this reader on recovery, unmaps the load, then performs normal shutdown.
+The preparation also writes at most 256 MiB of file-backed pages per run.
+No large fixture remains, even if the process is killed.
+
+Only the real probe enters the dedicated capped group, explicitly dropping
+sudo privileges before exec as before. No helper memory is charged to another
+sandbox group. The file cache provides reclaimable headroom instead of
+intentionally requesting unswappable anonymous OOM. The 30-second external
+watchdog still bounds setup/measurement/cleanup. Parent limits stay unchanged.
+
+For startup, load preparation precedes the eight constructors; for ready,
+all eight ready messages arrive before load preparation. `TRACE_RECLAIM_ACTIVE`
+marks the beginning of the paced reader. The controller records read-only
+`memory.stat`/event/high snapshots there and at first observation/recovery,
+in addition to per-sample data. Reclaim samples use a 20 ms select timeout
+(the prior controls retain 100 ms). Milestone receipt/sampling can lag the
+native marker; kernel counter snapshots are not atomic per-allocation traces.
+
+After provisioning/building as above, run each command separately with both
+`--allocator default` and `--allocator arena2`:
+
+```sh
+sudo python3 tools/diagnostics/1638-worker-trace.py run --allocator default
+sudo python3 tools/diagnostics/1638-worker-trace.py run --allocator default --reclaim
+sudo python3 tools/diagnostics/1638-worker-trace.py run --allocator default --reclaim-tight
+# Repeat the three commands with --wave ready, then with the other allocator.
+```
+
+The final two fixed profiles were chosen before the matrix, not increased
+until an assertion failed. A preceding moderate-profile pilot delivered all
+eight in 42.185 ms while recording actual direct reclaim. No whole default
+suite or further resource escalation followed this finite matrix.
+
+### Final 12-arm matrix
+
+All **12 procedures exit 0**, helper=true, observed end-to-end <=5s,
+all eight delivered with sum 36. `memory.high` was **max in every sample and
+milestone**, with **zero new high/oom/oom_kill events** in all arms. All
+probes ran as UID 1001. The reclaim arms reached the hard cap (maximum sampled
+charge 536,870,912 bytes); their positive `max` events are expected allocation
+limit/reclaim encounters, **not** OOM or lost-message results.
+
+The page-counter columns below are changes from `TRACE_RECLAIM_ACTIVE` to
+`TRACE_RECOVERY`, **excluding initial file population/writeback**, or from
+the warmup gate for no-load baselines. Thus the positive counters are not
+merely evidence that pressure happened before measurement. They cover all
+threads in the child, including the cache reader, not just Worker allocations.
+
+| wave | allocator | ballast MiB | first observed all-eight, ms | direct scan pages | file refault pages |
+| --- | --- | ---: | ---: | ---: | ---: |
+| startup | default | 0 | 28.710 | 0 | 0 |
+| startup | default | 256 | 39.468 | 6,182 | 800 |
+| startup | default | 352 | 34.822 | 6,200 | 800 |
+| startup | two arenas | 0 | 28.883 | 0 | 0 |
+| startup | two arenas | 256 | 34.377 | 5,894 | 800 |
+| startup | two arenas | 352 | 29.600 | 5,837 | 800 |
+| ready | default | 0 | 5.615 | 0 | 0 |
+| ready | default | 256 | 6.103 | 228 | 256 |
+| ready | default | 352 | 6.042 | 246 | 288 |
+| ready | two arenas | 0 | 6.099 | 0 | 0 |
+| ready | two arenas | 256 | 5.723 | 171 | 256 |
+| ready | two arenas | 352 | 6.573 | 244 | 260 |
+
+The tight arms' largest sampled anonymous charge was **482,091,008 bytes**
+(about 459.76 MiB, 90% of the cap), leaving roughly 50 MiB for file cache and
+kernel charge. Active-window direct steal counts were about equal to direct
+scan counts; per-CPU/non-atomic snapshots can differ slightly. Major-fault
+changes were 0–1 during the measured loaded windows, versus 0 in baselines.
+The final reader scanned only **1–3 MiB** before successful recovery stopped it;
+this is not a claim of six seconds of sustained churn in each short wave.
+Preparation accounted for most whole-procedure time (roughly 0.6–1.4 seconds
+in loaded runs). Read-only wait samples include dirty-page/writeback waits
+in preparation, but **no `mem_cgroup_handle_over_high` sample** in any arm.
+This is a real local direct-reclaim/refault control, not the earlier forced
+multi-second over-high sleep.
+
+### What this changes, and what it does not establish
+
+This control **does not reproduce the worker wait failure**. Even at the cap
+with measurable direct reclaim during the wave, startup completes in
+29.6–39.5 ms and already-ready dispatch in 5.7–6.6 ms under both allocators.
+The over-high result must therefore not be promoted into a claim that
+ordinary reclaim inherently causes a multi-second Worker stall. Reaching a
+memory cap and observing page scans alone are insufficient to reproduce it
+with this working set.
+
+Conversely, this does **not** exonerate memory pressure in the old full run:
+the original was a much larger, long-lived JS/realm/allocator working set with
+near-zero sandbox MemAvailable, rather than 352 MiB of inert anonymous ballast
+plus readily reclaimable file cache. This trial had about 10% reclaimable/
+kernel headroom, not an attempt to drive anonymous memory to the OOM edge.
+Its pressure is local to a small memcg; executable/shared-page cache charging
+and global reclaim differ from the old sandbox. Refaults largely belong to
+the deliberate cache reader; the precise old blocked allocation/lock/fault
+still has not been captured. There is no proof that a specific allocator,
+mutex edit, collection, or timeout change fixes the old failure.
+
+This finite bounded comparison is now complete. Do not repeat the whole
+memory-exhausting default run or silently make the control more destructive
+in search of a failure. The original full-run blocker remains open; these
+negative controls and the earlier positive over-high controls are diagnostic
+evidence, **not substitutes for full verification**. Production Worker/Heap/
+EventLoop sources, assertions, allocator policy and CI settings are unchanged.
+
+### Checks and durable evidence
+
+Final measured diagnostic SHA256 values (build `source_head=26f465b6d` is the
+claim; these hashes identify the exact edited sources in every final arm):
+
+- Native: `9c858ba09928b7096ad226669ff7be3182a52ff341ee5a1394353bb59285bf1e`.
+- Python: `3ba4d1b226f6ef12950ffe8a8b7d29ac281a4d347057cacaec379730d632b9c2`.
+
+Fresh engine build and native `-Wall -Wextra -Werror` driver link pass.
+Ten lightweight guard/fault-injection checks pass: unique/absent/duplicate
+source shape, optional PSI, permission errors not hidden, stat parsing,
+wrong cap/populated refusal before spawn, injected post-spawn selector failure
+cleanup, and simulated watchdog kill/reap/stream closure. Eight CLI negative
+cases pass, including all three mutually exclusive load pairs and rejection
+of reclaim on a non-concurrent native mode. Python syntax, source-list and
+whitespace checks pass. Incremental docs checking (`check_docs.py --base HEAD`)
+passes. The default check against newly fetched `origin/main` fails on 73
+existing rule lines missing from this branch's older `AGENTS.md`/`docs/rules/`;
+`--base origin/main --kept HEAD` reproduces that failure on the pre-increment
+commit, and neither rule file is edited here. This is additional readiness
+debt, not a reason to claim the default docs check passed or to overwrite
+unrelated rules during the measured experiment. The five older lifetime-mode
+paths are unchanged. No full test/own sanitizer/fuzz/remaining corpus run is claimed.
+
+Generated evidence is in
+`build/bramble1638-trace/{default,arena2}-{baseline,reclaim,reclaim-tight}[-ready].{log,json,summary}`.
+The table and source identifiers above preserve the results if generated
+files are lost on another sandbox replacement. Raw large artifacts are not
+committed. The dedicated cgroup is restored/removed after the experiment;
+parent `memory.max=3997061120` and high/max/OOM event counters remain unchanged
+(all zero). Post-run system MemAvailable is about 3.6 GiB. All jobs are stopped;
+PR #1638 stays draft/WIP.

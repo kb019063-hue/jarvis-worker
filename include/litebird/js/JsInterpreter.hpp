@@ -957,7 +957,33 @@ private:
     using EnvPtr = std::shared_ptr<JsEnvironment>;
 
     /// How a statement finished.
-    enum class Flow : uint8_t { Normal, Break, Continue, Return };
+    enum class Flow : uint8_t { Normal, Break, Continue, Return, TailCall };
+    /// The pending proper tail call: what exec_return_stmt recorded when the
+    /// returned expression was a call the fast paths answer, and what the
+    /// trampoline loop of enter_pending_sync_call_into rebinds and runs at
+    /// constant native stack (§10.2.3: the tail call reuses the caller's
+    /// frame — a 100,000-deep `return f(n-1)` is no deeper than one level).
+    struct PendingTailCall {
+        JsValue callee;
+        JsValue this_val;
+        std::vector<JsValue> args;
+    };
+    PendingTailCall m_tail_call;
+    /// Drops the slot's contents: a recorded tail call must not outlive the
+    /// moment its callee starts (the trampoline clears before the body runs)
+    /// nor the fallback that answered without it — the slot would root the
+    /// callee, the receiver and the arguments through every following GC,
+    /// and a collector test that asks an object to die would see it held.
+    void clear_tail_slot() {
+        m_tail_call.callee = JsValue::make_undefined();
+        m_tail_call.this_val = JsValue::make_undefined();
+        m_tail_call.args.clear();
+    }
+    /// True only while a synchronous JS body is being run under the
+    /// trampoline: a Return inside it may become a tail call. Generator and
+    /// coroutine steps, class-field initialisers and everything else leave it
+    /// false, and their returns evaluate exactly as before.
+    bool m_tail_context{false};
 
     /// Per-activation state for statements: one per function call or script.
     struct Frame {
@@ -976,6 +1002,17 @@ private:
         /// Annex B.3.3 block-function names skipped at runtime because an
         /// intervening lexical scope or global lexical declaration shadowed them.
         const std::vector<std::string>* annex_b_skipped{nullptr};
+        /// Proper tail calls (§10.2.3): a Return in this body may record the
+        /// call for the trampoline instead of recursing. Set by the sync-call
+        /// trampoline, cleared in a try/finally's arms (the finalizer must run
+        /// between the call's completion and the return's) and in every other
+        /// machinery that walks a Frame without the loop to unwind into.
+        bool tail_allowed : 1{false};
+        /// Set by exec_return_stmt when this frame's own Return statement
+        /// completed with a value in return_value — the trampoline's driver
+        /// tells a first body's return from a tail chain's return, whose
+        /// value it writes into the out parameter itself.
+        bool returned : 1{false};
     };
 
     /// An evaluated assignment target: a variable, `base[key]`, or `super.x`.
@@ -1101,6 +1138,29 @@ private:
                                              const EnvPtr& closure, const JsValue& callee,
                                              const JsValue& this_val, const std::vector<JsValue>& args);
     [[gnu::noinline]] void enter_pending_sync_call_into(JsValue& out);
+    /// The tail branch of a return: stages the callee and its arguments into
+    /// the thread-local slot, records the call for the trampoline (Flow::
+    /// TailCall) or runs a callee that cannot trampoline the ordinary way.
+    /// `noinline` so its locals do not enlarge exec_return_stmt's frame,
+    /// which every ordinary return in the engine pays for.
+    [[gnu::noinline]] Flow exec_tail_return_stmt(const ReturnStmt* ret, const EnvPtr& env, Frame& frame);
+    /// The single-return fast path of enter_pending_sync_call_into: a body
+    /// that is one `return`. A return whose expression is a call the
+    /// trampoline can unwind runs armed and, if it recorded a call, drives
+    /// the trampoline to the chain's end; anything else evaluates the return
+    /// the frameless way. `noinline` so neither branch's locals enlarge
+    /// enter_pending_sync_call_into's own frame, which every JS call pays.
+    [[gnu::noinline]] void run_single_return_body(const ReturnStmt* ret, const FunctionNode& node,
+                                                  const EnvPtr& env, JsValue& out);
+    /// Drives the proper-tail-call loop once the first body has unwound with
+    /// Flow::TailCall in `flow`: rebinds the recorded callee, runs its body,
+    /// repeats while the body keeps recording tails, and stops when one
+    /// returns — its value written into `out` and `flow` set to Return — or
+    /// completes some other way (`flow` then says so). `noinline` on purpose:
+    /// its locals must not enlarge enter_pending_sync_call_into's own frame,
+    /// which every JS call pays, and only a chain that actually takes tail
+    /// calls ever enters it.
+    [[gnu::noinline]] void drive_trampoline(JsValue& out, Flow& flow);
     [[gnu::noinline]] JsValue invoke_sync_function_slow(const FunctionNode& node, const EnvPtr& env,
                                                         const JsValue& callee, const JsValue& this_val,
                                                         bool is_construct, const std::vector<JsValue>& args);

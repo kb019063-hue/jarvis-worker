@@ -119,10 +119,17 @@ const LocaleData& locale_data(const std::string& name) {
     return kLocales[0];
 }
 
+/// The pattern data a resolved tag is formatted from (`en` -> `en-US`), defined
+/// with the resolver below and read here by the symbol tables.
+const char* locale_data_name(const std::string& tag);
+
 /// The symbol a locale uses for a currency, or the code itself for
 /// `currencyDisplay: "code"` and for a currency this table has no symbol for.
-std::string currency_text(const std::string& locale, const std::string& code, bool as_code) {
+std::string currency_text(const std::string& tag, const std::string& code, bool as_code) {
     if (as_code) return code;
+    // Phase 1677 answers `en` where it used to answer `en-US`; the symbol
+    // table is keyed by the language's data, so the tag is read by its name.
+    const std::string locale = locale_data_name(tag);
     if (code == "USD") return locale == "en-US" ? "$" : (locale == "fr-FR" ? "$US" : (locale == "en-GB" ? "US$" : "$"));
     if (code == "GBP") return locale == "fr-FR" ? "£GB" : "£";
     if (code == "EUR") return "€";
@@ -1391,12 +1398,12 @@ std::string format_date(const DateFormatState& state, const JsValue& argument, s
     };
 
     if (state.numeric_default) {
-        const std::string pattern = kDefaultDate[state.locale == "en-US" ? 0
-                                                 : state.locale == "de-DE" ? 3
+        const std::string pattern = kDefaultDate[locale_data_name(state.locale) == "en-US" ? 0
+                                                 : locale_data_name(state.locale) == "de-DE" ? 3
                                                                            : 1];
         out += render_pattern(locale, pattern, fields, zone_short, zone_long, parts);
         if (state.component_time) {
-            const bool french = state.locale == "fr-FR";
+            const bool french = locale_data_name(state.locale) == "fr-FR";
             append("literal", french ? locale.short_join : locale.compact_join);
             out += render_pattern(locale, state.time_pattern, fields, zone_short, zone_long, parts);
         }
@@ -1416,7 +1423,7 @@ std::string format_date(const DateFormatState& state, const JsValue& argument, s
         // style asks for, even beside a component time.
         const bool verbose = state.component_date ? state.text_month
                                                   : state.date_style == DateStyle::Full || state.date_style == DateStyle::Long;
-        const bool short_join = state.component_date ? state.locale == "fr-FR" : state.date_style == DateStyle::Short;
+        const bool short_join = state.component_date ? locale_data_name(state.locale) == "fr-FR" : state.date_style == DateStyle::Short;
         append("literal", verbose ? locale.verbose_join : short_join ? locale.short_join : locale.compact_join);
     }
     if (state.component_time) {
@@ -4008,7 +4015,7 @@ void install_intl_builtins(JsEnvironment& global) {
             // The widths the locale's default pattern actually prints: a
             // two-digit day and month in `en-GB` and `fr-FR`, one digit in
             // `en-US` and `de-DE`.
-            const bool two = state->locale == "en-GB" || state->locale == "fr-FR";
+            const bool two = locale_data_name(state->locale) == "en-GB" || locale_data_name(state->locale) == "fr-FR";
             out.define_property("year", JsValue::make_string("numeric"), PropertyMap::Default);
             out.define_property("month", JsValue::make_string(two ? "2-digit" : "numeric"), PropertyMap::Default);
             out.define_property("day", JsValue::make_string(two ? "2-digit" : "numeric"), PropertyMap::Default);

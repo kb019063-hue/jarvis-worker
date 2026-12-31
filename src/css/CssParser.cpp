@@ -1584,6 +1584,7 @@ bool CssParser::supports_declaration(std::string_view decl) const {
         "font-variant-ligatures", "font-kerning", "font-feature-settings", "font-family",
         "line-height", "letter-spacing", "text-align", "text-decoration", "text-decoration-line",
         "text-decoration-style", "text-decoration-color", "text-decoration-thickness", "text-underline-position",
+        "text-decoration-skip-ink",
         "text-underline-offset", "text-transform", "white-space", "writing-mode",
         "list-style", "list-style-type", "list-style-position", "list-style-image",
         "flex", "flex-flow", "flex-direction", "flex-wrap", "flex-grow", "flex-shrink", "flex-basis",

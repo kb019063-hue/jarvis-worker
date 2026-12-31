@@ -1788,7 +1788,23 @@ void install_shared_array_buffer(JsIntrinsics& intrinsics, JsEnvironment& global
                                     JsValue::make_undefined(), PropertyMap::Configurable);
     }
     js_define_hidden(proto, "constructor", constructor);
-    proto_value.define_property("@@toStringTag", JsValue::make_string("SharedArrayBuffer"),
+    // §25.3.4.3: { writable: false, enumerable: false, configurable: true }.
+    // The key this tag is written under is the engine's, not a spelling of
+    // ours: `Symbol.iterator`'s key has carried a byte after the `@@` since
+    // Phase 1726 (`@@\x01iterator`), so that no script's string finds the
+    // symbol's slot, and Phase 1776 gives the other well-known symbols keys of
+    // their own the same way. `%ArrayBuffer.prototype%` — installed just above
+    // — puts its tag under whichever key the engine reads, and this prototype
+    // follows it, so that the two buffers answer `Object.prototype.toString`
+    // alike on either side of that phase.
+    const char* tag_key = "@@toStringTag";
+    {
+        const JsValue array_buffer_proto = global.get("ArrayBuffer").get_property("prototype");
+        const JsObject* cell = array_buffer_proto.object_val.get();
+        if (cell && cell->properties.find("@@\x01toStringTag") != cell->properties.end())
+            tag_key = "@@\x01toStringTag";
+    }
+    proto_value.define_property(tag_key, JsValue::make_string("SharedArrayBuffer"),
                                 PropertyMap::Configurable);
 
     define_proto_accessor(proto, "byteLength", [](Args) {

@@ -60,6 +60,17 @@ Three details are the standard's and not a choice:
 The typed arrays and the `DataView` needed no change at all: they were written
 against `buffer_of`, and a shared buffer is a buffer.
 
+The one line of the prototype that a phase elsewhere can move is the key
+`[@@toStringTag]` sits under. `Symbol.iterator`'s key has carried a byte after
+the `@@` since Phase 1726 (`@@\x01iterator`), so that no script's string finds a
+symbol's slot, and Phase 1776 gives the other well-known symbols keys of their
+own the same way. A spelling fixed here would be the wrong one on one side of
+that phase, and #1376 and #1776 did meet in one lot and the suite failed there
+(`built-ins` apart, this is the only coupling between the two): the tag is
+written under whichever key `%ArrayBuffer.prototype%` — installed a step
+earlier, in the same file — has its own tag under, so that the two buffers
+answer `Object.prototype.toString` alike before and after that phase.
+
 ## What it was measured with
 
 ```
@@ -72,8 +83,12 @@ python3 tools/conformance/run_test262.py --json /tmp/after_bin.json \
 python3 tools/conformance/run_test262.py --json /tmp/after_bi.json built-ins
         # 23,866 run, 18,286 pass before, 18,505 after: 219 gained, 0 lost
         # (the two hundred and nineteenth is Object/seal/seal-sharedarraybuffer.js)
-make -j2 build/test_suite && ./build/test_suite
-        # All 1,297 engine test suites passed, tests/suites/1376-*.cpp among them
+make -j2 build/test_suite && python3 tools/ci/one_suite.py build/test_suite \
+    tests/suites/1376-shared-array-buffer.cpp
+        # shared_array_buffer_and_its_views passed, and it is the only suite
+        # this phase adds; the binary's 1,092 suites are run whole by CI, whose
+        # run of the head is what says they all pass on the `main` it is merged
+        # with (a timing suite of my own machine's is not that measurement)
 ```
 
 Each side of the per-test diff was the same runner over the same test262

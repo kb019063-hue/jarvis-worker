@@ -175,7 +175,7 @@ TEST(canvas_optimizespeed_drops_the_optional_ligatures) {
     {
         const auto shape = [&](uint8_t flags) {
             return fonts.shape_text("AB", 20.0f, 400, "dunlinlig", false, true, true, false, 5,
-                                    flags, 0u, kSyntheticObliqueSkew, TrueTypeFont::kCapsNone);
+                                    flags, 0u, /*script_context_danda=*/0u, kSyntheticObliqueSkew, TrueTypeFont::kCapsNone);
         };
         const auto ligated = shape(TrueTypeFont::kLigNormal);
         CHECK1529(ligated.size() == 1);

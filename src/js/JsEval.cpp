@@ -4577,10 +4577,6 @@ JsInterpreter::Flow JsInterpreter::exec_do_while(const DoWhileStmt* stmt, const 
 
 JsInterpreter::Flow JsInterpreter::exec_for(const ForStmt* stmt, const EnvPtr& env, Frame& frame,
                                             const std::vector<const std::string*>& labels) {
-    // A loop answers for its body from its own start (§14.7.4); the clear
-    // comes after the initializer, which is a statement the loop ran, not the
-    // loop's own completion.
-    if (frame.track_completion) frame.completion_empty = true;
     EnvPtr owned_loop_env = stmt->has_lexical_init ? std::make_shared<JsEnvironment>(env) : nullptr;
     const EnvPtr& loop_env = owned_loop_env ? owned_loop_env : env;
     EnvScope loop_scope(owned_loop_env);
@@ -4594,6 +4590,14 @@ JsInterpreter::Flow JsInterpreter::exec_for(const ForStmt* stmt, const EnvPtr& e
         for (const auto& name : names) loop_env->declare_lexical(name, is_const);
     }
     if (stmt->init) exec(stmt->init.get(), loop_env, frame);
+
+    // A loop answers for its body from its own start (§14.7.4): the clear
+    // comes after the initializer, which is a statement the loop ran, not
+    // the loop's own completion. Left before the initializer (Phase 1706),
+    // an expression initializer's value seeded the completion and survived
+    // whenever the body wrote no value of its own —
+    // `eval("for(false;false;false);")` answered `false`.
+    if (frame.track_completion) frame.completion_empty = true;
 
     // `for (let i ...)` gives every iteration its own `i`, which is what makes
     // closures created in the body see the value from their own iteration.

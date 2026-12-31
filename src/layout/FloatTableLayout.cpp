@@ -45,6 +45,7 @@ WordWidthSummary summarize_words(const std::string& text, const ComputedStyle& s
             word, style.font_size, style.font_weight, style.font_family,
             style.font_style != FontStyle::Normal, style.kerning_enabled(),
             style.font_width_class(), true, false, style.ligature_flags(), ctx,
+            /*script_context_danda=*/0u,
             style.letter_spacing_px, style.word_spacing_px, style.caps_flags(),
             style.lang);
         if (word_count == 0) summary.first = width;
@@ -1098,6 +1099,7 @@ float LayoutBox::max_content_width(const LayoutBox& box, float fallback, float c
         const float space_width = font.measure_text(
             " ", style.font_size, style.font_weight, style.font_family, italic, kerning,
             style.font_width_class(), true, false, style.ligature_flags(), 0u,
+            /*script_context_danda=*/0u,
             style.letter_spacing_px, style.word_spacing_px, style.caps_flags());
         const WhiteSpace white_space = style.white_space;
         const bool preserve_newlines = white_space == WhiteSpace::Pre ||
@@ -1107,7 +1109,43 @@ float LayoutBox::max_content_width(const LayoutBox& box, float fallback, float c
         const bool preserve_spaces = white_space == WhiteSpace::Pre ||
                                      white_space == WhiteSpace::PreWrap ||
                                      white_space == WhiteSpace::BreakSpaces;
+        // The danda plan of each word (Phase 1650) needs the strong script on
+        // either side of the word in the paragraph: `active_strong_script` is
+        // the one before, and the one after is precomputed once for the whole
+        // text, with the codepoint index of every byte so a word's end finds
+        // its neighbour.
+        std::vector<uint32_t> text_cps;
+        for (std::size_t i = 0; i < text.size();) {
+            const unsigned char b0 = static_cast<unsigned char>(text[i]);
+            uint32_t cp = b0;
+            std::size_t len = 1;
+            if (b0 >= 0x80u) {
+                if ((b0 & 0xe0u) == 0xc0u) { len = 2; cp = b0 & 0x1fu; }
+                else if ((b0 & 0xf0u) == 0xe0u) { len = 3; cp = b0 & 0x0fu; }
+                else if ((b0 & 0xf8u) == 0xf0u) { len = 4; cp = b0 & 0x07u; }
+                for (std::size_t k = 1; k < len && i + k < text.size(); ++k) {
+                    cp = (cp << 6) | (static_cast<unsigned char>(text[i + k]) & 0x3fu);
+                }
+            }
+            text_cps.push_back(cp);
+            i += len;
+        }
+        std::vector<std::size_t> cp_before(text.size() + 1, 0);
+        for (std::size_t b = 0; b < text.size(); ++b) {
+            const unsigned char c = static_cast<unsigned char>(text[b]);
+            cp_before[b + 1] = cp_before[b] + ((c & 0xC0u) != 0x80u ? 1u : 0u);
+        }
+        std::vector<uint32_t> next_strong(text_cps.size() + 1, 0u);
+        {
+            uint32_t following = 0u;
+            for (std::size_t i = text_cps.size(); i-- > 0;) {
+                next_strong[i] = following;
+                const uint32_t sc = FontRenderer::classify_codepoint_script(text_cps[i]);
+                if (FontRenderer::is_strong_script_tag(sc)) following = sc;
+            }
+        }
         std::string word;
+        std::size_t word_end = text.size();
         auto finish_word = [&] {
             if (word.empty()) return;
             if (pending_collapsed_space && line_has_content) line_width += pending_space_width;
@@ -1117,10 +1155,12 @@ float LayoutBox::max_content_width(const LayoutBox& box, float fallback, float c
             const uint32_t ctx = active_strong_script != 0u
                 ? active_strong_script
                 : (first_s != 0u ? 0u : FontRenderer::kDfltScriptTag);
+            const uint32_t danda_plan = FontRenderer::danda_context_plan(
+                active_strong_script, next_strong[cp_before[word_end]]);
             line_width += font.measure_text(word, style.font_size, style.font_weight,
                                             style.font_family, italic, kerning,
                                             style.font_width_class(), true, false,
-                                            style.ligature_flags(), ctx,
+                                            style.ligature_flags(), ctx, danda_plan,
                                             style.letter_spacing_px, style.word_spacing_px,
                                             style.caps_flags(), style.lang);
             if (last_s != 0u) active_strong_script = last_s;
@@ -1131,6 +1171,7 @@ float LayoutBox::max_content_width(const LayoutBox& box, float fallback, float c
         for (std::size_t i = 0; i < text.size();) {
             const unsigned char c = static_cast<unsigned char>(text[i]);
             if (preserve_newlines && (c == '\n' || c == '\r')) {
+                word_end = i;
                 finish_word();
                 if (c == '\r' && i + 1 < text.size() && text[i + 1] == '\n') i += 2;
                 else ++i;
@@ -1138,6 +1179,7 @@ float LayoutBox::max_content_width(const LayoutBox& box, float fallback, float c
                 continue;
             }
             if (std::isspace(c)) {
+                word_end = i;
                 finish_word();
                 if (preserve_spaces) {
                     if (pending_collapsed_space && line_has_content) line_width += pending_space_width;

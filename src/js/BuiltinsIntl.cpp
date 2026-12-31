@@ -11,10 +11,12 @@
 // What is here:
 //
 //   Intl.getCanonicalLocales(locales)
-//   Intl.NumberFormat(locales, options)          style: decimal | percent | currency
+//   Intl.NumberFormat(locales, options)          style: decimal | percent | currency;
+//                                                notation: standard | scientific | engineering;
+//                                                significant digits too (Phase 1678)
 //   Intl.NumberFormat.supportedLocalesOf(locales)
 //   new Intl.NumberFormat(...).format(number)    a getter, returning a bound function
-//   ...resolvedOptions()                         locale, style, the digits, grouping
+//   ...resolvedOptions()                         locale, style, the digits, grouping, notation
 //
 // The four locale patterns are `en-US`, `en-GB`, `fr-FR` and `de-DE`. They are
 // the answer four separate things: the group and decimal separators, whether the
@@ -25,9 +27,11 @@
 // against a reading of CLDR.
 //
 // The limits, said plainly:
-//   - no notation (scientific, engineering, compact), no significant-digit
-//     options, no `formatToParts`, no `formatRange`, no
-//     `unit`/`currencySign`;
+//   - `notation: "compact"` is read and answers standard notation, because its
+//     per-locale patterns are CLDR data this engine has not carried; no
+//     `formatToParts`, no `formatRange`, no `unit`/`currencySign`, and none of
+//     the 2023 rounding options (`roundingIncrement`, `roundingMode`,
+//     `roundingPriority`, `trailingZeroDisplay`);
 //   - locale matching is a lookup: an exact tag this engine knows, else the
 //     language's default (`en` -> `en-US`), else `en-US`. `localeMatcher` and
 //     `-u-` extension keywords are read as text and ignored;
@@ -317,6 +321,19 @@ std::string resolve_locale(const std::vector<std::string>& requested) {
 
 enum class NumberStyle { Decimal, Percent, Currency };
 enum class SignDisplay { Auto, Always, Never, ExceptZero, Negative };
+/// How the magnitude is named. `compact` is read and not answered yet (Phase
+/// 1678 leaves it where the task file has it); the two exponential notations
+/// write a mantissa and an `E` exponent (ECMA-402 1.5, "ToRawPrecision").
+enum class Notation { Standard, Scientific, Engineering };
+
+const char* notation_name(Notation notation) {
+    switch (notation) {
+    case Notation::Scientific: return "scientific";
+    case Notation::Engineering: return "engineering";
+    case Notation::Standard: break;
+    }
+    return "standard";
+}
 
 const char* sign_display_name(SignDisplay sign) {
     switch (sign) {
@@ -339,6 +356,12 @@ struct NumberFormatState : JsExotic {
     int min_integer{1};
     int min_fraction{0};
     int max_fraction{3};
+    Notation notation{Notation::Standard};
+    /// The significant-digit options, when either was given: they take the
+    /// rounding over from the fraction digits (ECMA-402 1.5, "SetNumberFormatDigitOptions").
+    bool sig_digits{false};
+    int min_sig{1};
+    int max_sig{21};
 };
 
 template <typename T>
@@ -525,6 +548,141 @@ std::string group_integer(const std::string& integer, const char* separator) {
     return out;
 }
 
+/// A number's digits and where its point sits: the value is
+/// `digits * 10^(exp - digits.size())`, with no leading zero in `digits` and
+/// the sole digit `0` for zero. `exp` counts the digits to the left of the
+/// point, so it is 0 or negative for a value below one.
+struct RawDigits {
+    std::string digits;
+    int exp{1};
+};
+
+RawDigits raw_digits_of(const std::string& fixed) {
+    std::string digits;
+    std::size_t point = fixed.size();
+    for (std::size_t i = 0; i < fixed.size(); ++i) {
+        if (fixed[i] == '.') {
+            point = i;
+            continue;
+        }
+        digits.push_back(fixed[i]);
+    }
+    int exp = static_cast<int>(point);
+    const std::size_t lead = digits.find_first_not_of('0');
+    if (lead == std::string::npos) return RawDigits{"0", 1};
+    digits.erase(0, lead);
+    exp -= static_cast<int>(lead);
+    return RawDigits{digits, exp};
+}
+
+int floor_div(int a, int b) {
+    int q = a / b;
+    if ((a % b != 0) && ((a < 0) != (b < 0))) --q;
+    return q;
+}
+
+/// Rounds to `keep` digits, half away from zero. A carry that makes the number
+/// one digit longer moves the point instead of the value: 9.99 at one digit is
+/// `10`, which is the digit `1` and an exponent one higher.
+void round_at(RawDigits& raw, int keep) {
+    if (keep < 1) keep = 1;
+    if (static_cast<int>(raw.digits.size()) <= keep) return;
+    const bool up = raw.digits[static_cast<std::size_t>(keep)] >= '5';
+    raw.digits.resize(static_cast<std::size_t>(keep));
+    if (!up) return;
+    int i = keep - 1;
+    for (; i >= 0; --i) {
+        char& digit = raw.digits[static_cast<std::size_t>(i)];
+        if (digit == '9') {
+            digit = '0';
+        } else {
+            digit = static_cast<char>(digit + 1);
+            break;
+        }
+    }
+    if (i < 0) {
+        raw.digits.insert(raw.digits.begin(), '1');
+        ++raw.exp;
+    }
+}
+
+/// A number split where it prints: the integer digits and the fraction ones.
+struct SplitText {
+    std::string integer;
+    std::string fraction;
+};
+
+/// The fraction as it reads: its trailing zeros dropped, then zeros added
+/// until it is `min_keep` long. What the zeros meant is in the exponent.
+std::string trim_fraction(std::string fraction, int min_keep) {
+    while (!fraction.empty() && fraction.back() == '0') fraction.pop_back();
+    while (static_cast<int>(fraction.size()) < min_keep) fraction.push_back('0');
+    return fraction;
+}
+
+/// The digits written where the exponent puts them: `width` integer digits.
+SplitText split_at_exponent(const RawDigits& raw, int width) {
+    SplitText out;
+    const std::size_t w = static_cast<std::size_t>(width < 1 ? 1 : width);
+    if (w >= raw.digits.size()) {
+        out.integer = raw.digits + std::string(w - raw.digits.size(), '0');
+    } else {
+        out.integer = raw.digits.substr(0, w);
+        out.fraction = raw.digits.substr(w);
+    }
+    return out;
+}
+
+/// ECMA-402 1.5's ToRawPrecision: `max_sig` significant digits, the fraction
+/// stripped of its trailing zeros and then padded so that `min_sig`
+/// significant digits are written, which for a value below one is the zeros
+/// between the point and the digits counted in.
+SplitText precision_split(const std::string& fixed, int min_sig, int max_sig) {
+    RawDigits raw = raw_digits_of(fixed);
+    round_at(raw, max_sig);
+    const int e = raw.exp - 1;
+    SplitText out;
+    if (e < 0) {
+        out.integer = "0";
+        out.fraction = std::string(static_cast<std::size_t>(-(e + 1)), '0') + raw.digits;
+    } else if (e >= max_sig - 1) {
+        out.integer = raw.digits + std::string(static_cast<std::size_t>(e + 1) - raw.digits.size(), '0');
+        return out;
+    } else {
+        out.integer = raw.digits.substr(0, static_cast<std::size_t>(e + 1));
+        out.fraction = raw.digits.substr(static_cast<std::size_t>(e + 1));
+    }
+    out.fraction = trim_fraction(out.fraction, min_sig - (e + 1));
+    return out;
+}
+
+/// The mantissa and the exponent of ECMA-402 1.5's `scientific` and
+/// `engineering` notations: a mantissa of one significant digit (scientific)
+/// or of one to three integer digits (engineering), rounded at the fraction
+/// digits the options asked for, and the exponent written after an `E`.
+SplitText exponent_split(const std::string& fixed, const NumberFormatState& state, int& exponent) {
+    RawDigits raw = raw_digits_of(fixed);
+    exponent = state.notation == Notation::Scientific ? raw.exp - 1 : 3 * floor_div(raw.exp - 1, 3);
+    int width = raw.exp - exponent;
+    round_at(raw, state.sig_digits ? state.max_sig : width + state.max_fraction);
+    // A carry moves the exponent, and with it the width the mantissa keeps.
+    exponent = state.notation == Notation::Scientific ? raw.exp - 1 : 3 * floor_div(raw.exp - 1, 3);
+    width = raw.exp - exponent;
+    SplitText out = split_at_exponent(raw, width);
+    out.fraction = trim_fraction(out.fraction, state.sig_digits ? state.min_sig - width : state.min_fraction);
+    return out;
+}
+
+/// The text of a split number: the integer part padded to the minimum and
+/// grouped, then the locale's decimal point and the fraction.
+std::string split_text(const SplitText& split, int min_integer, const LocaleData& locale, bool grouping) {
+    std::string integer = split.integer;
+    while (static_cast<int>(integer.size()) < min_integer) integer.insert(integer.begin(), '0');
+    if (grouping) integer = group_integer(integer, locale.group);
+    if (split.fraction.empty()) return integer;
+    return integer + std::string(locale.decimal) + split.fraction;
+}
+
 std::string apply_number_affixes(const NumberFormatState& state, const LocaleData& locale,
                                  const std::string& number, bool negative, bool zero, bool nan) {
     // NaN has no sign category even if its floating-point sign bit is set.
@@ -562,13 +720,30 @@ std::string format_number(const NumberFormatState& state, const JsValue& argumen
         std::string integer = bigint_to_string(data);
         if (negative) integer.erase(0, 1);
         if (state.style == NumberStyle::Percent && !zero) integer += "00";
-        while (static_cast<int>(integer.size()) < state.min_integer) integer.insert(integer.begin(), '0');
-        if (state.grouping) integer = group_integer(integer, locale.group);
-        std::string number = integer;
-        if (state.min_fraction > 0) {
-            number += std::string(locale.decimal) + std::string(static_cast<std::size_t>(state.min_fraction), '0');
+        std::string number;
+        if (!state.sig_digits && state.notation == Notation::Standard) {
+            while (static_cast<int>(integer.size()) < state.min_integer) integer.insert(integer.begin(), '0');
+            if (state.grouping) integer = group_integer(integer, locale.group);
+            number = integer;
+            if (state.min_fraction > 0) {
+                number += std::string(locale.decimal) + std::string(static_cast<std::size_t>(state.min_fraction), '0');
+            }
+            return apply_number_affixes(state, locale, number, negative, zero, false);
         }
-        return apply_number_affixes(state, locale, number, negative, zero, false);
+        // A BigInt has no fraction, and the same two doors answer it: so many
+        // significant digits (Node v22.22.3 rounds 123456789012345678901234567890n
+        // at three to `123,000,000,000,000,000,000,000,000,000`), and the
+        // exponential notations.
+        std::string text;
+        if (state.notation == Notation::Standard) {
+            text = split_text(precision_split(integer, state.min_sig, state.max_sig), state.min_integer, locale,
+                              state.grouping);
+        } else {
+            int exponent = 0;
+            const SplitText split = exponent_split(integer, state, exponent);
+            text = split_text(split, state.min_integer, locale, state.grouping) + "E" + std::to_string(exponent);
+        }
+        return apply_number_affixes(state, locale, text, negative, zero, false);
     }
 
     double value = js_to_number(prim);
@@ -585,18 +760,34 @@ std::string format_number(const NumberFormatState& state, const JsValue& argumen
         value = std::fabs(value);
         if (state.style == NumberStyle::Percent) value *= 100.0;
 
-        // Sign selection is based on the rounded magnitude, not the original
-        // input: -0.49 formatted with zero fraction digits is negative zero.
-        const std::string digits = round_fraction(shortest_decimal(value), state.max_fraction,
-                                                  state.min_fraction);
-        zero = digits.find_first_not_of("0.") == std::string::npos;
-        const std::size_t point = digits.find('.');
-        std::string integer = point == std::string::npos ? digits : digits.substr(0, point);
-        const std::string fraction = point == std::string::npos ? std::string() : digits.substr(point + 1);
-        while (static_cast<int>(integer.size()) < state.min_integer) integer.insert(integer.begin(), '0');
-        if (state.grouping) integer = group_integer(integer, locale.group);
-        number = integer;
-        if (!fraction.empty()) number += std::string(locale.decimal) + fraction;
+        // The digits, rounded where the options say, and written either as a
+        // plain number or as a mantissa and an exponent (ECMA-402 1.5).
+        std::string text;
+        if (state.notation == Notation::Standard && !state.sig_digits) {
+            // The plain path keeps the rounding it had: a fixed-point text
+            // rounded at so many fraction digits and padded to the minimum.
+            const std::string digits = round_fraction(shortest_decimal(value), state.max_fraction,
+                                                      state.min_fraction);
+            zero = digits.find_first_not_of("0.") == std::string::npos;
+            const std::size_t point = digits.find('.');
+            SplitText split;
+            split.integer = point == std::string::npos ? digits : digits.substr(0, point);
+            split.fraction = point == std::string::npos ? std::string() : digits.substr(point + 1);
+            text = split_text(split, state.min_integer, locale, state.grouping);
+        } else {
+            SplitText split;
+            int exponent = 0;
+            if (state.notation == Notation::Standard) {
+                split = precision_split(shortest_decimal(value), state.min_sig, state.max_sig);
+            } else {
+                split = exponent_split(shortest_decimal(value), state, exponent);
+            }
+            const std::string all = split.integer + split.fraction;
+            zero = all.find_first_not_of('0') == std::string::npos;
+            text = split_text(split, state.min_integer, locale, state.grouping);
+            if (state.notation != Notation::Standard) text += "E" + std::to_string(exponent);
+        }
+        number = text;
     }
     return apply_number_affixes(state, locale, number, negative, zero, nan);
 }
@@ -671,7 +862,15 @@ void apply_options(const JsValue& options_in, NumberFormatState& state) {
         const JsValue unit_display = options.get_property("unitDisplay");
         if (!unit_display.is_undefined()) (void)js_to_string(unit_display);
     }
-    (void)read_enum_option(options, "notation", {"standard", "scientific", "engineering", "compact"}, "NumberFormat");
+    // `notation` is read here, in the standard's order, and this engine now
+    // answers two of its four values. `compact` is read and answers standard
+    // notation: its three widths are CLDR patterns per locale, and this engine
+    // carries none of them (Phase 1678).
+    const std::string notation_text =
+        read_enum_option(options, "notation", {"standard", "scientific", "engineering", "compact"},
+                         "NumberFormat");
+    if (notation_text == "scientific") state.notation = Notation::Scientific;
+    else if (notation_text == "engineering") state.notation = Notation::Engineering;
 
     if (state.style == NumberStyle::Currency) {
         if (currency.is_undefined()) {
@@ -688,9 +887,15 @@ void apply_options(const JsValue& options_in, NumberFormatState& state) {
             js_throw_range_error("Value " + currency_display +
                                  " out of range for Intl.NumberFormat options property currencyDisplay");
         }
+        // Chromium 158 answers a currency under `scientific`/`engineering`
+        // with the decimal defaults (none and three fraction digits), not the
+        // currency's own two: `€1.235E4` where Node v22.22.3 writes `€1.23E4`.
+        // The browser is the reference this engine is held to (Phase 1678).
         const int minor = currency_fraction_digits(state.currency);
-        state.min_fraction = minor;
-        state.max_fraction = minor;
+        if (state.notation == Notation::Standard) {
+            state.min_fraction = minor;
+            state.max_fraction = minor;
+        }
     } else if (state.style == NumberStyle::Percent) {
         // §16.3's per-style defaults: a percent has no fraction digits unless
         // the script asks, where a decimal has three at most.
@@ -706,11 +911,37 @@ void apply_options(const JsValue& options_in, NumberFormatState& state) {
             "Value minimumFractionDigits is greater than maximumFractionDigits");
     }
 
-    // The significant-digit and rounding options are read and validated in
-    // the standard's order; the rounding they ask for is not implemented and
-    // the fraction digits above still format, which the finding records.
-    (void)read_int_option(options, "minimumSignificantDigits", 1, 1, 21);
-    (void)read_int_option(options, "maximumSignificantDigits", 21, 1, 21);
+    // The significant-digit options take the rounding over from the fraction
+    // digits when either is given (ECMA-402 1.5, SetNumberFormatDigitOptions);
+    // the fraction digits above still format when they are not. Chromium 158's
+    // two messages are the ones written here.
+    const JsValue min_sig_value = options.get_property("minimumSignificantDigits");
+    const JsValue max_sig_value = options.get_property("maximumSignificantDigits");
+    if (!min_sig_value.is_undefined() || !max_sig_value.is_undefined()) {
+        state.sig_digits = true;
+        if (!min_sig_value.is_undefined()) {
+            const double number = js_to_number(min_sig_value);
+            if (!std::isnan(number) && std::trunc(number) >= 1 && std::trunc(number) <= 21) {
+                state.min_sig = static_cast<int>(std::trunc(number));
+            } else {
+                js_throw_range_error("minimumSignificantDigits value is out of range.");
+            }
+        }
+        if (!max_sig_value.is_undefined()) {
+            const double number = js_to_number(max_sig_value);
+            if (!std::isnan(number) && std::trunc(number) >= 1 && std::trunc(number) <= 21) {
+                state.max_sig = static_cast<int>(std::trunc(number));
+            } else {
+                js_throw_range_error("maximumSignificantDigits value is out of range.");
+            }
+        }
+        if (state.min_sig > state.max_sig) {
+            js_throw_range_error("maximumSignificantDigits value is out of range.");
+        }
+    }
+
+    // The rounding options of 2023 are read and validated in the standard's
+    // order; the rounding they ask for is not implemented.
     {
         const JsValue rounding_increment = options.get_property("roundingIncrement");
         if (!rounding_increment.is_undefined()) (void)js_to_number(rounding_increment);
@@ -3867,13 +4098,22 @@ void install_intl_builtins(JsEnvironment& global) {
                                 PropertyMap::Default);
         }
         out.define_property("minimumIntegerDigits", JsValue::make_number(state->min_integer), PropertyMap::Default);
-        out.define_property("minimumFractionDigits", JsValue::make_number(state->min_fraction), PropertyMap::Default);
-        out.define_property("maximumFractionDigits", JsValue::make_number(state->max_fraction), PropertyMap::Default);
+        // The rounding options are reported as the pair that rounds, in the
+        // order Node v22.22.3 reports them: the significant digits when they
+        // were asked for, else the fraction digits.
+        if (state->sig_digits) {
+            out.define_property("minimumSignificantDigits", JsValue::make_number(state->min_sig), PropertyMap::Default);
+            out.define_property("maximumSignificantDigits", JsValue::make_number(state->max_sig), PropertyMap::Default);
+        } else {
+            out.define_property("minimumFractionDigits", JsValue::make_number(state->min_fraction), PropertyMap::Default);
+            out.define_property("maximumFractionDigits", JsValue::make_number(state->max_fraction), PropertyMap::Default);
+        }
         // The resolved value is `"auto"` while grouping is on, and `false`
         // when it is off, which is what Node v22.22.3 answers.
         out.define_property("useGrouping",
                             state->grouping ? JsValue::make_string("auto") : JsValue::make_boolean(false),
                             PropertyMap::Default);
+        out.define_property("notation", JsValue::make_string(notation_name(state->notation)), PropertyMap::Default);
         out.define_property("signDisplay", JsValue::make_string(sign_display_name(state->sign_display)),
                             PropertyMap::Default);
         return out;

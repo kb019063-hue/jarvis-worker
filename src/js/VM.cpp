@@ -721,19 +721,26 @@ void VM::init_builtins() {
         win_obj.set_property("ServiceWorker", sw_globals.worker_ctor);
     }
 
-    // WebRTC, step 1 (docs/tasks/1368-webrtc-does-not-exist.md), as in the
-    // interpreter's realm: a window-only interface, so a worker's realm does
-    // not install it.
+    // WebRTC (docs/tasks/1368-webrtc-does-not-exist.md), as in the
+    // interpreter's realm: Window exposes all six interfaces; worker realms
+    // expose only RTCDataChannel.
     {
         auto webrtc_globals = make_webrtc_globals();
-        set_global("RTCPeerConnection", webrtc_globals.peer_connection_ctor);
-        set_global("RTCSessionDescription", webrtc_globals.session_description_ctor);
-        set_global("RTCIceCandidate", webrtc_globals.ice_candidate_ctor);
-        set_global("RTCDataChannel", webrtc_globals.data_channel_ctor);
-        win_obj.set_property("RTCPeerConnection", webrtc_globals.peer_connection_ctor);
-        win_obj.set_property("RTCSessionDescription", webrtc_globals.session_description_ctor);
-        win_obj.set_property("RTCIceCandidate", webrtc_globals.ice_candidate_ctor);
-        win_obj.set_property("RTCDataChannel", webrtc_globals.data_channel_ctor);
+        if (document) {
+            for (const auto& [name, value] : std::initializer_list<std::pair<const char*, JsValue>>{
+                     {"RTCPeerConnection", webrtc_globals.peer_connection_ctor},
+                     {"RTCSessionDescription", webrtc_globals.session_description_ctor},
+                     {"RTCIceCandidate", webrtc_globals.ice_candidate_ctor},
+                     {"RTCDataChannel", webrtc_globals.data_channel_ctor},
+                     {"RTCError", webrtc_globals.rtc_error_ctor},
+                     {"RTCErrorEvent", webrtc_globals.rtc_error_event_ctor}}) {
+                set_global(name, value);
+                win_obj.set_property(name, value);
+            }
+        } else {
+            set_global("RTCDataChannel", webrtc_globals.data_channel_ctor);
+            win_obj.set_property("RTCDataChannel", webrtc_globals.data_channel_ctor);
+        }
     }
 
     // URL & URLSearchParams built-ins

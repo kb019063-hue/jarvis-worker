@@ -656,9 +656,18 @@ ResolvedBorders resolve_collapsed_borders(const ComputedStyle& table_style,
                 consider_span(cols, kOriginColumn);
                 consider_span(col_groups, kOriginColGroup);
             }
-            max_width = std::max(max_width, collapsed_border_width(winner));
+            // `hidden` wins precedence but is not a painted border and does
+            // not reserve an outer half. Other resolved widths keep their
+            // existing collapsed-grid rounding.
+            const float outer_width = winning_style == BorderStyle::Hidden
+                ? 0.0f : collapsed_border_width(winner);
+            max_width = std::max(max_width, outer_width);
+            // Keep the established internal `border_override` contract, but
+            // do not hand a hidden outer winner's declared width to the cell's
+            // layout geometry. Its hidden paint style still suppresses paint.
+            const float member_width = winning_style == BorderStyle::Hidden ? 0.0f : winner;
             for (const auto& [i, member_side] : members) {
-                relax(i, member_side, winner, winner_color, winning_style);
+                relax(i, member_side, member_width, winner_color, winning_style);
             }
             if (band_draws(winning_style, winner)) {
                 if (side == 0 || side == 2) {

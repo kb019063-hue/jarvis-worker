@@ -596,6 +596,29 @@ JsValue JsInterpreter::run_program(const Program& program, const std::shared_ptr
     // `function` hoisting that would collide with an intervening lexical
     // environment, catch parameter (unless simple catch under Annex B.3.5), or
     // global lexical / restricted property BEFORE mutating anything.
+    //
+    // §19.2.1.4's `arguments` refusal (Phase 1694): a sloppy direct eval
+    // evaluated in an ordinary function's parameter environment may not
+    // declare `arguments` at all — the parameter environment carries the
+    // function's `arguments` object binding, so the declaration would
+    // collide with it however the body is written. The check below walks
+    // intervening environments for the name, which catches a parameter
+    // itself named `arguments`; this one catches the environment the
+    // initializers run in whether or not any parameter bears the name.
+    // Arrows are exempt (their parameter environment is unmarked: no
+    // `arguments` object), as are body evals, whose environment is the
+    // variable environment or a body/lexical child of it, not the
+    // parameter one.
+    if (direct_eval && !strict_eval && target->is_parameter_scope()) {
+        const bool declares_arguments =
+            std::find(program.var_names.begin(), program.var_names.end(), "arguments") !=
+                program.var_names.end() ||
+            std::any_of(program.functions.begin(), program.functions.end(),
+                        [](const auto* decl) { return decl->fn->name == "arguments"; });
+        if (declares_arguments) {
+            js_throw_error(JsErrorKind::SyntaxError, "Identifier 'arguments' has already been declared");
+        }
+    }
     if (eval_mode && !strict_eval) {
         for (JsEnvironment* s = target.get(); s && s != var_target.get(); s = s->parent_raw()) {
             for (const auto& name : program.var_names) {
@@ -1501,6 +1524,11 @@ JsInterpreter::EnvPtr JsInterpreter::prepare_function_env(const FunctionNode& no
     EnvPtr param_env = env;
     if (node.has_parameter_expressions) {
         param_env = acquire_env(env, /*is_var_scope=*/false, node.is_strict, node.params.size());
+        // An ordinary function's parameter environment carries its
+        // `arguments` object binding in the standard's model, which is
+        // what EvalDeclarationInstantiation consults (Phase 1694); an
+        // arrow's carries no such binding and stays unmarked.
+        if (!node.is_arrow) param_env->mark_parameter_scope();
     }
     {
         EnvScope param_scope(param_env != env ? param_env : nullptr);

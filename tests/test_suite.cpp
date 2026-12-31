@@ -81,6 +81,8 @@ static inline std::shared_ptr<litebird::LayoutBox> unwrap_root_for_test(const st
 #include "litebird/dom/ShadowRoot.hpp"
 #include "litebird/dom/CustomElementRegistry.hpp"
 #include "litebird/js/DomBindings.hpp"
+#include "litebird/js/ServiceWorker.hpp"
+#include "litebird/js/CacheStorage.hpp"
 #include "litebird/dom/IntersectionObserver.hpp"
 #include "litebird/dom/ResizeObserver.hpp"
 #include "litebird/dom/History.hpp"

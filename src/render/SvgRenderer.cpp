@@ -2234,6 +2234,23 @@ struct SvgCascadeResult {
     SvgTextSpacing spacing;
 };
 
+// Defined beside the geometry helpers further down the file: the coordinate
+// system an `<svg>`'s children draw in, which is what their percentages
+// resolve against. Phase 1700 needs it here, at the cascade, so that a
+// nested `<svg>`'s own viewport is the basis inside it.
+void svg_viewport_of(const std::shared_ptr<Element>& svg, float& width, float& height);
+
+// The percentage basis a stroke length is resolved against: the viewport the
+// element draws in, and its normalised diagonal `sqrt(w^2 + h^2) / sqrt(2)`
+// (SVG 2 §7.10, Phase 1521's rule). The cascade is built for the root
+// viewport; a nested `<svg>` that establishes a viewport makes its own
+// (Phase 1700), and this is what carries it to the element being resolved.
+struct SvgViewportBasis {
+    float width{0.0f};
+    float height{0.0f};
+    float diagonal{0.0f};
+};
+
 class SvgFontCascade {
 public:
     SvgFontCascade(const std::shared_ptr<Element>& root, float viewport_w, float viewport_h) {
@@ -2246,8 +2263,9 @@ public:
         m_resolver.set_device_viewport(viewport_w, viewport_h);
         // The percentage basis of the stroke lengths (Phase 1521): the
         // normalised viewport diagonal, as the painter computes ref_size.
-        // The cascade is built for the root viewport, so a nested <svg>'s
-        // own diagonal is not known here (finding 1521).
+        // This is the outermost `<svg>`'s basis; an element inside a nested
+        // `<svg>` takes that viewport's own (**Phase 1700**, `basis_for`).
+        m_root = root;
         m_viewport_w = viewport_w;
         m_viewport_h = viewport_h;
         m_diagonal = std::hypot(viewport_w, viewport_h) / 1.41421356f;
@@ -2488,6 +2506,36 @@ private:
         return context;
     }
 
+    // The viewport `el` draws in. The outermost `<svg>` keeps the basis the
+    // cascade was built with — for an inline `<svg>` in a page that is the
+    // document's viewport, which is what Phase 1521 measured and what the
+    // root diagonal has always been here. An element inside a nested
+    // `<svg>` takes that viewport instead: its `width`/`height` (percentages
+    // against the enclosing viewport) or its `viewBox`, as
+    // `svg_viewport_of` resolves them, and the normalised diagonal of that.
+    // Cached per `<svg>`: the walk is per element, and the same nested
+    // viewport holds for every child of it.
+    SvgViewportBasis basis_for(const std::shared_ptr<Element>& el) const {
+        SvgViewportBasis root_basis;
+        root_basis.width = m_viewport_w;
+        root_basis.height = m_viewport_h;
+        root_basis.diagonal = m_diagonal;
+        if (!el) return root_basis;
+        std::shared_ptr<Element> nearest;
+        for (std::shared_ptr<Node> node = el->parent(); node; node = node->parent()) {
+            auto ancestor = std::dynamic_pointer_cast<Element>(node);
+            if (!ancestor) continue;
+            if (to_lower_ascii(ancestor->tag_name()) == "svg") { nearest = std::move(ancestor); break; }
+        }
+        if (!nearest || nearest == m_root) return root_basis;
+        const auto cached = m_basis_cache.find(nearest.get());
+        if (cached != m_basis_cache.end()) return cached->second;
+        SvgViewportBasis basis;
+        svg_viewport_of(nearest, basis.width, basis.height);
+        basis.diagonal = std::hypot(basis.width, basis.height) / 1.41421356f;
+        return m_basis_cache.emplace(nearest.get(), basis).first->second;
+    }
+
     void resolve_paints(const std::shared_ptr<Element>& el, ComputedStyle& style,
                         const ComputedStyle* parent) const {
         normalize_paint_variables(style, parent);
@@ -2548,6 +2596,16 @@ private:
         // deep dumps time out (measured: 221.8s locally at 200k against
         // 6.1s before this phase; finding 1521). The scan runs only when a
         // value actually names sibling-index()/sibling-count().
+        // The viewport this element's percentage stroke lengths resolve
+        // against: the nested `<svg>`'s own, or the root's (Phase 1700).
+        // Asked for only when a percentage is actually resolved: a plain
+        // number, px length or keyword is the common case, and a walk to the
+        // nearest `<svg>` per element is not free on a deep tree.
+        std::optional<SvgViewportBasis> basis_holder;
+        const auto basis = [&]() -> const SvgViewportBasis& {
+            if (!basis_holder) basis_holder = basis_for(el);
+            return *basis_holder;
+        };
         std::optional<CalcContext> geometry_math;
         bool geometry_siblings = false;
         const auto geometry_context = [&](const std::string& value) -> CalcContext& {
@@ -2555,7 +2613,7 @@ private:
                 geometry_math = CalcContext{};
                 geometry_math->em = style.font_size;
                 geometry_math->rem = m_resolver.length_value("1rem", 16.0f);
-                geometry_math->percent_basis = m_diagonal;
+                geometry_math->percent_basis = basis().diagonal;
             }
             if (!geometry_siblings) {
                 const std::string lower = to_lower_ascii(value);
@@ -2598,9 +2656,9 @@ private:
                 if (svg_spacing_number(trimmed, number, unit) && (unit.empty() || unit == "px"))
                     resolved = static_cast<float>(number);
                 else if (svg_spacing_number(trimmed, number, unit) && unit == "%")
-                    resolved = static_cast<float>(number * m_diagonal / 100.0);
+                    resolved = static_cast<float>(number * basis().diagonal / 100.0);
                 else
-                    resolved = svg_geometry_length_value(value, geometry_context(value), m_viewport_w, m_viewport_h);
+                    resolved = svg_geometry_length_value(value, geometry_context(value), basis().width, basis().height);
             }
             if (!resolved || (std::string_view(property) == "stroke-width" && *resolved < 0.0f))
                 resolved = inherited_px;
@@ -2615,10 +2673,10 @@ private:
             const std::string value = paint_value("stroke-dasharray", el, style, inherited, inherited);
             std::string computed;
             std::vector<float> dash;
-            if (!svg_dasharray_resolve(value, geometry_context(value), m_viewport_w, m_viewport_h, computed, dash)) {
+            if (!svg_dasharray_resolve(value, geometry_context(value), basis().width, basis().height, computed, dash)) {
                 computed.clear();
                 dash.clear();
-                if (!svg_dasharray_resolve(inherited, geometry_context(inherited), m_viewport_w, m_viewport_h,
+                if (!svg_dasharray_resolve(inherited, geometry_context(inherited), basis().width, basis().height,
                                            computed, dash)) {
                     computed = "none";
                     dash.clear();
@@ -3013,6 +3071,9 @@ private:
     std::vector<std::string> m_paint_layers;
     std::vector<std::string> m_spacing_layers;
     float m_viewport_w{0.0f}, m_viewport_h{0.0f}, m_diagonal{0.0f};
+    std::shared_ptr<Element> m_root;
+    // A nested `<svg>`'s percentage basis, per `<svg>` (Phase 1700).
+    mutable std::unordered_map<const Element*, SvgViewportBasis> m_basis_cache;
     std::shared_ptr<Element> m_top;
     std::shared_ptr<ComputedStyle> m_top_style;
     SvgTextSpacing m_top_spacing;

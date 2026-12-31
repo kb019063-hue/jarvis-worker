@@ -496,7 +496,8 @@ def lacking(claim: dict) -> str:
                 "claim is one line and is not read (`gh pr create --body \"...\"` leaves them as they are). Write "
                 f"the lines into a file, a line each, and `gh api -X PATCH \"{REPO}/pulls/{claim['number']}\" -F body=@FILE` mends it, with no push")
     return (f": among its first 16 lines there is no line {' and none '.join(lacks)}. "
-            f"`gh api -X PATCH \"{REPO}/pulls/{claim['number']}\" -F body=@FILE` mends it, with no push")
+            f"`gh api -X PATCH \"{REPO}/pulls/{claim['number']}\" -F body=@FILE` mends it, with no push"
+            ". Run `python3 tools/ci/ghsanity.py --check FILE` on that file before posting it: a body carrying a backslash before a letter u has twice made GitHub answer a read of the very pull request or board thread that carried it with JSON no client can parse, which is #1670 seen from the writing side (29 December 2026).")
 
 
 def claims_nothing(name: str) -> bool:
@@ -3956,9 +3957,9 @@ def self_test() -> int:
          [lacking(claim_of({"number": 517, "title": "WIP: a change", "files": [], "body": body})) for body in (
              "Task: a row\nFiles: `src/a.cpp`\nPhase and finding: 517\n", "Task: a row\nPhase and finding: the next one\n", "Words.\n")],
          ["", ": among its first 16 lines there is no line `Files:` and none `Phase and finding: 517`. "
-              "`gh api -X PATCH \"repos/{owner}/{repo}/pulls/517\" -F body=@FILE` mends it, with no push",
+              "`gh api -X PATCH \"repos/{owner}/{repo}/pulls/517\" -F body=@FILE` mends it, with no push. Run `python3 tools/ci/ghsanity.py --check FILE` on that file before posting it: a body carrying a backslash before a letter u has twice made GitHub answer a read of the very pull request or board thread that carried it with JSON no client can parse, which is #1670 seen from the writing side (29 December 2026).",
           ": among its first 16 lines there is no line `Task:` and none `Files:` and none `Phase and finding: 517`. "
-          "`gh api -X PATCH \"repos/{owner}/{repo}/pulls/517\" -F body=@FILE` mends it, with no push"]),
+          "`gh api -X PATCH \"repos/{owner}/{repo}/pulls/517\" -F body=@FILE` mends it, with no push. Run `python3 tools/ci/ghsanity.py --check FILE` on that file before posting it: a body carrying a backslash before a letter u has twice made GitHub answer a read of the very pull request or board thread that carried it with JSON no client can parse, which is #1670 seen from the writing side (29 December 2026)."]),
         ("the third line is read by its first words: `Phase and finding: Phase 686, finding 686` is #686's claim (3 December), "
          "and ends the list of its files; another number in it is no claim, on #686 or on another",
          [(c["has_claim_lines"], c["phase"], c["finding"], sorted(c["files"])) for c in (

@@ -15,8 +15,15 @@ width 0, in a 300px grid, as Chromium measures it here; `justify-self` takes the
 ([phase](../phases/1713-a-grid-item-under-a-non-stretch-alignment-is-as-wide-as-its-content.md),
 [finding](../findings/1713-the-grid-sized-an-auto-item-to-its-track.md)).
 
-**Still open:** the block axis, where an item under `align-items: center` is as tall as its
-content for the same reason, and the engine stretches it to the row.
+**Done in Phase 1751**
+([phase](../phases/1751-a-grid-item-under-a-non-stretch-alignment-is-as-tall-as-its-content.md),
+[finding](../findings/1751-align-self-baseline-was-stretched-to-the-row.md)):
+the block axis measured -- `center`/`start`/`end` items were already as
+tall as their content and are now held to the page by the suite -- and
+`align-self: baseline`, the one alignment that did stretch items to
+their row, now shares the row's baseline.
+
+That was the last of the task.
 
 ## Files
 

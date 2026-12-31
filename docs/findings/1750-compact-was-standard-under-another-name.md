@@ -60,3 +60,15 @@ v22.22.3 on the same script, line for line:
   left the digit string one longer than the integer has places and the length
   subtraction wrapped. Chromium answers `10`. The same line is now in the suite
   together with the compact form of it.
+
+## What a fuzz of the rest of the range found
+
+3,300 lines, 400 values spread over the exponent range and the eight formatters
+of the phase, run through `./build/litebird --run-script` and Node v22.22.3:
+all but five agree, and the five are two defects of `main`'s, neither of them in
+the compact path. `style: "percent"` scales by 100 as a `double`, so `1e308` is
+`∞%` where the browser writes the digits (the same line without any notation is
+`inf%` too). And French's plural rule puts a whole million at 10^18 in `many`
+where the browser puts it in `one`, which `Intl.PluralRules` answers on its own
+and the French long form above 10^14 shows as `billions` against `billion`.
+Both are in `docs/tasks/1311-the-rest-of-intl.md`.

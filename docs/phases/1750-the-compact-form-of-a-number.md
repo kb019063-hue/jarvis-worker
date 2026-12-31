@@ -131,6 +131,14 @@ is `1,1 millier`.
   and a value that CLDR would write differently under `few`, `two` or `zero`
   cannot arise for a compact number in these two locales, and no case of the
   page finds one; `Intl.PluralRules` carries the full set (Phase 1391).
+- **Two leftovers a fuzz of 3,300 lines found, both outside this task's code
+  path**: `style: "percent"` multiplies by 100 as a `double`, so `1e308` is
+  `∞%` where Chromium writes its 309 digits (this is main's, and the same line
+  is wrong without the compact notation); and French's plural category for a
+  whole million at 10^18 is `many` in this engine and `one` in Chromium
+  (`Intl.PluralRules` says so without any formatter), which is the `billions`
+  against `billion` at the end of a French long compact form above 10^14. Both
+  are named in `docs/tasks/1311-the-rest-of-intl.md`.
 - **`{useGrouping: true}` now resolves `"always"`**, which is what Chromium
   reports, where Phase 1311 resolved `"auto"`. The default is unchanged, and no
   existing suite line read it.

@@ -105,6 +105,14 @@ the component options — `weekday`, `era`, `year`, `month`, `day`, `hour`,
   `fr` and `fr-FR` landed in [phase 1628](../phases/1628-intl-relativetimeformat-fr.md),
   including French patterns, narrow signs, spacing and plural operands. `ja`
   and `supportedLocalesOf` remain open.
+- **A number at the ends of the range**, found by Phase 1750's fuzz of the
+  compact formatters and outside their path: `style: "percent"` scales by 100 as
+  a `double`, so `1e308` is `∞%` where Chromium 158 writes its 309 digits, and
+  `5e-324` loses the browser's last digit; and `Intl.PluralRules`'s French rule
+  puts a whole million at 10^18 in `many` where Chromium puts it in `one`, which
+  a French `compactDisplay: "long"` form above 10^14 shows as `billions` against
+  `billion` ([phase 1750](../phases/1750-the-compact-form-of-a-number.md),
+  [finding 1750](../findings/1750-compact-was-standard-under-another-name.md)).
 - **`Number.prototype.toLocaleString`, `BigInt.prototype.toLocaleString`,
   `Date.prototype.toLocale{,Date,Time}String`, and `Array` / `%TypedArray%`
   `toLocaleString` 2-arg forwarding** — done in

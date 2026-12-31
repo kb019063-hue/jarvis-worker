@@ -5,7 +5,13 @@ row below was read whole and probed against the engine on `9401931`
 (`build/litebird --run-script` pages and scripts of my own, plus one
 `--render-png` pixel count). The strike rule is `AGENTS.md` point 4,
 enforced by `struck_only` in `tools/ci/check_pr.py`; #1590, #1619, #1643,
-#1702, #1705 and #1732 are its earlier uses. #1643's four rows (1448, 1530,
+#1702, #1705 and #1732 are its earlier uses.
+
+**Done in #1743** (no phase, no finding: a document-only pull request): the
+four rows struck in `AGENTS.md` with phase links only (see the Note), and
+this file's own row struck with them. Measured 31 December 2026 on
+`9401931`; every probe in the table answers as its phases left it.
+ #1643's four rows (1448, 1530,
 1183, AggregateError) remain untouched here: Junco's revert `3cd387b4`
 carried their strikes out with the failed lot, and re-landing them is his
 split's.
@@ -17,7 +23,8 @@ split's.
 | A form's state, its validity and its data | Phases 945, 992, 1020, 1336, 1436 and 1478 | probe: a required empty control is `valueMissing` and `checkValidity()` false; `1e-324` against `min`/`step` `1e-323` is both `stepMismatch` and `rangeUnderflow` (Phase 1478's Decimal judging, Chromium's answer); `FormData` off a form reads its named control; `reset()` restores `defaultValue`; `validationMessage` answers Chromium's sentence. The lane's ledger is empty at 4,389 graded answers, and the file's later growth phases (sanitisers 992, `datalist` 1020, file input and the firing `formdata` event 1336, the messages 1436, Decimal flags 1478) each measured and closed the then-open list |
 | When a DOM call throws, and with what | Phase 969 | probe: `removeChild` of a missing node is a `NotFoundError` DOMException, code 8; a bad selector a `SyntaxError`, code 12; `createElement("")` an `InvalidCharacterError`, code 5; `appendChild` of an ancestor a `HierarchyRequestError`, code 3 — name, DOMException-ness and legacy code all as the lane grades them — while `insertBefore(node, null)` appends and `getElementsByTagName('')` answers an empty list. 4,426 graded answers, 0 disagreements; its still-open items each need a platform the two references do not both have |
 
-**Still open:** the strikes themselves, in this pull request.
+**Still open:** nothing of this task. The four struck rows wait for the
+landing session's move to `docs/tasks-done.md`, as every struck row does.
 
 ## Files
 
@@ -41,3 +48,4 @@ phase links only: `AGENTS.md` weighed 82,217 of its 84,000 bytes without the
 waiting rows on 31 December 2026, so this bundle was kept to four short
 rows. Every constructed strike passes `struck_only` against `main`'s
 checker before it is committed.
+Struck in #1743 on that shape.

@@ -47,3 +47,14 @@ Invalid fill rules, the error realm, shared-prototype/receiver semantics,
 current-path argument conversion, other Path2D APIs and other retained-object
 operations remain open. The lifetime flag here guards only explicit-Path2D
 hit-testing; it is not a general canvas context-loss implementation.
+
+All 1,455 engine suites passed in eleven serial stretches with
+`LITEBIRD_SUITE_SHARD=K/11` for K = 0 through 10 and
+`LITEBIRD_SUITE_CUTS=service_workers_update_their_scripts,both_contexts_set_text_align_baseline,websocket_handshake_security_and_secure_transport,inner_html_of_an_xml_document_is_xml,deep_nesting_never_exhausts_the_native_stack,dom_trees_of_any_depth_can_be_walked_and_released,html_parser_void_element_with_a_slash_closes_nothing_else,svg_real_world_paths_arcs_gradients_use_clip_and_guards,text_codecs_are_installed_in_a_worker_scope,module_worker_static_graph_loading_and_refusal`,
+plus 114 `build/cross_origin_test` checks. Render, HTML, JS, DOM, URL, XML
+and WPT conformance, tree and XML differentials, media/WebGL (25/25 and
+539/539 demux), and serial `make -j1 fuzz` passed. WPT reports 20,315/20,837
+with no unlisted failures. The focused suite passed under address and
+undefined-behavior sanitizers with `make -j1 asan-suite
+'CXX=g++ --param=ggc-min-expand=5 --param=ggc-min-heapsize=16384'
+SUITE=tests/suites/1762-discarded-path2d-hit-test.cpp`.

@@ -157,7 +157,7 @@ The finite comparison, exact table/source hashes and limitations are saved
 in the blocker task. No production fix or verification substitution; no
 further escalation/full default rerun. All jobs stopped, isolated group removed.
 
-Own sanitizer and exclusive fuzz are also pending.
+The own-sanitizer attempt and exclusive-fuzz status are recorded in the resumed-verification section below.
 
 ## Added-work cost
 
@@ -259,12 +259,20 @@ this replacement snapshot (`origin/main=63c47ebac` at the check); earlier
 failure against a different fetched main's rules remains historical evidence,
 not a rules edit made here. The branch has not merged main in this step and
 is not declared current/ready from a moving ref's check. The original full-run
-worker blocker remains open. The pushed PR's own sanitizer check is now
-building through `make -j1 asan-suite SUITE=tests/suites/1638-element-internals-shadow-root.cpp`
-(log `/tmp/bramble1638-own-asan-suite.log`). It has progressed through the DOM
-bindings into network compilation, single-threaded with healthy available
-memory; **no completed sanitizer result is claimed yet**. Full local
-asan/deep/asan-unit are not run. Exclusive fuzz remains pending.
+worker blocker remains open. The pushed PR's own sanitizer command
+`make -j1 asan-suite SUITE=tests/suites/1638-element-internals-shadow-root.cpp`
+successfully built the sanitizer CLI, then was **interrupted for sandbox
+health while compiling the combined unit translation unit**, before any
+selected sanitizer suite ran. Even the wrapper's `-O0 -g0` unit compile
+reached 3,832,252 KiB compiler RSS with only 87 MiB MemAvailable. Stopping its
+whole process group restored about 3.7 GiB available; no OOM event occurred.
+This is neither an assertion failure nor a sanitizer pass. The separate
+[approved-wrapper build blocker](../tasks/1638-own-sanitizer-suite-build-exhausts-sandbox-headroom.md)
+records exact flags, evidence and completion boundary. No repeated near-limit
+compile, manual unit workaround, full local asan/deep/asan-unit, or build-policy
+change. The normal corpus passes do not replace this pending sanitizer suite.
+Exclusive fuzz is running alone using the already completed sanitizer CLI;
+its result is not yet claimed.
 
 Generated corpus logs/statuses and fresh browser output are under
 `build/bramble1638-focused/`; build/native logs are `/tmp/bramble1638-focused-*`.

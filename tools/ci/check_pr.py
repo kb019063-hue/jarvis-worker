@@ -699,11 +699,11 @@ def recent_comments(hours: float) -> list[dict]:
     since = (datetime.now(timezone.utc) - timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
     found: list[dict] = []
     for page in (1, 2, 3):
-        answer = gh("api", f"{REPO}/issues/comments?since={since}&sort=created&direction=desc&per_page=100&page={page}",
-                    check=False)
         try:
-            comments = ghjson.loads(answer)
-        except ValueError:
+            # read(), not gh+loads: when a stored comment holds the shape that makes GitHub's own
+            # JSON invalid, gh cannot deliver the page at all and the repair never sees a byte.
+            comments = ghjson.read(f"{REPO}/issues/comments?since={since}&sort=created&direction=desc&per_page=100&page={page}")
+        except (RuntimeError, ValueError, json.JSONDecodeError):
             return found
         if not isinstance(comments, list):
             return found
@@ -773,8 +773,8 @@ def comments_on(number: int) -> list[dict]:
     did."""
     def page(at: int):
         try:
-            return ghjson.loads(gh("api", f"{REPO}/issues/{number}/comments?per_page=100&page={at}", check=False))
-        except ValueError:
+            return ghjson.read(f"{REPO}/issues/{number}/comments?per_page=100&page={at}")
+        except (RuntimeError, ValueError, json.JSONDecodeError):
             return None
     return all_pages(page)
 

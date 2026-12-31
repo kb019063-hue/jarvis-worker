@@ -3312,10 +3312,71 @@ bool normalize_count_list(const std::string& text, std::string& out);
 bool normalize_keyword_list(const std::string& text, std::string& out,
                             std::initializer_list<const char*> options);
 
+// Declared further down, beside the CSS escape reader and the declaration-list
+// parser; the `content` grammar below is where they are first used.
+void append_utf8(std::string& out, unsigned code);
+std::string css_quote_string(const std::string& text);
+
+// The contents of a CSS string or `url()` token with its escapes decoded
+// (CSS Syntax 3 §4.3.6): `\ ` is a space, `\HHHHHH` a code point, and a
+// backslash before a newline is a line continuation. A trailing backslash is
+// not an escape, and the value keeps its former answer.
+bool decode_css_escapes(const std::string& text, std::string& out) {
+    out.clear();
+    const auto is_hex = [](char h) {
+        return (h >= '0' && h <= '9') || (h >= 'a' && h <= 'f') || (h >= 'A' && h <= 'F');
+    };
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        const char c = text[i];
+        if (c != '\\') { out += c; continue; }
+        if (i + 1 == text.size()) return false;
+        const char next = text[i + 1];
+        if (next == '\n' || next == '\f') { ++i; continue; }
+        if (next == '\r') { ++i; if (i + 1 < text.size() && text[i + 1] == '\n') ++i; continue; }
+        if (!is_hex(next)) { out += next; ++i; continue; }
+        unsigned code = 0;
+        std::size_t digits = 0;
+        for (std::size_t k = i + 1; k < text.size() && digits < 6 && is_hex(text[k]); ++k, ++digits) {
+            const char h = text[k];
+            code = code * 16 + static_cast<unsigned>(h <= '9' ? h - '0' : (h <= 'F' ? h - 'A' + 10 : h - 'a' + 10));
+        }
+        i += digits;
+        if (i + 1 < text.size() && is_ascii_space(text[i + 1])) {
+            ++i;
+            if (text[i] == '\r' && i + 1 < text.size() && text[i + 1] == '\n') ++i;
+        }
+        if (code == 0 || code > 0x10FFFF || (code >= 0xD800 && code <= 0xDFFF)) code = 0xFFFD;
+        append_utf8(out, code);
+    }
+    return true;
+}
+
+// The address a `url()` computes to, as Chromium 158 writes it: the URL
+// parser's own serialization with the bytes a URL may not carry
+// percent-encoded — a space, `"`, `<`, `>`, backtick, `{`, `}` and every byte
+// of a non-ASCII sequence. An existing `%XX` is left alone, and the other
+// characters a URL may hold (a parenthesis, say) are kept as they are.
+std::string encode_url_unsafe(const std::string& href) {
+    static const char kHex[] = "0123456789ABCDEF";
+    std::string out;
+    for (const unsigned char c : href) {
+        if (!(c == ' ' || c == '"' || c == '<' || c == '>' || c == '`' || c == '{' || c == '}' || c >= 0x80)) {
+            out += static_cast<char>(c);
+            continue;
+        }
+        out += '%';
+        out += kHex[c >> 4];
+        out += kHex[c & 0x0F];
+    }
+    return out;
+}
+
 // Resolve adjacent string/attr runs around counters, quotes and plain URLs.
 // Relative URLs are not resolved against the current document base: that base
 // may have changed since the declaration was parsed. Slash alternatives,
-// unknown tokens, escaped URLs and unsupported attr() retain their old value.
+// unknown tokens and unsupported attr() retain their old value; a `url()`'s
+// escapes are decoded and an absolute address is written with the bytes a URL
+// may not carry percent-encoded, as Chromium does (Phase 1760).
 bool computed_content_mixed(const Element& element, const std::string& value, std::string& out) {
     std::string result, strings;
     bool separator = false;
@@ -3345,7 +3406,12 @@ bool computed_content_mixed(const Element& element, const std::string& value, st
             else if (c == ')') {
                 if (!depth) return false;
                 if (--depth == 0) { end = i + 1; return true; }
-            } else if (c == '\\') return false; // escaped identifiers are not this grammar
+            } else if (c == '\\') {
+                // An escaped character belongs to the token and is neither a
+                // delimiter nor the end of the function (`url(a\ b.png)`).
+                if (i + 1 >= value.size()) return false;
+                ++i;
+            }
         }
         return false;
     };
@@ -3379,18 +3445,41 @@ bool computed_content_mixed(const Element& element, const std::string& value, st
                                         (argument.front() == '\'' || argument.front() == '"') &&
                                         argument.back() == argument.front();
                     const std::string inner = quoted ? argument.substr(1, argument.size() - 2) : argument;
-                    // Escaped/non-ASCII/whitespace-bearing URL syntax needs a
-                    // CSS URL-token parser, not the document URL parser.
-                    for (unsigned char c : inner) {
-                        if (c <= 0x20 || c >= 0x7f || c == '\\' || c == '\'' || c == '"' ||
-                            (!quoted && (c == '(' || c == ')'))) return false;
+                    // A url-token that is not quoted cannot hold a space, a quote
+                    // or a parenthesis *unless it is escaped* (CSS Syntax 3
+                    // §4.3.6): `url(a\ b.png)` is a URL with a space in it.
+                    if (!quoted) {
+                        for (std::size_t i = 0; i < inner.size(); ++i) {
+                            const unsigned char c = static_cast<unsigned char>(inner[i]);
+                            if (c == '\\') {
+                                ++i;
+                                const auto is_hex = [](char h) {
+                                    return (h >= '0' && h <= '9') || (h >= 'a' && h <= 'f') || (h >= 'A' && h <= 'F');
+                                };
+                                if (i < inner.size() && is_hex(inner[i])) {
+                                    std::size_t digits = 0;
+                                    while (i < inner.size() && digits < 6 && is_hex(inner[i])) { ++i; ++digits; }
+                                    if (i < inner.size() && is_ascii_space(inner[i])) {
+                                        if (inner[i] == '\r' && i + 1 < inner.size() && inner[i + 1] == '\n') ++i;
+                                    } else {
+                                        --i;
+                                    }
+                                }
+                                continue;
+                            }
+                            if (c <= 0x20 || c == '"' || c == '\'' || c == '(' || c == ')') return false;
+                        }
                     }
-                    // Absolute addresses can be normalized without knowing a
-                    // declaration's original base; a relative address cannot.
+                    std::string text;
+                    if (!decode_css_escapes(inner, text)) return false;
+                    // An absolute address is the URL parser's, which is where the
+                    // percent-encoding comes from; a relative one has no base to
+                    // resolve against and stays its own text (task 972).
                     Url absolute;
-                    if (!inner.empty() && inner.front() != '#' && Url::parse(inner, nullptr, absolute))
-                        url_value = absolute.href();
-                    else url_value = inner;
+                    if (!text.empty() && text.front() != '#' && Url::parse(text, nullptr, absolute))
+                        url_value = encode_url_unsafe(absolute.href());
+                    else
+                        url_value = text;
                 }
             } else {
                 while (at < value.size() && ((value[at] >= 'a' && value[at] <= 'z') || value[at] == '-')) ++at;
@@ -3399,7 +3488,7 @@ bool computed_content_mixed(const Element& element, const std::string& value, st
             }
             if (!flush()) return false;
             const std::string token = value.substr(start, at - start);
-            append(url ? "url(\"" + url_value + "\")" : token);
+            append(url ? "url(" + css_quote_string(url_value) + ")" : token);
             separator = true;
             continue;
         }

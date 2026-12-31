@@ -4386,6 +4386,432 @@
         }
       ],
       "note": "Phase 1399: the layout user-agent sheet now carries the standard hr border; the separate script-facing defaults already answered with it. For gray, the inset painter's dark and light tones are #404040 and #bfbfbf (Phase 512)."
+    },
+    {
+      "name": "canvas_2d_clip_transform_gradient_hole_copy",
+      "title": "Canvas 2D: clip transform gradient hole copy",
+      "html": "<!doctype html><html><head><style>html{background:#fff}body{margin:0}canvas{display:block}</style></head><body>\n<canvas id=\"c\" width=\"200\" height=\"120\"></canvas>\n<script>\nvar ctx = document.getElementById('c').getContext('2d');\nctx.save(); ctx.beginPath(); ctx.rect(10,10,20,20); ctx.clip();\nctx.fillStyle = '#ff0000'; ctx.fillRect(0,0,60,60); ctx.restore();\nctx.save(); ctx.translate(100,10); ctx.scale(2,2);\nctx.fillStyle = '#0000ff'; ctx.fillRect(0,0,10,10); ctx.restore();\nvar g = ctx.createLinearGradient(10,0,18,0);\ng.addColorStop(0,'#000000'); g.addColorStop(0.5,'#000000'); g.addColorStop(0.5,'#ffffff'); g.addColorStop(1,'#ffffff');\nctx.fillStyle = g; ctx.fillRect(10,40,8,10);\nctx.beginPath(); ctx.rect(60,40,20,20); ctx.rect(66,46,8,8); ctx.fillStyle='#008000'; ctx.fill('evenodd');\nctx.fillStyle='#ff00ff'; ctx.fillRect(140,40,30,30); ctx.clearRect(150,50,10,10);\n\n</script></body></html>",
+      "assert": [
+        {
+          "kind": "pixel",
+          "x": 5,
+          "y": 5,
+          "colour": "#ffffff",
+          "describe": "outside the clip rectangle nothing is painted"
+        },
+        {
+          "kind": "pixel",
+          "x": 10,
+          "y": 10,
+          "colour": "#ff0000",
+          "describe": "the clipped fill starts at the clip's top-left"
+        },
+        {
+          "kind": "pixel",
+          "x": 29,
+          "y": 29,
+          "colour": "#ff0000",
+          "describe": "the clipped fill covers the clip's last pixel"
+        },
+        {
+          "kind": "pixel",
+          "x": 30,
+          "y": 30,
+          "colour": "#ffffff",
+          "describe": "past the clip rectangle the fill is cut off"
+        },
+        {
+          "kind": "pixel",
+          "x": 105,
+          "y": 15,
+          "colour": "#0000ff",
+          "describe": "translate(100,10) scale(2,2) puts the 10px square at 100..120"
+        },
+        {
+          "kind": "pixel",
+          "x": 119,
+          "y": 29,
+          "colour": "#0000ff",
+          "describe": "the scaled square's last pixel is at 119/29"
+        },
+        {
+          "kind": "pixel",
+          "x": 121,
+          "y": 15,
+          "colour": "#ffffff",
+          "describe": "the scaled square does not reach 121"
+        },
+        {
+          "kind": "pixel",
+          "x": 11,
+          "y": 44,
+          "colour": "#000000",
+          "describe": "a hard stop at 0.5 of a 10..18 gradient is black at 10..13"
+        },
+        {
+          "kind": "pixel",
+          "x": 15,
+          "y": 44,
+          "colour": "#ffffff",
+          "describe": "and white at 14..17"
+        },
+        {
+          "kind": "pixel",
+          "x": 61,
+          "y": 41,
+          "colour": "#008000",
+          "describe": "an evenodd path fills its outer rectangle"
+        },
+        {
+          "kind": "pixel",
+          "x": 70,
+          "y": 50,
+          "colour": "#ffffff",
+          "describe": "and leaves the hole inside it unpainted"
+        },
+        {
+          "kind": "pixel",
+          "x": 75,
+          "y": 55,
+          "colour": "#008000",
+          "describe": "and fills the rest of the outer rectangle"
+        },
+        {
+          "kind": "pixel",
+          "x": 145,
+          "y": 45,
+          "colour": "#ff00ff",
+          "describe": "a filled rectangle is magenta"
+        },
+        {
+          "kind": "pixel",
+          "x": 155,
+          "y": 55,
+          "colour": "#ffffff",
+          "describe": "clearRect leaves white inside it"
+        },
+        {
+          "kind": "pixel",
+          "x": 165,
+          "y": 45,
+          "colour": "#ff00ff",
+          "describe": "and the rest of the rectangle is still magenta"
+        },
+        {
+          "kind": "pixel",
+          "x": 35,
+          "y": 95,
+          "colour": "#ffffff",
+          "describe": "and nothing outside it"
+        }
+      ],
+      "note": "Phase 1680: ROADMAP row 8 said the pixel oracle measured canvas 2D's clears and not its drawing. Every colour here is computed from the specification -- the painting model of HTML's canvas section, Canvas 2D's state and compositing -- and not recorded from this engine. Restored in Phase 1722: a revert of pull request #1691 restored the tree of 74a938c and took these three pages with it."
+    },
+    {
+      "name": "canvas_2d_stroke_rotate_imagedata_dash_pattern",
+      "title": "Canvas 2D: stroke rotate imagedata dash pattern",
+      "html": "<!doctype html><html><head><style>html{background:#fff}body{margin:0}canvas{display:block}</style></head><body>\n<canvas id=\"c\" width=\"240\" height=\"140\"></canvas>\n<canvas id=\"src\" width=\"8\" height=\"8\" style=\"display:none\"></canvas>\n<script>\nvar ctx = document.getElementById('c').getContext('2d');\nvar s = document.getElementById('src').getContext('2d');\ns.fillStyle = '#0000ff'; s.fillRect(0,0,8,8);\n// 1. strokeRect, lineWidth 2 on integer coordinates: 1px either side, exact\nctx.strokeStyle = '#ff0000'; ctx.lineWidth = 2; ctx.strokeRect(20.5,20.5,40,20);\n// 2. rotation by 90 degrees, exact\nctx.save(); ctx.translate(120,30); ctx.rotate(Math.PI/2); ctx.fillStyle = '#008080'; ctx.fillRect(0,0,20,10); ctx.restore();\n// 3. putImageData exact\nvar img = ctx.createImageData(4,4); for (var i=0;i<img.data.length;i+=4){img.data[i]=255;img.data[i+1]=192;img.data[i+2]=0;img.data[i+3]=255;}\nctx.putImageData(img, 200, 60);\n// 4. drawImage 1:1 of a canvas\nctx.drawImage(document.getElementById('src'), 20, 70);\n// 5. dash pattern on a horizontal line: 4 on, 4 off from x=20\nctx.save(); ctx.strokeStyle = '#8000ff'; ctx.lineWidth = 2; ctx.setLineDash([4,4]); ctx.beginPath(); ctx.moveTo(20,110.5); ctx.lineTo(60,110.5); ctx.stroke(); ctx.restore();\n// 6. nonzero union of two rects\nctx.beginPath(); ctx.rect(100,80,20,20); ctx.rect(110,90,20,20); ctx.fillStyle='#404040'; ctx.fill();\n// 7. pattern\nvar p = ctx.createPattern(document.getElementById('src'), 'repeat'); ctx.fillStyle = p; ctx.fillRect(160,80,8,8);\n</script></body></html>",
+      "assert": [
+        {
+          "kind": "pixel",
+          "x": 20,
+          "y": 30,
+          "colour": "#ff0000",
+          "describe": "a 2px stroke on 20.5 covers x=20"
+        },
+        {
+          "kind": "pixel",
+          "x": 60,
+          "y": 30,
+          "colour": "#ff0000",
+          "describe": "and x=60 on the right edge"
+        },
+        {
+          "kind": "pixel",
+          "x": 40,
+          "y": 20,
+          "colour": "#ff0000",
+          "describe": "and y=20 on the top edge"
+        },
+        {
+          "kind": "pixel",
+          "x": 40,
+          "y": 40,
+          "colour": "#ff0000",
+          "describe": "and y=40 on the bottom edge"
+        },
+        {
+          "kind": "pixel",
+          "x": 40,
+          "y": 30,
+          "colour": "#ffffff",
+          "describe": "the stroke's interior is not painted"
+        },
+        {
+          "kind": "pixel",
+          "x": 111,
+          "y": 31,
+          "colour": "#008080",
+          "describe": "rotate(Math.PI/2) puts the 20x10 rect at x 110..120, y 30..50"
+        },
+        {
+          "kind": "pixel",
+          "x": 119,
+          "y": 49,
+          "colour": "#008080",
+          "describe": "the rotated rect's far corner is x=119, y=49"
+        },
+        {
+          "kind": "pixel",
+          "x": 121,
+          "y": 31,
+          "colour": "#ffffff",
+          "describe": "nothing to the right of x=119 is painted"
+        },
+        {
+          "kind": "pixel",
+          "x": 201,
+          "y": 61,
+          "colour": "#ffc000",
+          "describe": "putImageData writes its pixels unchanged"
+        },
+        {
+          "kind": "pixel",
+          "x": 24,
+          "y": 74,
+          "colour": "#0000ff",
+          "describe": "drawImage copies a canvas 1:1"
+        },
+        {
+          "kind": "pixel",
+          "x": 22,
+          "y": 110,
+          "colour": "#8000ff",
+          "describe": "a 4-on 4-off dash paints x=20..23"
+        },
+        {
+          "kind": "pixel",
+          "x": 26,
+          "y": 110,
+          "colour": "#ffffff",
+          "describe": "and skips x=24..27"
+        },
+        {
+          "kind": "pixel",
+          "x": 105,
+          "y": 85,
+          "colour": "#404040",
+          "describe": "a nonzero union fills the first rectangle"
+        },
+        {
+          "kind": "pixel",
+          "x": 125,
+          "y": 105,
+          "colour": "#404040",
+          "describe": "and the second"
+        },
+        {
+          "kind": "pixel",
+          "x": 162,
+          "y": 82,
+          "colour": "#0000ff",
+          "describe": "a repeated pattern fills the box"
+        }
+      ],
+      "note": "Phase 1680: ROADMAP row 8 said the pixel oracle measured canvas 2D's clears and not its drawing. Every colour here is computed from the specification -- the painting model of HTML's canvas section, Canvas 2D's state and compositing -- and not recorded from this engine. Restored in Phase 1722: a revert of pull request #1691 restored the tree of 74a938c and took these three pages with it."
+    },
+    {
+      "name": "canvas_2d_copy_clears_the_clip",
+      "title": "Canvas 2D: copy clears the clip",
+      "html": "<!doctype html><html><head><style>html{background:#fff}body{margin:0}canvas{display:block}</style></head><body>\n<canvas id=\"c\" width=\"200\" height=\"120\"></canvas>\n<script>\nvar ctx = document.getElementById('c').getContext('2d');\nctx.fillStyle='#ff0000'; ctx.fillRect(0,0,20,20);\nctx.fillStyle='#ff00ff'; ctx.fillRect(60,40,20,20);\nctx.globalCompositeOperation='copy';\nctx.fillStyle='#0000ff'; ctx.fillRect(140,80,20,20);\n</script></body></html>",
+      "assert": [
+        {
+          "kind": "pixel",
+          "x": 5,
+          "y": 5,
+          "colour": "#ffffff",
+          "describe": "'copy' composites the source over the whole clip, so an earlier fill is gone"
+        },
+        {
+          "kind": "pixel",
+          "x": 65,
+          "y": 45,
+          "colour": "#ffffff",
+          "describe": "and so is a second one"
+        },
+        {
+          "kind": "pixel",
+          "x": 145,
+          "y": 85,
+          "colour": "#0000ff",
+          "describe": "the source's own pixels are painted"
+        },
+        {
+          "kind": "pixel",
+          "x": 100,
+          "y": 20,
+          "colour": "#ffffff",
+          "describe": "and the rest of the clip is transparent, which shows the page"
+        },
+        {
+          "kind": "pixel",
+          "x": 160,
+          "y": 99,
+          "colour": "#ffffff",
+          "describe": "just past the source's last pixel, at x=160"
+        },
+        {
+          "kind": "pixel",
+          "x": 141,
+          "y": 81,
+          "colour": "#0000ff",
+          "describe": "and inside its first"
+        }
+      ],
+      "note": "Phase 1680: ROADMAP row 8 said the pixel oracle measured canvas 2D's clears and not its drawing. Every colour here is computed from the specification -- the painting model of HTML's canvas section, Canvas 2D's state and compositing -- and not recorded from this engine. Restored in Phase 1722: a revert of pull request #1691 restored the tree of 74a938c and took these three pages with it."
+    },
+    {
+      "name": "canvas_2d_globalalpha_blends_with_the_backdrop",
+      "title": "Canvas 2D: globalalpha blends with the backdrop",
+      "html": "<!doctype html><html><head><style>html{background:#fff}body{margin:0}canvas{display:block}</style></head><body>\n<canvas id=\"c\" width=\"160\" height=\"60\"></canvas>\n<script>\nvar ctx = document.getElementById('c').getContext('2d');\n// half of black over #808080 is exactly 64 in every channel\nctx.fillStyle = '#808080'; ctx.fillRect(10,10,20,20);\nctx.globalAlpha = 0.5; ctx.fillStyle = '#000000'; ctx.fillRect(10,10,20,20);\n// and half of white over #808080 is 191.5, which is not exact: left out on purpose\n// alpha 0 paints nothing at all\nctx.globalAlpha = 0; ctx.fillStyle = '#ff0000'; ctx.fillRect(50,10,20,20);\nctx.globalAlpha = 1; ctx.fillStyle = '#00ff00'; ctx.fillRect(50,10,20,20);\n// alpha 1 replaces\nctx.fillStyle = '#0000ff'; ctx.fillRect(90,10,20,20);\nctx.fillStyle = '#ffff00'; ctx.fillRect(90,10,20,20);\n// alpha 0.5 of white over black is 127.5: not asserted; alpha 0.5 of #808080 over\n// #808080 is 128 exactly\nctx.fillStyle = '#808080'; ctx.fillRect(130,10,20,20);\nctx.globalAlpha = 0.5; ctx.fillStyle = '#808080'; ctx.fillRect(130,10,20,20);\n</script></body></html>",
+      "assert": [
+        {
+          "kind": "pixel",
+          "x": 12,
+          "y": 12,
+          "colour": "#404040",
+          "describe": "globalAlpha 0.5 of black over #808080 is 64, exactly"
+        },
+        {
+          "kind": "pixel",
+          "x": 28,
+          "y": 28,
+          "colour": "#404040",
+          "describe": "the whole rectangle is that colour"
+        },
+        {
+          "kind": "pixel",
+          "x": 52,
+          "y": 12,
+          "colour": "#00ff00",
+          "describe": "globalAlpha 0 does not paint, so the green fill shows"
+        },
+        {
+          "kind": "pixel",
+          "x": 92,
+          "y": 12,
+          "colour": "#ffff00",
+          "describe": "globalAlpha 1 replaces what was there"
+        },
+        {
+          "kind": "pixel",
+          "x": 132,
+          "y": 12,
+          "colour": "#808080",
+          "describe": "half of #808080 over #808080 is #808080"
+        }
+      ],
+      "note": "Phase 1722: the canvas corpus measured drawing, not blending. These colours are computed from the specification -- Canvas 2D's global alpha and the separable blend modes over a painted backdrop, and WebGL's primitive assembly and scissor box -- and not recorded from this engine."
+    },
+    {
+      "name": "webgl_draws_a_primitive_and_a_scissored_clear",
+      "title": "Canvas 2D: WebGL draws a primitive and a scissored clear",
+      "html": "<!doctype html><html><head><style>html{background:#fff}body{margin:0}canvas{display:block}</style></head><body>\n<canvas id=\"c\" width=\"120\" height=\"80\"></canvas>\n<script>\nvar gl = document.getElementById('c').getContext('webgl');\ngl.clearColor(1,0,0,1); gl.clear(gl.COLOR_BUFFER_BIT);\nvar vs = 'attribute vec2 p; void main(){ gl_Position = vec4(p, 0.0, 1.0); }';\nvar fs = 'void main(){ gl_FragColor = vec4(0.0, 0.0, 1.0, 1.0); }';\nfunction sh(t, src){ var s = gl.createShader(t); gl.shaderSource(s, src); gl.compileShader(s); if(!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; }\nvar pr = gl.createProgram(); gl.attachShader(pr, sh(gl.VERTEX_SHADER, vs)); gl.attachShader(pr, sh(gl.FRAGMENT_SHADER, fs)); gl.linkProgram(pr); gl.useProgram(pr);\nvar buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf);\ngl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 3,-1, -1,3]), gl.STATIC_DRAW);\nvar loc = gl.getAttribLocation(pr, 'p'); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);\ngl.drawArrays(gl.TRIANGLES, 0, 3);\n// scissor coordinates are from the bottom left: 60..80 up is the 0..20 top strip\ngl.enable(gl.SCISSOR_TEST); gl.scissor(10, 60, 20, 20); gl.clearColor(0,1,0,1); gl.clear(gl.COLOR_BUFFER_BIT);\n</script></body></html>",
+      "assert": [
+        {
+          "kind": "pixel",
+          "x": 60,
+          "y": 40,
+          "colour": "#0000ff",
+          "describe": "a triangle covering the clip space paints blue over the red clear"
+        },
+        {
+          "kind": "pixel",
+          "x": 5,
+          "y": 5,
+          "colour": "#0000ff",
+          "describe": "its top-left corner is painted as well"
+        },
+        {
+          "kind": "pixel",
+          "x": 20,
+          "y": 10,
+          "colour": "#00ff00",
+          "describe": "a scissored clear writes green inside scissor(10,60,20,20), which is the top strip"
+        },
+        {
+          "kind": "pixel",
+          "x": 40,
+          "y": 10,
+          "colour": "#0000ff",
+          "describe": "and not to the right of it"
+        },
+        {
+          "kind": "pixel",
+          "x": 20,
+          "y": 30,
+          "colour": "#0000ff",
+          "describe": "and not below it"
+        }
+      ],
+      "note": "Phase 1722: the canvas corpus measured drawing, not blending. These colours are computed from the specification -- Canvas 2D's global alpha and the separable blend modes over a painted backdrop, and WebGL's primitive assembly and scissor box -- and not recorded from this engine."
+    },
+    {
+      "name": "canvas_2d_blend_modes_over_a_painted_backdrop",
+      "title": "Canvas 2D: blend modes over a painted backdrop",
+      "html": "<!doctype html><html><head><style>html{background:#fff}body{margin:0}canvas{display:block}</style></head><body><canvas id=\"c0\" width=\"40\" height=\"40\"></canvas>\n<canvas id=\"c1\" width=\"40\" height=\"40\"></canvas>\n<canvas id=\"c2\" width=\"40\" height=\"40\"></canvas>\n<canvas id=\"c3\" width=\"40\" height=\"40\"></canvas>\n<canvas id=\"c4\" width=\"40\" height=\"40\"></canvas>\n<canvas id=\"c5\" width=\"40\" height=\"40\"></canvas>\n<canvas id=\"c6\" width=\"40\" height=\"40\"></canvas>\n<script>\nvar x0 = document.getElementById('c0').getContext('2d'); x0.fillStyle='#808080'; x0.fillRect(0,0,40,40); x0.globalCompositeOperation='multiply'; x0.fillStyle='#ff0000'; x0.fillRect(0,0,40,40);\nvar x1 = document.getElementById('c1').getContext('2d'); x1.fillStyle='#808080'; x1.fillRect(0,0,40,40); x1.globalCompositeOperation='screen'; x1.fillStyle='#ff0000'; x1.fillRect(0,0,40,40);\nvar x2 = document.getElementById('c2').getContext('2d'); x2.fillStyle='#808080'; x2.fillRect(0,0,40,40); x2.globalCompositeOperation='difference'; x2.fillStyle='#ff0000'; x2.fillRect(0,0,40,40);\nvar x3 = document.getElementById('c3').getContext('2d'); x3.fillStyle='#808080'; x3.fillRect(0,0,40,40); x3.globalCompositeOperation='lighten'; x3.fillStyle='#ff0000'; x3.fillRect(0,0,40,40);\nvar x4 = document.getElementById('c4').getContext('2d'); x4.fillStyle='#808080'; x4.fillRect(0,0,40,40); x4.globalCompositeOperation='exclusion'; x4.fillStyle='#ff0000'; x4.fillRect(0,0,40,40);\nvar x5 = document.getElementById('c5').getContext('2d'); x5.fillStyle='#808080'; x5.fillRect(0,0,40,40); x5.globalCompositeOperation='overlay'; x5.fillStyle='#ff0000'; x5.fillRect(0,0,40,40);\nvar x6 = document.getElementById('c6').getContext('2d'); x6.fillStyle='#808080'; x6.fillRect(0,0,40,40); x6.globalCompositeOperation='source-over'; x6.fillStyle='#ff0000'; x6.fillRect(0,0,40,40);\n</script></body></html>",
+      "assert": [
+        {
+          "kind": "pixel",
+          "x": 20,
+          "y": 20,
+          "colour": "#800000",
+          "describe": "multiply of #ff0000 over a painted #808080 backdrop"
+        },
+        {
+          "kind": "pixel",
+          "x": 20,
+          "y": 60,
+          "colour": "#ff8080",
+          "describe": "screen of #ff0000 over a painted #808080 backdrop"
+        },
+        {
+          "kind": "pixel",
+          "x": 20,
+          "y": 100,
+          "colour": "#7f8080",
+          "describe": "difference of #ff0000 over a painted #808080 backdrop"
+        },
+        {
+          "kind": "pixel",
+          "x": 20,
+          "y": 140,
+          "colour": "#ff8080",
+          "describe": "lighten of #ff0000 over a painted #808080 backdrop"
+        },
+        {
+          "kind": "pixel",
+          "x": 20,
+          "y": 180,
+          "colour": "#7f8080",
+          "describe": "exclusion of #ff0000 over a painted #808080 backdrop"
+        },
+        {
+          "kind": "pixel",
+          "x": 20,
+          "y": 220,
+          "colour": "#ff0101",
+          "describe": "overlay of #ff0000 over a painted #808080 backdrop"
+        },
+        {
+          "kind": "pixel",
+          "x": 20,
+          "y": 260,
+          "colour": "#ff0000",
+          "describe": "source-over of #ff0000 over a painted #808080 backdrop"
+        }
+      ],
+      "note": "Phase 1722: the canvas corpus measured drawing, not blending. These colours are computed from the specification -- Canvas 2D's global alpha and the separable blend modes over a painted backdrop, and WebGL's primitive assembly and scissor box -- and not recorded from this engine."
     }
 ]
 }

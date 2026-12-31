@@ -187,7 +187,7 @@ ARIA defaults; ariaOwnsElements; computed roles/names/tree and platform
 accessibility integration. This getter is root access, not semantic
 accessibility or a new way for arbitrary page code to find closed roots.
 
-## Resumed focused verification (requested, in progress)
+## Resumed focused verification (requested)
 
 After the finite pressure diagnosis, the person selected **Run pending focused
 checks**. Rebuild the unchanged feature tree in the replacement sandbox, rerun
@@ -198,3 +198,68 @@ pushing, never the full sanitizer/deep unit run. Fuzz, if reached, runs alone.
 No full default unit rerun, allocator/timeout workaround, main merge, or ready
 claim is part of this step. The original full-process blocker and recorded
 current-main rules-document drift remain open.
+
+### Fresh normal-build results on `b40ab27c4`
+
+The replacement sandbox's pushed files again matched all 289 remote changed
+paths before HEAD/index restoration. No feature/engine source was edited.
+`make -j2 build/litebird` completes. `make -j1 suite` for this PR's
+`tests/suites/1638-element-internals-shadow-root.cpp` passes (66 snapshots,
+native availability/brand/state/lifetime assertions); the exact 1605 regression
+file `tests/suites/1605-element-internals-aria-string-defaults.cpp` also passes.
+An initial compound invocation named the 1605 file incorrectly and therefore
+exited 2 after the 1638 pass; the corrected 1605 command above exited 0. No
+assertion or suite was weakened. A freshly installed, pinned Chromium
+**158.0.0** independently agrees with the rebuilt engine on all **66/66**
+fixture lines (empty direct diff). This repeats the current-tree agreement,
+not the historical baseline's 55-mended comparison.
+
+Binary SHA256 identifiers:
+
+- CLI: `67b0c1ff1d0c3b5025b95736799311d696f9160cb7bdacc0800397a0c0f30f1c`.
+- Normal suite: `8c92bf45b753fc8344d0d00f330b6b2bc30ffbcf6fc701758946f942a671a41c`.
+
+All following targets ran **one at a time**, using their unmodified defaults,
+no allocator setting, changed floor, new exclusion, or timeout override. Every
+target exits 0. These are independent processes, not a substitute for the
+blocked ordinary whole-unit process:
+
+| target | measured result | seconds |
+| --- | --- | ---: |
+| `make conformance` | 1,973/1,973 tree-construction cases, 62 files | 6.238 |
+| `make js-conformance` | 1,202/1,203; everyday 90/90; zero crashes/timeouts | 16.104 |
+| `make dom-conformance` | 678/678; everyday 68/68; zero crashes/timeouts | 3.173 |
+| `make url-conformance` | 904 parser + 284 setter = 1,188/1,188 | 0.215 |
+| `make xml-conformance` | 1,718/1,718 counted; all 2,585 documents run; 261 canonical forms; zero crashes/timeouts | 4.827 |
+| `make wpt` | 19,863/20,837 subtests in 513 files; 974 failures as listed, zero unlisted failures | 30.584 |
+| `make diff-trees` | four sets of 1,500 pages, zero differences from corrected parse5 | 39.242 |
+| `make diff-xml` | 4,000 documents, zero agreement-rule differences; 3,000/3,000 round trips | 9.196 |
+
+The JS score is **not 100%** and the WPT listed failures remain: process exit 0
+is not a claim that those open features were implemented. Tree comparisons
+are against the existing corrected parse5 8.1.1 (with the documented limits
+on independence); respectively 1,494/1,498/1,495/1,464 also agree with upstream
+parse5. XML differential reports 13 documents where Expat/libxml2 disagree
+(engine with one of them in all 13), and 29 out-of-grammar version documents
+all refused. No disagreement policy changed.
+
+The W3C archive was obtained through the runner's already-documented GitHub
+blob mirror (the publisher is outside the sandbox's allowed network hosts),
+then verified against pinned SHA256
+`f9510b3532926e1b4c2e54855b021e4b8a66ec98a5337dcf4ff07e8a41968deb`
+before `make xml-conformance`. `lxml==6.0.2` was installed only into ignored
+`build/python-deps` for `make diff-xml`. Browser dependencies and parse5 are
+also only under `build/`. No dependency manifest or large artifact is added.
+
+Suite-shape/source-list/whitespace and the default docs-shape check pass in
+this replacement snapshot (`origin/main=63c47ebac` at the check); earlier
+failure against a different fetched main's rules remains historical evidence,
+not a rules edit made here. The branch has not merged main in this step and
+is not declared current/ready from a moving ref's check. The original full-run
+worker blocker remains open. Next: only the pushed PR's own sanitizer suite
+via `make -j1 asan-suite SUITE=tests/suites/1638-element-internals-shadow-root.cpp`;
+full local asan/deep/asan-unit are not run. Exclusive fuzz remains pending.
+
+Generated corpus logs/statuses and fresh browser output are under
+`build/bramble1638-focused/`; build/native logs are `/tmp/bramble1638-focused-*`.
+The table above is durable evidence if those generated files are lost again.

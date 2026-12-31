@@ -223,6 +223,49 @@ LOST and zero wrong. Discarded-document untouched reads and other
 members remain open; native storage, save/restore, `reset`, resize
 and stroke rendering are unchanged.
 
+**Relative font sizes in Phase 1607**
+([phase](../phases/1607-both-contexts-font-relative-units.md),
+[finding](../findings/1607-canvas-font-left-viewport-and-calc-sizes-unresolved.md))
+closes the "viewport units, `ch`/`ex`/`lh`, `calc()` sizes"
+residual Phase 1484 left open: the shorthand now resolves every
+viewport variant against the document window, `ch`/`ex`/`cap`/
+`ic`/`lh` and their root variants against the determinant
+element's (or root's) font — `ex`/`cap` from hinted-bitmap ink
+for connected normal-style fonts, raw outline ink for italic,
+detached and unset/nonexistent determinants — and typed
+`calc()`/`min()`/`max()`/`clamp()` sizes, weights and oblique
+angles with CSS arithmetic and saturation. Detached
+root-relative units read root metrics captured once per
+document (live at the first connected assignment, phantom 16px
+if a detached resolution came first), and the lone-monospace
+detached scaling extends into calc() (lengths and comparisons
+unscaled, pure-percentage results scaled). Weight serialisation
+is quarter-floored as Chromium's. The 281-reading browser trial
+mends 223 with zero LOST and zero wrong. Hinted-`ex`/`cap` ±1px
+at some sizes, the detached-subtree capture corner, unloaded-
+iframe viewports and other members remain open; native storage
+still holds the serialised form, and rendering is unchanged.
+
+**Shadow members in Phase 1665**
+([phase](../phases/1665-both-contexts-shadow-members.md),
+[finding](../findings/1665-canvas-shadows-had-no-js-accessors.md))
+moves `shadowColor`, `shadowBlur`, `shadowOffsetX` and
+`shadowOffsetY` to both branded context prototypes as shared
+accessor pairs: brand checks before conversion, DOMString
+colour conversion with CSS parse and retain-on-unparseable,
+Chromium serialisation (`#rrggbb` opaque, else
+`rgba(r, g, b, a)` with shortest round-trip alpha), and
+unrestricted-double lengths with non-finite retention (blur
+also on negatives) and saturating float narrowing. The legacy
+bridge's own accessors are erased on DOM contexts (kept for
+the standalone renderer), and a discarded document's fields
+reset at discard with no lifetime rejection, like smoothing.
+The 114-reading browser trial mends 73 with zero LOST and zero
+wrong. Blurred-shadow rasterisation still diverges from
+Chromium (pre-existing native painter) and other members
+remain open; native storage, save/restore, `reset`, resize
+and painting are unchanged.
+
 **Path boundaries in Phase 1154**
 ([phase](../phases/1154-both-contexts-bound-paths.md),
 [finding](../findings/1154-path-boundaries-kept-a-captured-context.md))

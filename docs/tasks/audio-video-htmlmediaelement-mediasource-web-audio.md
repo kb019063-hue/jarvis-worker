@@ -87,9 +87,46 @@ a recorded difference bound of one s16 step
 oracle's demux half grows to 223/223, MPEG-TS (#1566) having landed
 between the two pieces.
 
-The MPEG program stream (PS) (#1591's claimed piece), Layer III, the
-low-sampling-frequency extension's tables, and the HTMLMediaElement
-wiring for these containers are still open.
+**#1624** (29 December 2026) grades the transport stream the way the
+other containers are graded — #1566's finding recorded that no oracle
+manifest or `media_check` probe graded it yet: the probe answers a TS
+file's programmes, tracks, PES samples and stamps with the decode
+refused by name, the generator gains the ts family (a hand-built TS
+with every expectation the layout's own arithmetic gives, an
+ffmpeg-muxed TS, and four refusals) in its own manifest
+`tests/conformance/media_demux_ts.json`, and the oracle's demux half
+gains an independent TS parser and grows to 286/286
+([`docs/phases/1624-ts-demux.md`](docs/phases/1624-ts-demux.md),
+[finding 1624](docs/findings/1624-a-crc-that-verified-itself.md)).
+**#1699** (30 December 2026) grades the program stream the same way —
+#1591's finding recorded that no oracle manifest or `media_check`
+probe graded it yet: the probe answers a PS file's packs, system
+bounds, map, tracks and PES samples with the decode refused by name,
+the generator gains the ps family (a hand-built MPEG-2-dialect PS, a
+hand-built MPEG-1-dialect PS, an ffmpeg-muxed PS, and four refusals)
+in its own manifest `tests/conformance/media_demux_ps.json`, and the
+oracle's demux half gains an independent PS parser and grows to
+471/471 ([`docs/phases/1699-ps-demux.md`](docs/phases/1699-ps-demux.md),
+[finding 1699](docs/findings/1699-the-merged-tree-is-not-the-tree.md)).
+One absence is recorded there: #1636's unbounded-PES spanning merged
+in the morning lot and was taken back when the watch reverted that
+lot at midday, so main refuses an unbounded PES again today and the
+oracle records that refusal; the spanning grading joins the manifest
+when #1636 re-lands.
+**#1704** (31 December 2026) lands the low-sampling-frequency
+extension's tables #1567 recorded as their own piece: the Layers
+I/II decoder reads MPEG-2 and MPEG-2.5 headers with the extension's
+bitrate and sample-rate tables and selects Layer II's fifth
+allocation table for every LSF stream, as ISO/IEC 13818-3 and
+FFmpeg's `ff_mpa_l2_select_table` state it — the demux half
+(#1537) had walked those frames for a year while the decode half
+refused them ([`docs/phases/1704-lsf-mpeg-audio-decode.md`](docs/phases/1704-lsf-mpeg-audio-decode.md),
+[finding 1704](docs/findings/1704-the-extension-has-its-own-table.md));
+the mp3 family gains four LSF fixtures (encoded Layer II at
+22.05 kHz mono and 24 kHz stereo, hand-built Layer I at 22.05 kHz
+and MPEG-2.5 Layer II at 11.025 kHz) graded against FFmpeg's own
+decode, and the demux half stands at 565/565. Layer III (in both
+extensions) and the HTMLMediaElement wiring stay open.
 
 ## Files
 

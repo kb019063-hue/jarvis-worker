@@ -1,3 +1,4 @@
+#include "litebird/common/Base64.hpp"
 #include "litebird/common/Color.hpp"
 #include "litebird/common/Geometry.hpp"
 #include "litebird/dom/Document.hpp"

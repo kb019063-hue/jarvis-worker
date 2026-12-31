@@ -690,6 +690,8 @@ was when the last watch ended.
 | | | | |
 | ~~**The `dom/abort` family lists two defects now that it is vendored**~~ **Done in Phases 1688 and 1681** ([phase 1688](docs/phases/1688-a-detached-frames-timeout-does-not-abort.md), [phase 1681](docs/phases/1681-a-composite-signal-is-linked-to-the-signals-that-abort-on-their-own.md)) ([task](docs/tasks/1616-what-the-dom-abort-family-reveals.md)) | | | |
 | | | | |
+| **The `hr-time` family lists three gaps now that it is vendored** ([task](docs/tasks/1715-what-the-hr-time-family-reveals.md)) | | | |
+| | | | |
 | ~~**The reftest copy (tests/wpt-reftests) has no date, so no run says how old it is**~~ **Done in #1563** ([pull request](https://github.com/kb019063-hue/jarvis-worker/pull/1563), no phase: a check in the runner and a document) ([task](docs/tasks/1563-the-reftest-copy-has-no-date.md)) | | | |
 | | | | |
 | **An absolutely positioned box among text: an inline one is never painted, a block one breaks its line** ([task](docs/tasks/873-an-absolutely-positioned-box-among-text.md)) | | | |

@@ -190,6 +190,57 @@ size_t Chunk::disassemble_instruction(std::ostream& os, size_t offset) const {
                << " map_count=" << (int)map_count << "\n";
             return offset + 4 + map_count;
         }
+        case OpCode::OpGetSuper: {
+            uint8_t flags = code[offset + 1];
+            os << " flags=" << (int)flags;
+            if (flags & 2) {
+                uint8_t idx = code[offset + 2];
+                os << " prop=" << (int)idx;
+                os << "\n";
+                return offset + 3;
+            }
+            os << "\n";
+            return offset + 2;
+        }
+        case OpCode::OpInitClassFields: {
+            uint8_t slot = code[offset + 1];
+            os << " this_slot=" << (int)slot << "\n";
+            return offset + 2;
+        }
+        case OpCode::OpSuperSetRef:
+        case OpCode::OpStorePackedSuper:
+        case OpCode::OpClassBuild: {
+            uint8_t flags = code[offset + 1];
+            os << " flags=" << (int)flags << "\n";
+            return offset + 2;
+        }
+        case OpCode::OpSuperCall: {
+            uint8_t b0 = code[offset + 1], b1 = code[offset + 2], b2 = code[offset + 3];
+            uint8_t b3 = code[offset + 4], argc = code[offset + 5];
+            os << " state=(" << (int)b0 << "," << (int)b1 << ") this=(" << (int)b2 << "," << (int)b3
+               << ") argc=" << (int)argc << "\n";
+            return offset + 6;
+        }
+        case OpCode::OpNewPrivateName:
+        case OpCode::OpCheckPrivateBase:
+        case OpCode::OpGetPrivate:
+        case OpCode::OpGetPrivateRef:
+        case OpCode::OpStorePackedPrivate:
+        case OpCode::OpHasPrivate: {
+            uint8_t idx = code[offset + 1];
+            os << " name_idx=" << (int)idx << "\n";
+            return offset + 2;
+        }
+        case OpCode::OpSetPrivate:
+        case OpCode::OpClassDefineMethod:
+        case OpCode::OpClassAddInstanceField:
+        case OpCode::OpClassSetName:
+        case OpCode::OpClassDefineStaticField: {
+            uint8_t flags = code[offset + 1];
+            uint8_t idx = code[offset + 2];
+            os << " flags=" << (int)flags << " const=" << (int)idx << "\n";
+            return offset + 3;
+        }
         default:
             os << "\n";
             return offset + 1;

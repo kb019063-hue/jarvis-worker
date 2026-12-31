@@ -9184,26 +9184,35 @@ std::vector<RawDeclaration> parse_declarations(const std::string& text, bool che
             current += c;
             current += text[++i];
         } else if (c == '(') {
-            open.push_back('(');
-            if (current_ends_with_url()) ++url_depth;
+            // Inside an unquoted url( token a `(` is text, not a nest: the
+            // first `)` closes the token, braces and brackets inside it
+            // included (`--x: url(a(b); width: 40px` keeps its width in
+            // Chromium 158, Phase 1721).
+            if (url_depth == 0) {
+                open.push_back('(');
+                if (current_ends_with_url()) ++url_depth;
+            }
             current += c;
         } else if (c == ')') {
             if (!open.empty() && open.back() == '(') open.pop_back();
             else if (shield) unmatched = true;
             if (url_depth > 0) --url_depth;
             current += c;
-        } else if (shield && c == '[') {
+        } else if (shield && c == '[' && url_depth == 0) {
             open.push_back('[');
             current += c;
-        } else if (shield && c == ']') {
+        } else if (shield && c == ']' && url_depth == 0) {
             if (!open.empty() && open.back() == '[') open.pop_back();
             else unmatched = true;
             current += c;
-        } else if (shield && c == '{') {
+        } else if (shield && c == '{' && url_depth == 0) {
             open.push_back('{');
             current += c;
         } else if (shield && c == '}') {
-            if (!open.empty() && open.back() == '{') {
+            if (url_depth > 0) {
+                // A brace inside an unquoted url( token is its text.
+                current += c;
+            } else if (!open.empty() && open.back() == '{') {
                 // The `{` block's own closer: part of the value.
                 open.pop_back();
                 current += c;
@@ -10216,14 +10225,20 @@ void parse_rules(const std::string& css, std::size_t& at, std::vector<SheetRuleP
                 body += c;
                 body += css[at++];
             } else if (c == '{') {
-                open.push_back('{');
+                // Inside an unquoted url( token a `{` is text, not a nest:
+                // pushing it here ran the block on into the next rules
+                // (`--x: url(a{b)` in one rule unmade the rules after it,
+                // Phase 1721).
+                if (url_depth == 0) open.push_back('{');
                 body += c;
             } else if (c == '(') {
-                open.push_back('(');
-                if (body_ends_with_url()) ++url_depth;
+                if (url_depth == 0) {
+                    open.push_back('(');
+                    if (body_ends_with_url()) ++url_depth;
+                }
                 body += c;
             } else if (c == '[') {
-                open.push_back('[');
+                if (url_depth == 0) open.push_back('[');
                 body += c;
             } else if (c == ')') {
                 if (!open.empty() && open.back() == '(') open.pop_back();
@@ -10233,6 +10248,11 @@ void parse_rules(const std::string& css, std::size_t& at, std::vector<SheetRuleP
                 if (!open.empty() && open.back() == '[') open.pop_back();
                 body += c;
             } else if (c == '}') {
+                if (url_depth > 0) {
+                    // A brace inside an unquoted url( token is its text.
+                    body += c;
+                    continue;
+                }
                 // Only a `{` on top may close; a `}` under an open `(`
                 // or `[` is a token of what is being read, not the end.
                 if (!open.empty() && open.back() == '{') {
@@ -16402,6 +16422,7 @@ double measure_generated(const GeneratedFont& font, const std::string& text) {
     return FontRenderer::instance().measure_text(text, static_cast<float>(font.size), font.weight, font.family,
                                                  font.italic, font.kerning, 5, true, false, font.ligature_flags,
                                                  FontRenderer::kDfltScriptTag,
+                                                 /*script_context_danda=*/0u,
                                                  /*letter_spacing=*/0.0f, /*word_spacing=*/0.0f,
                                                  font.caps_flags, font.lang);
 }

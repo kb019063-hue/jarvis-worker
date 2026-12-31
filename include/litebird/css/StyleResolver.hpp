@@ -221,6 +221,10 @@ enum class FlexWrap : uint8_t {
 };
 
 enum class JustifyContent : uint8_t {
+    // `normal` is its own value, apart from `start`/`flex-start`: in a
+    // grid, normal stretches auto tracks and start does not (Align 3
+    // §10), while flex layout reads normal as flex-start.
+    Normal,
     FlexStart,
     FlexEnd,
     Center,
@@ -587,6 +591,9 @@ enum class TextDecorationThickness : uint8_t { Auto, FromFont, Length, FontRelat
 /// `right` select a side only in vertical writing modes; in horizontal text they
 /// mean `auto`, and are accepted and not stored.
 enum class UnderlinePosition : uint8_t { Auto, FromFont, Under };
+
+/// CSS Text Decoration 4 §2.4's `text-decoration-skip-ink`.
+enum class SkipInk { Auto, None, All };
 
 /// `text-underline-offset` (CSS Text Decoration 4 §3.3): `auto`, a length, or a
 /// percentage of the element's own 1em. `FontRelative` keeps the factor (`20%`
@@ -1062,6 +1069,10 @@ struct ComputedStyle {
     /// Inherited (CSS Text Decoration 4 §3.1, §3.3), but not part of the
     /// `text-decoration` shorthand, so the shorthand never resets them.
     UnderlinePosition text_underline_position{UnderlinePosition::Auto};
+    /// `text-decoration-skip-ink` (CSS Text Decoration 4 §2.4), inherited:
+    /// `auto` skips the ink a glyph crosses, `none` draws through it, `all`
+    /// skips whether or not a glyph crosses.
+    SkipInk text_decoration_skip_ink{SkipInk::Auto};
     UnderlineOffset text_underline_offset_kind{UnderlineOffset::Auto};
     float text_underline_offset{0.0f};
     Direction direction{Direction::Ltr};
@@ -1122,6 +1133,7 @@ struct ComputedStyle {
                text_decoration_thickness_kind == o.text_decoration_thickness_kind &&
                text_decoration_thickness == o.text_decoration_thickness &&
                text_underline_position == o.text_underline_position &&
+               text_decoration_skip_ink == o.text_decoration_skip_ink &&
                text_underline_offset_kind == o.text_underline_offset_kind &&
                text_underline_offset == o.text_underline_offset;
     }
@@ -1301,7 +1313,7 @@ struct ComputedStyle {
     // Flexbox properties
     FlexDirection flex_direction{FlexDirection::Row};
     FlexWrap flex_wrap{FlexWrap::NoWrap};
-    JustifyContent justify_content{JustifyContent::FlexStart};
+    JustifyContent justify_content{JustifyContent::Normal};
     AlignItems align_items{AlignItems::Stretch};
     AlignContent align_content{AlignContent::Stretch};
     AlignSelf align_self{AlignSelf::Auto};

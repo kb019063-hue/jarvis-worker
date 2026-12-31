@@ -297,15 +297,64 @@ bool locale_supported(const std::string& tag) {
     return false;
 }
 
-/// §9.2.2 `LookupMatcher`, bounded: an exact tag, then the language's default
-/// pattern, then `en-US`.
+/// The tags this engine answers a requested locale with, and the pattern data
+/// each one is formatted from. A bare language is a tag of its own -- Node
+/// answers `new Intl.NumberFormat('en').resolvedOptions().locale` as `en`, not
+/// `en-US` -- and its patterns are the language's default region's.
+struct AvailableLocale {
+    const char* tag;
+    const char* data;
+};
+
+/// The tag without its extensions: `fr-CA-u-nu-latn` asks about `fr-CA`.
+std::string base_tag(const std::string& tag) {
+    for (const char* marker : {"-u-", "-x-", "-t-"}) {
+        const std::size_t at = tag.find(marker);
+        if (at != std::string::npos) return tag.substr(0, at);
+    }
+    return tag;
+}
+
+constexpr AvailableLocale kAvailableLocales[] = {
+    {"en", "en-US"}, {"en-US", "en-US"}, {"en-GB", "en-GB"},
+    {"fr", "fr-FR"}, {"fr-FR", "fr-FR"},
+    // `fr-CA` is a tag Node answers as itself; the patterns it is formatted
+    // from here are `fr-FR`'s, which is the one thing this set does not carry
+    // for it (the number grouping differs in ICU's Canadian data).
+    {"fr-CA", "fr-FR"},
+    {"de", "de-DE"}, {"de-DE", "de-DE"},
+};
+
+const char* locale_data_name(const std::string& tag) {
+    for (const AvailableLocale& available : kAvailableLocales) {
+        if (tag == available.tag) return available.data;
+    }
+    return "en-US";
+}
+
+bool locale_available(const std::string& tag) {
+    for (const AvailableLocale& available : kAvailableLocales) {
+        if (tag == available.tag) return true;
+    }
+    return false;
+}
+
+/// §9.2.3 `BestAvailableLocale`: the requested tag if it is one this engine
+/// answers, then the same tag with subtags cut from the right until one is,
+/// then `en-US`. Phase 1677: before it, `resolve_locale` substituted a
+/// language's default region *before* looking for a shorter tag, so `en` came
+/// back as `en-US`, `de` as `de-DE` and `en-ZZ` as `en-US` -- three answers
+/// Chromium gives as `en`, `de` and `en`. `fr-CA` is the one it still cannot
+/// answer as Node does, because the patterns it would be formatted from are
+/// `fr-FR`'s: it truncates to `fr`.
 std::string resolve_locale(const std::vector<std::string>& requested) {
     for (const std::string& tag : requested) {
-        if (locale_supported(tag)) return tag;
-        const std::string language = tag.substr(0, tag.find('-'));
-        if (language == "en") return "en-US";
-        if (language == "fr") return "fr-FR";
-        if (language == "de") return "de-DE";
+        std::string candidate = base_tag(tag);
+        while (!candidate.empty()) {
+            if (locale_available(candidate)) return candidate;
+            const std::size_t dash = candidate.rfind('-');
+            candidate = dash == std::string::npos ? std::string() : candidate.substr(0, dash);
+        }
     }
     return "en-US";
 }
@@ -1737,22 +1786,18 @@ std::vector<std::string> canonical_list_locales(const JsValue& locales) {
 }
 
 std::string resolve_list_locale(const std::vector<std::string>& requested) {
-    for (const std::string& tag : requested) {
-        const std::string base = strip_locale_extensions(tag);
-        if (locale_supported(base)) return base;
-        const std::string language = base.substr(0, base.find('-'));
-        if (language == "en") return "en-US";
-        if (language == "fr") return "fr-FR";
-        if (language == "de") return "de-DE";
-    }
-    return "en-US";
+    // One resolver for every `Intl` object since phase 1677; the list and
+    // display-name data is keyed by the language's default region, so the
+    // index below reads `locale_data_name`.
+    return resolve_locale(requested);
 }
 
 int list_locale_index(const std::string& locale) {
-    if (locale == "en-US") return 0;
-    if (locale == "en-GB") return 1;
-    if (locale == "fr-FR") return 2;
-    if (locale == "de-DE") return 3;
+    const std::string data = locale_data_name(locale);
+    if (data == "en-US") return 0;
+    if (data == "en-GB") return 1;
+    if (data == "fr-FR") return 2;
+    if (data == "de-DE") return 3;
     return 0;
 }
 
@@ -2180,8 +2225,20 @@ JsValue construct_plural_rules(Args args, JsObject* fallback) {
     apply_plural_options(args.size() > 1 ? args[1] : JsValue::make_undefined(), state);
     const std::string resolved = resolve_locale(requested);
     // ICU answers the language for a locale a page named (`en` for `en-US`),
-    // and keeps the whole tag for the default locale a page did not.
-    state.locale = asked && !requested.empty() ? resolved.substr(0, resolved.find('-')) : resolved;
+    // and keeps the whole tag for the default locale a page did not. Phase
+    // 1677: the fallback is `en-US` too, so the question is whether *any*
+    // requested tag named a language the engine carries, not whether the
+    // answer is `en-US` -- `new Intl.PluralRules('zz')` is `en-US` and
+    // `new Intl.PluralRules('en-us')` is `en`.
+    bool named_a_language = false;
+    for (const std::string& tag : requested) {
+        const std::string language = base_tag(tag).substr(0, base_tag(tag).find('-'));
+        if (language == "en" || language == "fr" || language == "de") {
+            named_a_language = true;
+            break;
+        }
+    }
+    state.locale = asked && named_a_language ? resolved.substr(0, resolved.find('-')) : resolved;
 
     JsObject* cell = Heap::default_heap().allocate_object();
     cell->prototype = prototype ? prototype : JsIntrinsics::get().object_proto;
@@ -2276,7 +2333,10 @@ std::string collator_locale_for(const std::vector<std::string>& requested) {
         if (language != "en" && language != "fr" && language != "de") continue;
         // Node v22.22.3 answers `en-US` for that tag and the bare language for
         // the other three, and drops a region it does not carry.
-        std::string resolved = base == "en-US" ? "en-US" : language;
+        // Node keeps the two tags its collation carries whole and answers the
+        // bare language for the rest: `en-US` and `fr-CA` are those two
+        // (phase 1677 measured `fr-CA`, which used to come back as `fr`).
+        std::string resolved = (base == "en-US" || base == "fr-CA") ? base : language;
         const std::string kept = collator_kept_extension(tag);
         if (!kept.empty()) resolved += "-u-" + kept;
         return resolved;

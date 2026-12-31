@@ -52,6 +52,12 @@ the component options — `weekday`, `era`, `year`, `month`, `day`, `hour`,
   language's default, and the Unicode extension keywords (`-u-nu-…`,
   `-u-ca-…`) that this phase carries as text. A fifth locale's pattern is a
   measurement against the reference, not a table entry.
+- **A requested locale is answered as it was asked** — since
+  [phase 1677](../phases/1677-a-requested-locale-is-answered-as-it-was-asked.md)
+  one `BestAvailableLocale` over the tags the engine carries serves every
+  `Intl` object, so `en` is `en` and `en-ZZ` is `en` where both used to be
+  `en-US`; `fr-CA` is answered as itself and formatted from `fr-FR`'s data,
+  which is the one tag whose patterns are still missing.
 - **`Intl.Segmenter`**'s `sentence` granularity (`grapheme` is phase 1442's,
   `word` is phase 1551's — with Han, Hiragana and Hangul left as possible-word
   boundaries, since the dictionary that joins them is data the engine does not

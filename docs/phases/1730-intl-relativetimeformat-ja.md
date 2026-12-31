@@ -4,6 +4,20 @@ ROADMAP.md row 10 (Unicode / `Intl`);
 [task: the rest of `Intl`](../tasks/1311-the-rest-of-intl.md);
 [finding 1730](../findings/1730-japanese-relative-time-had-no-words.md).
 
+## This pull request does not touch ROADMAP.md
+
+Row 10 is one line, and every `Intl` phase adds its sentence to it: #1677 (in
+the same lot, the `BestAvailableLocale` work) adds one beside where this
+one would go, so a pull request that edits the row conflicts in the lot with
+the members before it — `plan` measured `CONFLICT #1730 ... ROADMAP.md` after
+#1728 at 06:41 UTC on 31 December 2026. #1681 mended the same kind of
+collision the same way (its sentence gone rather than rebased, the row named
+in its phase). So this pull request leaves `ROADMAP.md` as `main` has it:
+row 10 is named here and in the task file, and the sentence phase 1682 had
+added to it (#1682's own `ROADMAP.md` hunk) is not re-applied. `main`'s row
+10 still says `ja` is open; the task file, the phase and the finding carry
+the change.
+
 ## What was wrong
 
 `Intl.RelativeTimeFormat` accepted `en`, `en-US`, `en-GB`, `de`, `de-DE`,

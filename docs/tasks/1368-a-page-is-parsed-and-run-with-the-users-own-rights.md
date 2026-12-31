@@ -15,7 +15,7 @@ renderer sandbox (Linux seccomp at minimum)" open. (Read on 23 December 2026, at
    for the corpora this repository has (`strace -f -c`), as a table: which calls
    come from the network, the fonts, the disk, the threads.
 
-   Measured, 23 December 2026 (#1662): `python3 tools/inventory/run_inventory.py`
+   Measured, 23 December 2026 (#1662, re-landed as #1723): `python3 tools/inventory/run_inventory.py`
    (`--self-test` has the table's arithmetic) runs the corpora under
    `tools/inventory/libcount.c`, an LD_PRELOAD interposer -- `strace -f -c`
    needs ptrace and the measure has to work unprivileged. 36 pages of

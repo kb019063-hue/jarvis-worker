@@ -668,6 +668,7 @@ was when the last watch ended.
 | | | | |
 | ~~**Eleven rows of "Open tasks" are done, and the table still says open**~~ **Done in #1590** ([task](docs/tasks/1574-eleven-rows-of-open-tasks-are-done.md)) | | | |
 | | | | |
+| ~~**Four rows of "Open tasks" are done: a dispatch, a form, a refusal and an inline background**~~ **Done in #1743** ([task](docs/tasks/1743-four-rows-of-open-tasks-are-done-dispatch-forms-refusals-inline.md)) | | | |
 | ~~**`ARCHITECTURE.md`'s Known gaps contradicts the tree in four clauses**~~ **Done in #1479** ([task](docs/tasks/1443-the-frozen-known-gaps-list-contradicts-the-tree.md)) | | | |
 | | | | |
 | **Two of three defects left; one was taken in Phase 1572** ([task](docs/tasks/1492-what-the-newer-tests-reveal.md)) | | | |
@@ -721,13 +722,13 @@ was when the last watch ended.
 | | | | |
 | **Duplicate declarations keep their first collection index** ([task](docs/tasks/1256-duplicate-declarations-keep-their-first-index.md)) | | | |
 | | | | |
-| **A dispatch, its three phases and its listeners, by three implementations** ([task](docs/tasks/925-a-dispatch-its-phases-and-its-listeners.md)) | | | |
+| ~~**A dispatch, its three phases and its listeners, by three implementations**~~ **Done in Phase 925** ([phase](docs/phases/925-a-dispatch-its-phases-and-its-listeners.md)) ([task](docs/tasks/925-a-dispatch-its-phases-and-its-listeners.md)) | | | |
 | | | | |
-| **A form's state, its validity and its data, by three implementations** ([task](docs/tasks/945-a-forms-state-its-validity-and-its-data.md)) | | | |
+| ~~**A form's state, its validity and its data, by three implementations**~~ **Done in Phases 945, 992, 1020, 1336, 1436 and 1478** ([phase](docs/phases/945-a-forms-state-its-validity-and-its-data.md), [phase](docs/phases/992-the-value-sanitisers-are-asked.md), [phase](docs/phases/1020-a-datalist-has-its-options-and-an-inputs-list-is-its-datalist.md), [phase](docs/phases/1336-a-forms-file-input-formdata-and-validation-are-asked.md), [phase](docs/phases/1436-validationmessage-answers-the-sentence-chromium-writes.md), [phase](docs/phases/1478-form-validity-flags-are-judged-in-decimal.md)) ([task](docs/tasks/945-a-forms-state-its-validity-and-its-data.md)) | | | |
 | | | | |
 | **The accessibility tree does not exist** ([task](docs/tasks/1368-the-accessibility-tree-does-not-exist.md)) | | | |
 | | | | |
-| **When a DOM call throws, and with what, by three implementations** ([task](docs/tasks/969-when-a-dom-call-throws.md)) | | | |
+| ~~**When a DOM call throws, and with what, by three implementations**~~ **Done in Phase 969** ([phase](docs/phases/969-when-a-dom-call-throws.md)) ([task](docs/tasks/969-when-a-dom-call-throws.md)) | | | |
 | | | | |
 | | | | |
 | **A string is not serialised canonically** ([task](docs/tasks/847-a-string-is-not-serialised-canonically.md)) | | | |
@@ -891,7 +892,7 @@ was when the last watch ended.
 | | | | |
 | **Atomic inline placement across wrapped bidi lines still differs from Chromium** ([task](docs/tasks/1446-atomic-inline-placement-across-wrapped-bidi-lines.md)) | | | |
 | | | | |
-| **An inline box's background colour is painted over its line box, and a gradient on it is not painted** ([task](docs/tasks/1106-an-inline-boxs-background-colour-is-painted-over-its-line-box.md)) | | | |
+| ~~**An inline box's background colour is painted over its line box, and a gradient on it is not painted**~~ **Done in Phases 1106, 1153 and 1497** ([phase](docs/phases/1106-a-generated-box-paints-its-background-picture.md), [phase](docs/phases/1153-an-inline-boxs-background-is-its-content-area-and-its-gradient-paints.md), [phase](docs/phases/1497-wrapped-inline-gradient-strip-height.md)) ([task](docs/tasks/1106-an-inline-boxs-background-colour-is-painted-over-its-line-box.md)) | | | |
 | | | | |
 | ~~**A table cell's 1px padding is answered by `getComputedStyle` and not laid out**~~ **Done in Phase 1112** ([phase](docs/phases/1112-table-cell-padding.md), [finding](docs/findings/1112-table-cell-padding.md)) ([task](docs/tasks/990-a-table-cells-1px-padding-is-answered-and-not-laid-out.md)) | | | |
 | | | | |

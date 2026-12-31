@@ -14569,7 +14569,7 @@ std::string computed_value(Realm& realm, const Element& element, const Block& bl
 // double quotes (CSSOM; jsdom 31.0.0 and Chromium 158.0 agree, Phase 963).
 bool takes_url_value(const std::string& name) {
     static const char* const kNames[] = {"background", "background-image", "border-image", "border-image-source",
-                                         "cursor", "list-style", "list-style-image"};
+                                         "cursor", "list-style", "list-style-image", "mask", "mask-image"};
     for (const char* known : kNames) {
         if (name == known) return true;
     }

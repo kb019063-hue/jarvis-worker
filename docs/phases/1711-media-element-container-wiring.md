@@ -23,9 +23,10 @@ a frame sync, the TS sync byte, a pack header — and hands the bytes to
 the landed parser, whose status decides the answer:
 
 - **Ok and decodable** — WAV PCM; an MP4 whose audio tracks are all PCM
-  (`is_pcm()`, no video track); MPEG audio layers I and II; a TS or PS
-  whose audio is MPEG audio and whose PES payload parses as layers I/II
-  — loads metadata: `HAVE_ENOUGH_DATA`, `NETWORK_IDLE`, a finite
+  (`is_pcm()`, no video track); MPEG audio layers I and II and MPEG-1
+  layer III (the decoder #1728 landed); a TS or PS whose audio is MPEG
+  audio and whose PES payload parses as a decodable layer — loads
+  metadata: `HAVE_ENOUGH_DATA`, `NETWORK_IDLE`, a finite
   duration, `buffered` `[0, duration]`, `currentSrc` set, no error.
   The duration is the container's own arithmetic: an MP4's
   `duration_in_timescale` over the track `timescale`; the MP3
@@ -33,13 +34,15 @@ the landed parser, whose status decides the answer:
   track's PES PTS span over the 90 kHz clock.
 - **Ok and refused** — every Ogg codec; every WebM codec; an MP4 audio
   track that is not PCM (named by its `stsd` fourcc); an MP4 video
-  track; MPEG audio layer III; a TS or PS track the stream_type table
-  or the PSM names a refused codec for — answers the resource-selection
-  failure the HTML specification answers for codecs the user agent
-  cannot decode: `MEDIA_ERR_SRC_NOT_SUPPORTED` with the codec's
-  recorded refusal reason, `HAVE_NOTHING`, `NETWORK_NO_SOURCE`, NaN
-  duration, empty `currentSrc` — so `play()` rejects
-  `NotSupportedError` instead of resolving into silence.
+  track; the low-sampling-frequency extension's MPEG audio layer III
+  (MPEG-2/2.5 — MPEG-1 layer III decodes since #1728 and loads); a TS
+  or PS track the stream_type table or the PSM names a refused codec
+  for — answers the resource-selection failure the HTML specification
+  answers for codecs the user agent cannot decode:
+  `MEDIA_ERR_SRC_NOT_SUPPORTED` with the codec's recorded refusal
+  reason, `HAVE_NOTHING`, `NETWORK_NO_SOURCE`, NaN duration, empty
+  `currentSrc` — so `play()` rejects `NotSupportedError` instead of
+  resolving into silence.
 - **Not Ok / no sniffer** — the parser's error, or "unrecognized media
   container", in the same failure shape.
 
@@ -66,25 +69,38 @@ each of the twelve before a case was written: the mp4a entry reads
 
 ## Tests
 
-`tests/conformance/media_webgl_codecs.json` gains twelve `audio_video`
+`tests/conformance/media_webgl_codecs.json` gains thirteen `audio_video`
 cases: one load per container family that decodes (MP4 PCM, MP3 layer
-II, TS MPEG audio at PTS span 1 s, PS MPEG audio likewise), one refusal
-per family with the codec's reason named and asserted (MP4 mp4a, MP4
-avc1, MP3 layer III — whose `play()` also rejects `NotSupportedError` —
-Ogg vorbis, Ogg opus, WebM opus, TS AAC, unrecognized bytes), each
-pinning `readyState`/`networkState`/duration-`NaN`/error code/reason
+II, MPEG-1 layer III — the decoder #1728 landed, the element loads it —
+TS MPEG audio at PTS span 1 s, PS MPEG audio likewise), one refusal per
+family with the codec's reason named and asserted (MP4 mp4a, MP4 avc1,
+the extension's layer III — whose `play()` also rejects
+`NotSupportedError` — Ogg vorbis, Ogg opus, WebM opus, TS AAC,
+unrecognized bytes), each pinning
+`readyState`/`networkState`/duration-`NaN`/error code/reason
 needle/`currentSrc`/`buffered` together.
 
 `tests/suites/1711-media-element-container-wiring.cpp` — one test, the
-same twelve fixtures embedded as hex: the demuxers' own facts the
-wiring leans on (the L3 stream is layer 3, the TS track is 0x03 with
-PTS 0 and 90000), then the element's answers per container through the
-same data URLs, with the WAV path's landed answer pinned unchanged.
+same thirteen fixtures embedded as hex: the demuxers' own facts the
+wiring leans on (the extension's L3 stream is MPEG-2.5 layer 3 at
+11025 Hz, the MPEG-1 L3 stream four 1152-sample frames at 44100 Hz,
+the TS track is 0x03 with PTS 0 and 90000), then the element's
+thirteen answers per container through the same data URLs, with the
+WAV path's landed answer pinned unchanged.
 
 ## Verification
 
-- `make verify-media-webgl-codecs`: **37/37 corpus** (was 25),
-  5/5 negative controls, **demux 455/455**, fuzz crash-free.
-- `make test_suite`: all suites pass in this sandbox.
+- `make verify-media-webgl-codecs`: **38/38 corpus** (25 `audio_video`,
+  was 12), 5/5 negative controls, **demux 548/548** (the merged tree's
+  own fixtures, #1704's and #1728's included), fuzz crash-free.
+- `make suite SUITE=tests/suites/1711-…`: the suite passes in-engine,
+  alone. The whole suites' binary is killed by this sandbox's memory
+  ceiling (rc 137, `Killed`) — the known local ceiling, noted honestly;
+  CI runs every suite and is the arbiter.
 - `tools/ci/check_docs.py --base origin/main`: 0 failures.
-- `tests/suites/1711-…` passes in-engine; `check_suites.py` ok.
+- `check_suites.py`, `check_numbers.py`, `check_srcs.py`: ok.
+- The wiring integrates #1728, which landed while this piece was in
+  review: MPEG-1 layer III loads through the same identity, the
+  extension's layer III refusal is the reason the decoder records,
+  and the corpus gains the MPEG-1-L3-loads case beside the
+  extension-refuses one.

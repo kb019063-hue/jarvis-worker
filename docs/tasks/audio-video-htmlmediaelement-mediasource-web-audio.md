@@ -143,19 +143,19 @@ containers — the wiring named open since #1464: the element's load
 path sniffs every container the row's demuxers parse and answers what
 the engine can honestly answer. Files whose audio decodes (WAV PCM,
 an MP4's PCM tracks, MPEG audio's layers I and II and MPEG-1
-layer III (#1728), a TS or PS audio track whose PES payload is
+layer III (the decoder #1728 landed), a TS or PS audio track whose PES payload is
 layer 1/2) load metadata —
 `HAVE_ENOUGH_DATA`, the container's own duration (the MP4 track's
 `mdhd` arithmetic, the MP3 demuxer's frames-times-samples, the
 TS/PS PES PTS span over the 90 kHz clock), `buffered` and
 `currentSrc` set; files whose codecs stay refused (vorbis, opus,
 flac, the extension's
-Layer III, AAC, avc1, every WebM codec) answer the
+layer III, AAC, avc1, every WebM codec) answer the
 resource-selection failure the specification answers —
 `MEDIA_ERR_SRC_NOT_SUPPORTED` with the codec's recorded refusal
 reason, `HAVE_NOTHING`, NaN duration, `currentSrc` empty — so
 `play()` rejects `NotSupportedError` instead of resolving into
-silence. The corpus's `audio_video` half grows to 24 cases (37/37
+silence. The corpus's `audio_video` half grows to 25 cases (38/38
 with the demux-fixtures arms' families), and `canPlayType`'s answers
 stay with a mended comment
 ([`docs/phases/1711-media-element-container-wiring.md`](docs/phases/1711-media-element-container-wiring.md),

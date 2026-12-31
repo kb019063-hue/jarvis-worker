@@ -5,13 +5,14 @@
 // that sniffs every container the row's demuxers parse (#1464 MP4/Ogg,
 // #1505 WebM, #1537 MP3, #1566 MPEG-TS, #1591 MPEG-PS) and answers what the
 // engine can honestly answer: files whose audio decodes (WAV PCM, an MP4's
-// PCM tracks, MPEG audio's layers I and II) load metadata with the container
-// arithmetic's duration; files whose codecs stay refused (vorbis, opus,
-// Layer III, AAC, avc1) answer the resource-selection failure the HTML
-// specification answers for codecs the user agent cannot decode, with the
-// codec's recorded refusal reason - so play() rejects instead of resolving
-// into silence. The fixtures are the same bytes the audio_video corpus cases
-// carry, embedded as hex: the unit suites read no files.
+// PCM tracks, MPEG audio's layers I and II, MPEG-1 layer III since #1728)
+// load metadata with the container arithmetic's duration; files whose codecs
+// stay refused (vorbis, opus, the extension's layer III, AAC, avc1) answer
+// the resource-selection failure the HTML specification answers for codecs
+// the user agent cannot decode, with the codec's recorded refusal reason -
+// so play() rejects instead of resolving into silence. The fixtures are the
+// same bytes the audio_video corpus cases carry, embedded as hex: the unit
+// suites read no files.
 namespace {
 
 std::vector<uint8_t> unhex_media(const char* hex) {
@@ -103,8 +104,17 @@ static const char kMp3L2[] =
     "00000000000000000000000000000000000000000000000000000000000000000000000000000000"
     ;
 
-// kMp3L3: four hand-built MPEG-1 Layer III frames.
+// kMp3L3: four hand-built MPEG-2.5 Layer III frames (the extension's).
 static const char kMp3L3[] =
+    "ffe310c000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+    "0000ffe310c00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+    "00000000ffe310c0000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+    "000000000000ffe310c000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+    "0000000000000000"
+    ;
+
+// kMp3L3Mpeg1: four hand-built MPEG-1 Layer III frames (the decoder #1728 landed).
+static const char kMp3L3Mpeg1[] =
     "fffb10c000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
     "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
     "00000000fffb10c0000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
@@ -201,16 +211,25 @@ TEST(the_media_element_answers_what_the_demuxed_containers_can_honestly_answer) 
     using namespace litebird;
     TestPage page;
 
-    // The wiring leans on the demuxers' own facts first: the Layer III
-    // fixture really is a layer III stream, the Layer II fixture really is
-    // ten 1152-sample frames, the TS really is one 0x03 audio track with
-    // two PES samples at PTS 0 and 90000.
+    // The wiring leans on the demuxers' own facts first: the extension's
+    // Layer III fixture really is an MPEG-2.5 layer III stream, the MPEG-1
+    // Layer III fixture really is four 1152-sample frames at 44100 Hz, the
+    // Layer II fixture really is ten 1152-sample frames, the TS really is
+    // one 0x03 audio track with two PES samples at PTS 0 and 90000.
     const auto mp3_l3 = unhex_media(kMp3L3);
     {
         const auto f = Mp3Container::parse(mp3_l3.data(), mp3_l3.size());
         assert(f.status == Mp3Container::Status::Ok);
+        assert(f.version_name == "MPEG2.5" && f.layer == 3);
+        assert(f.sample_rate == 11025 && f.frames.size() == 4);
+    }
+    {
+        const auto m1 = unhex_media(kMp3L3Mpeg1);
+        const auto f = Mp3Container::parse(m1.data(), m1.size());
+        assert(f.status == Mp3Container::Status::Ok);
         assert(f.version_name == "MPEG1" && f.layer == 3);
-        assert(f.sample_rate == 44100 && f.frames.size() == 4);
+        assert(f.sample_rate == 44100 && f.frames.size() == 4
+               && f.samples_per_frame == 1152);
     }
     {
         const auto f = Mp3Container::parse(unhex_media(kMp3L2).data(), 1040);
@@ -235,6 +254,7 @@ TEST(the_media_element_answers_what_the_demuxed_containers_can_honestly_answer) 
     const std::string avc1_uri = "data:video/mp4;base64," + base64_encode(unhex_media(kMp4Avc1).data(), 516);
     const std::string l2_uri = "data:audio/mpeg;base64," + base64_encode(unhex_media(kMp3L2).data(), 1040);
     const std::string l3_uri = "data:audio/mpeg;base64," + base64_encode(mp3_l3.data(), mp3_l3.size());
+    const std::string l3_mpeg1_uri = "data:audio/mpeg;base64," + base64_encode(unhex_media(kMp3L3Mpeg1).data(), 416);
     const std::string vorbis_uri = "data:audio/ogg;base64," + base64_encode(unhex_media(kOggVorbis).data(), 85);
     const std::string opus_uri = "data:audio/ogg;base64," + base64_encode(unhex_media(kOggOpus).data(), 75);
     const std::string webm_uri = "data:audio/webm;base64," + base64_encode(unhex_media(kWebmOpus).data(), 124);
@@ -273,7 +293,8 @@ function answer(name, uri, want) {
     js += "answer('mp4 aac', '" + aac_uri + "', {expected: [0, 3, true, 4, true], needle: 'mp4a', currentSrcSet: false, bufferedOne: false});\n";
     js += "answer('mp4 avc1', '" + avc1_uri + "', {expected: [0, 3, true, 4, true], needle: 'avc1', currentSrcSet: false, bufferedOne: false});\n";
     js += "answer('mp3 layer 2', '" + l2_uri + "', {expected: [4, 1, false, null], needle: '', currentSrcSet: true, bufferedOne: true, errorNull: true, duration: 0.2612, tolerance: 0.01});\n";
-    js += "answer('mp3 layer 3', '" + l3_uri + "', {expected: [0, 3, true, 4, true], needle: 'layer III', currentSrcSet: false, bufferedOne: false});\n";
+    js += "answer('mp3 layer 3 mpeg1', '" + l3_mpeg1_uri + "', {expected: [4, 1, false, null], needle: '', currentSrcSet: true, bufferedOne: true, errorNull: true, duration: 0.10449, tolerance: 0.005});\n";
+    js += "answer('mp3 layer 3 extension', '" + l3_uri + "', {expected: [0, 3, true, 4, true], needle: 'layer III', currentSrcSet: false, bufferedOne: false});\n";
     js += "answer('ogg vorbis', '" + vorbis_uri + "', {expected: [0, 3, true, 4, true], needle: 'vorbis', currentSrcSet: false, bufferedOne: false});\n";
     js += "answer('ogg opus', '" + opus_uri + "', {expected: [0, 3, true, 4, true], needle: 'opus', currentSrcSet: false, bufferedOne: false});\n";
     js += "answer('webm opus', '" + webm_uri + "', {expected: [0, 3, true, 4, true], needle: 'opus', currentSrcSet: false, bufferedOne: false});\n";
@@ -295,8 +316,7 @@ return failures.join('\n');
 
     const JsValue result = page.js.eval(js);
     const std::string got = result.to_string();
-    if (!got.empty()) std::cerr << got << "\
-";
+    if (!got.empty()) std::cerr << got << "\n";
     assert(got.empty());
 }
 

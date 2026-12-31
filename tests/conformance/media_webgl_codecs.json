@@ -389,8 +389,8 @@
     {
       "name": "media_element_mp3_layer3_data_uri_refused",
       "domain": "audio_video",
-      "spec": "WHATWG HTML \u00a74.8.11.5 resource-selection failure (MPEG audio layer III stays refused with its recorded reason \u2014 the reason decode_mpeg_audio_layers_1_2 answers \u2014 and play() rejects NotSupportedError because the element has no supported sources). Fixture: four hand-built MPEG-1 Layer III frames (FF FB 10 C0 headers, zero main data), embedded inline",
-      "script": "var a = document.createElement('audio'); a.src = 'data:audio/mpeg;base64,//sQwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD/+xDAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAP/7EMAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA//sQwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='; var msg = a.error && a.error.message || ''; var facts = [a.readyState, a.networkState, Number.isNaN(a.duration), a.error && a.error.code, msg.indexOf('layer III') >= 0, a.currentSrc === '', a.buffered.length === 0]; return a.play().then(function(){ return 'resolved'; }, function(e){ return facts.concat([a.readyState, e.name]); });",
+      "spec": "WHATWG HTML \u00a74.8.11.5 resource-selection failure (the low-sampling-frequency extension's Layer III \u2014 MPEG-2/2.5 \u2014 stays refused with its recorded reason, the reason decode_mpeg_audio_layers_1_2 answers; MPEG-1 layer III decodes since #1728 and loads in the next case; play() rejects NotSupportedError because the element has no supported sources). Fixture: four hand-built MPEG-2.5 Layer III frames (FF E3 10 C0 headers, 8 kbps 11025 Hz mono), embedded inline",
+      "script": "var a = document.createElement('audio'); a.src = 'data:audio/mpeg;base64,/+MQwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAP/jEMAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD/4xDAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA/+MQwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=='; var msg = a.error && a.error.message || ''; var facts = [a.readyState, a.networkState, Number.isNaN(a.duration), a.error && a.error.code, msg.indexOf('layer III') >= 0, a.currentSrc === '', a.buffered.length === 0]; return a.play().then(function(){ return 'resolved'; }, function(e){ return facts.concat([a.readyState, e.name]); });",
       "async": true,
       "expected": [
         0,
@@ -402,6 +402,21 @@
         true,
         0,
         "NotSupportedError"
+      ]
+    },
+    {
+      "name": "media_element_mp3_mpeg1_layer3_data_uri_loads_metadata",
+      "domain": "audio_video",
+      "spec": "WHATWG HTML \u00a74.8.11.5 (MPEG-1 layer III decodes since #1728, so an MPEG-1 Layer III stream loads: the demuxer's frames-times-samples duration, 4 frames \u00d7 1152 / 44100 Hz = 0.10449 s). Fixture: four hand-built MPEG-1 Layer III frames (FF FB 10 C0 headers, 32 kbps 44100 Hz mono), embedded inline",
+      "script": "var a = document.createElement('audio'); a.src = 'data:audio/mpeg;base64,//sQwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD/+xDAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAP/7EMAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA//sQwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='; var fin = typeof a.duration === 'number' && isFinite(a.duration); return [a.readyState, a.networkState, a.error, fin, fin && Math.abs(a.duration - 0.10449) < 0.005, a.currentSrc !== '', a.buffered.length === 1 && a.buffered.end(0) > 0];",
+      "expected": [
+        4,
+        1,
+        null,
+        true,
+        true,
+        true,
+        true
       ]
     },
     {

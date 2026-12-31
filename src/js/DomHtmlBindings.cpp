@@ -180,7 +180,8 @@ void media_slot_set_string(const JsValue& wrapper, const char* name, const std::
 // and answers what the engine can honestly answer for the bytes:
 //
 //   * files whose audio decodes — WAV PCM, an MP4's PCM (`ipcm`/`fpcm`/`twos`
-//     family) tracks, an MPEG audio stream's layers I and II — load metadata:
+//     family) tracks, an MPEG audio stream's layers I and II and MPEG-1
+//     layer III (the decoder #1728 landed) — load metadata:
 //     HAVE_ENOUGH_DATA, a finite duration, `buffered` and `currentSrc` set.
 //   * files whose codecs stay refused — vorbis, opus, flac, Layer III, AAC,
 //     H.264 and the rest — answer the resource-selection failure the HTML
@@ -321,8 +322,12 @@ MediaLoadAnswer media_load_data_media(const uint8_t* data, std::size_t size) {
             refuse("MP3 container error: " + mp3.error);
             return ans;
         }
-        if (mp3.layer == 3) {
-            refuse("MPEG audio layer III is not decoded");
+        // #1728 landed MPEG-1 Layer III's decoder; the low-sampling-
+        // frequency extension's Layer III stays its own piece, and the
+        // refusal is the recorded one.
+        if (mp3.layer == 3 && mp3.version_name != "MPEG1") {
+            refuse("MPEG audio layer III in the low-sampling-frequency "
+                   "extension (MPEG-2/2.5) is not decoded");
             return ans;
         }
         ans.ok = true;
@@ -332,8 +337,9 @@ MediaLoadAnswer media_load_data_media(const uint8_t* data, std::size_t size) {
     if (size >= 2 && data[0] == 0xFF && (data[1] & 0xE0) == 0xE0) {
         Mp3Container::File mp3 = Mp3Container::parse(data, size);
         if (mp3.status == Mp3Container::Status::Ok) {
-            if (mp3.layer == 3) {
-                refuse("MPEG audio layer III is not decoded");
+            if (mp3.layer == 3 && mp3.version_name != "MPEG1") {
+                refuse("MPEG audio layer III in the low-sampling-frequency "
+                       "extension (MPEG-2/2.5) is not decoded");
                 return ans;
             }
             ans.ok = true;
@@ -353,9 +359,12 @@ MediaLoadAnswer media_load_data_media(const uint8_t* data, std::size_t size) {
     auto ts_ps_audio_decodable = [](const uint8_t* payload, std::size_t payload_size,
                                     std::string& why_not) {
         Mp3Container::File mp3 = Mp3Container::parse(payload, payload_size);
-        if (mp3.status == Mp3Container::Status::Ok && mp3.layer >= 1 && mp3.layer <= 2) return true;
+        if (mp3.status == Mp3Container::Status::Ok
+            && ((mp3.layer >= 1 && mp3.layer <= 2)
+                || (mp3.layer == 3 && mp3.version_name == "MPEG1"))) return true;
         if (mp3.status == Mp3Container::Status::Ok && mp3.layer == 3) {
-            why_not = "MPEG audio layer III is not decoded";
+            why_not = "MPEG audio layer III in the low-sampling-frequency "
+                      "extension (MPEG-2/2.5) is not decoded";
         } else {
             why_not = "the MPEG audio layer the PES payload names is not identified";
         }

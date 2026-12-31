@@ -1929,6 +1929,13 @@ void setup_abort_signal(Iface& I) {
         Realm* realm = &r;
         EventLoop::default_loop().set_timeout([realm, signal]() {
             if (!realm->alive) return;
+            // A document the window's tree has let go of runs none of its tasks:
+            // a frame removed from the tree keeps its realm standing and alive
+            // but detached, and the timer its `AbortSignal.timeout()` was given
+            // stops with it, so the signal never aborts (Phase 1688). The whole
+            // of a detached document's task queue is this row's next half; this
+            // is the one timer the `dom/abort` family asks about.
+            if (realm->document && document_is_detached_frame(*realm->document)) return;
             signal_abort(*realm, signal, make_dom_exception(*realm, "TimeoutError", "signal timed out"));
         }, delay > 0 ? static_cast<int>(std::min(delay, 2147483647.0)) : 0);
         return signal;

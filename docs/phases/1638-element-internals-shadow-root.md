@@ -186,3 +186,15 @@ association/values/validity/labels and custom states; reference-valued Internals
 ARIA defaults; ariaOwnsElements; computed roles/names/tree and platform
 accessibility integration. This getter is root access, not semantic
 accessibility or a new way for arbitrary page code to find closed roots.
+
+## Resumed focused verification (requested, in progress)
+
+After the finite pressure diagnosis, the person selected **Run pending focused
+checks**. Rebuild the unchanged feature tree in the replacement sandbox, rerun
+suite 1638 and the 1605 attachment/default-string regression, then execute the
+pending applicable conformance/tree/XML comparisons one at a time. Attempt
+only this PR's sanitizer suite through `make -j1 asan-suite SUITE=...`, after
+pushing, never the full sanitizer/deep unit run. Fuzz, if reached, runs alone.
+No full default unit rerun, allocator/timeout workaround, main merge, or ready
+claim is part of this step. The original full-process blocker and recorded
+current-main rules-document drift remain open.

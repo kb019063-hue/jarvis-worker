@@ -1444,7 +1444,8 @@ uint32_t classify_codepoint_script(uint32_t cp) {
 }
 
 std::vector<uint32_t> itemize_codepoint_scripts(const std::vector<uint32_t>& cps,
-                                                uint32_t script_context = 0u) {
+                                                uint32_t script_context = 0u,
+                                                uint32_t script_context_danda = 0u) {
     const std::size_t n = cps.size();
     std::vector<uint32_t> out(n, kTagLatn);
     if (n == 0) return out;
@@ -1501,12 +1502,32 @@ std::vector<uint32_t> itemize_codepoint_scripts(const std::vector<uint32_t>& cps
             // supported plan at either Dev2 boundary, including mixed runs;
             // otherwise they follow Common. This is not general scx resolution.
             const bool danda = cps[k] == 0x0964u || cps[k] == 0x0965u;
-            // Layout also shapes isolated words: without either boundary,
-            // preserve the legacy danda plan rather than lose an outer Indic
-            // context. Passing paragraph context into word shaping is separate.
+            // Layout shapes words one at a time, so a word can hold a danda with
+            // no strong script on either side inside the word. The browser
+            // shapes the paragraph as one run, where the danda takes the plan
+            // the paragraph's neighbours give it: Devanagari at a Devanagari
+            // edge, the shared neighbour script otherwise, and the default plan
+            // when the paragraph has no strong script at all. The layout
+            // resolves that plan from the paragraph's strong endpoints and
+            // passes it in (`danda_context_plan`); a caller that passes nothing
+            // keeps the legacy no-context plan.
             const bool no_boundary = prev_strong == 0u && next_strong == 0u;
-            out[k] = danda && (prev_strong == kTagDev2 || next_strong == kTagDev2 || no_boundary)
-                ? kTagDev2 : resolved;
+            if (danda) {
+                if (prev_strong == kTagDev2 || next_strong == kTagDev2) {
+                    out[k] = kTagDev2;
+                } else if (no_boundary) {
+                    // No strong script on either side inside the run: the plan
+                    // the caller's context gives it. The layout resolves the
+                    // paragraph's plan and passes it in; a caller that passes
+                    // nothing shapes under the default plan, as the browser's
+                    // own shaping of a context-free run does.
+                    out[k] = script_context_danda != 0u ? script_context_danda : kTagLatn;
+                } else {
+                    out[k] = resolved;
+                }
+            } else {
+                out[k] = resolved;
+            }
         }
         i = j;
     }
@@ -5921,6 +5942,12 @@ inline int cff_subr_bias(uint32_t count) {
 
 } // namespace
 
+uint32_t FontRenderer::danda_context_plan(uint32_t prev_strong, uint32_t next_strong) {
+    if (prev_strong == kTagDev2 || next_strong == kTagDev2) return kTagDev2;
+    if (prev_strong != 0u && prev_strong == next_strong) return prev_strong;
+    return kTagLatn;
+}
+
 bool TrueTypeFont::read_cff_index(uint32_t pos, uint32_t limit, CffIndex& out) const {
     out.count = 0;
     out.offsets.clear();
@@ -8686,6 +8713,7 @@ std::vector<FontRenderer::ShapedGlyph> FontRenderer::shape_text(std::string_view
                                                                 bool pre_reversed, int width_class,
                                                                 uint8_t ligature_flags,
                                                                 uint32_t script_context,
+                                                                uint32_t script_context_danda,
                                                                 float oblique_skew,
                                                                 uint8_t caps_flags,
                                                                 std::string_view language) const {
@@ -8711,7 +8739,7 @@ std::vector<FontRenderer::ShapedGlyph> FontRenderer::shape_text(std::string_view
         std::reverse(cps.begin(), cps.end());
         std::reverse(cp_byte_offsets.begin(), cp_byte_offsets.end());
     }
-    const std::vector<uint32_t> scripts = itemize_codepoint_scripts(cps, script_context);
+    const std::vector<uint32_t> scripts = itemize_codepoint_scripts(cps, script_context, script_context_danda);
 
     struct FaceRun {
         const TrueTypeFont* face{nullptr};
@@ -9088,13 +9116,14 @@ std::vector<FontRenderer::ShapedGlyph> FontRenderer::shape_text(std::string_view
                                                                int width_class,
                                                                uint8_t ligature_flags,
                                                                uint32_t script_context,
+                                                               uint32_t script_context_danda,
                                                                float oblique_skew,
                                                                uint8_t caps_flags,
                                                                std::string_view language) const {
     const int family_id = css_family.empty() ? kDefaultFamily : text_family_id_for(css_family);
     return shape_text(utf8_text, font_size, font_weight, family_id, italic, kerning,
                       visual_rtl, pre_reversed, width_class, ligature_flags, script_context,
-                      oblique_skew, caps_flags, language);
+                      script_context_danda, oblique_skew, caps_flags, language);
 }
 
 float FontRenderer::kerning_px_shaped(const ShapedGlyph& left, const ShapedGlyph& right,
@@ -9196,6 +9225,7 @@ float FontRenderer::measure_text(std::string_view utf8_text, float font_size, in
                                  std::string_view css_family, bool italic, bool kerning,
                                  int width_class, bool visual_rtl, bool pre_reversed,
                                  uint8_t ligature_flags, uint32_t script_context,
+                                 uint32_t script_context_danda,
                                  float letter_spacing, float word_spacing, uint8_t caps_flags,
                                  std::string_view language) {
     if (utf8_text.empty() || font_size <= 0.0f) return 0.0f;
@@ -9206,7 +9236,8 @@ float FontRenderer::measure_text(std::string_view utf8_text, float font_size, in
     MeasureKey key;
     if (cacheable) {
         key = MeasureKey{std::string(utf8_text), font_size, family_id, font_weight,
-                         width_class, script_context, ligature_flags, caps_flags, italic,
+                         width_class, script_context, script_context_danda, ligature_flags,
+                         caps_flags, italic,
                          kerning, visual_rtl, pre_reversed, letter_spacing, word_spacing,
                          std::string(language)};
         const auto found = m_measure_cache.find(key);
@@ -9217,7 +9248,7 @@ float FontRenderer::measure_text(std::string_view utf8_text, float font_size, in
     std::vector<ShapedGlyph> shaped =
         shape_text(utf8_text, font_size, font_weight, family_id, italic, kerning,
                    visual_rtl, pre_reversed, width_class, ligature_flags, script_context,
-                   kSyntheticObliqueSkew, caps_flags, language);
+                   script_context_danda, kSyntheticObliqueSkew, caps_flags, language);
     // CSS adds the spacing of the last character as well; see
     // `apply_char_spacing`. Measured here, drawn by `draw_text` with the same
     // call, so the box is sized for the ink that lands in it.
@@ -9280,6 +9311,7 @@ void FontRenderer::draw_text(
     uint8_t ligature_flags,
     float baseline_offset,
     uint32_t script_context,
+    uint32_t script_context_danda,
     float oblique_skew,
     float letter_spacing,
     float word_spacing,
@@ -9326,7 +9358,7 @@ void FontRenderer::draw_text(
     std::vector<ShapedGlyph> shaped =
         shape_text(utf8_text, font_size, font_weight, family_id, italic, kerning,
                    visual_rtl, pre_reversed, width_class, ligature_flags, script_context,
-                   oblique_skew, caps_flags, language);
+                   script_context_danda, oblique_skew, caps_flags, language);
     // The same words `measure_text` widened, widened the same way: the pen
     // lands where layout said the next glyph goes, not where the face alone
     // would have put it.

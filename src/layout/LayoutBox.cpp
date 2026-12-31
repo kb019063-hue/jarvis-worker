@@ -734,7 +734,8 @@ static void apply_bidi_to_line_impl(LineBox& line, const ComputedStyle& para_sty
                 style.font_size, style.font_weight, style.font_family,
                 style.font_style != FontStyle::Normal, style.kerning_enabled(),
                 style.font_width_class(), true, piece.is_rtl_visual, style.ligature_flags(),
-                piece.script_context, style.letter_spacing_px, style.word_spacing_px,
+                piece.script_context, piece.script_context_danda,
+                style.letter_spacing_px, style.word_spacing_px,
                 style.caps_flags(), style.lang);
         }
         if (keep_fragment_width) {
@@ -919,7 +920,8 @@ static float measure_text_word_for_bidi(const std::string& word,
                                         const SharedComputedStyle& style,
                                         const ComputedStyle& para_style,
                                         bool kerning,
-                                        uint32_t script_context = 0u) {
+                                        uint32_t script_context = 0u,
+                                        uint32_t script_context_danda = 0u) {
     FontRenderer& font_renderer = FontRenderer::instance();
     const ComputedStyle& es = *style;
     const bool italic = es.font_style != FontStyle::Normal;
@@ -928,7 +930,8 @@ static float measure_text_word_for_bidi(const std::string& word,
     const float whole_w = font_renderer.measure_text(word, es.font_size, es.font_weight,
                                                      es.font_family, italic, kerning,
                                                      es.font_width_class(), true, false, ligs,
-                                                     script_context, es.letter_spacing_px,
+                                                     script_context, script_context_danda,
+                                                     es.letter_spacing_px,
                                                      es.word_spacing_px, caps, es.lang);
     bool has_non_ascii = false;
     for (unsigned char c : word) {
@@ -952,6 +955,7 @@ static float measure_text_word_for_bidi(const std::string& word,
     frag.style = style;
     frag.is_text = true;
     frag.script_context = script_context;
+    frag.script_context_danda = script_context_danda;
     frag.rect.width = whole_w;
     probe.fragments.push_back(std::move(frag));
     apply_bidi_to_line_impl(probe, para_style, false);
@@ -4479,7 +4483,7 @@ void LayoutBox::layout_text(float containing_width) {
     // gets and the word spacing a space gets on top of it.
     const float space_advance = font_renderer.measure_text(
         " ", s.font_size, s.font_weight, s.font_family, italic, kerning,
-        s.font_width_class(), true, false, ligs, 0u,
+        s.font_width_class(), true, false, ligs, 0u, /*script_context_danda=*/0u,
         s.letter_spacing_px, s.word_spacing_px, caps);
     float line_h = s.effective_line_height();
 
@@ -4495,7 +4499,7 @@ void LayoutBox::layout_text(float containing_width) {
     while (ss >> word) {
         const float word_w = font_renderer.measure_text(
             word, s.font_size, s.font_weight, s.font_family, italic, kerning,
-            s.font_width_class(), true, false, ligs, 0u,
+            s.font_width_class(), true, false, ligs, 0u, /*script_context_danda=*/0u,
             s.letter_spacing_px, s.word_spacing_px, caps);
         const float space_w = current_line.empty() ? 0.0f : space_advance;
 
@@ -4523,7 +4527,7 @@ void LayoutBox::layout_text(float containing_width) {
         lines.push_back(text);
         max_w = font_renderer.measure_text(
             text, s.font_size, s.font_weight, s.font_family, italic, kerning,
-            s.font_width_class(), true, false, ligs, 0u,
+            s.font_width_class(), true, false, ligs, 0u, /*script_context_danda=*/0u,
             s.letter_spacing_px, s.word_spacing_px, caps);
     }
 
@@ -4554,6 +4558,11 @@ struct InlineItem {
     /// like a word of its own and is no unbroken run.
     bool emergency_breakable{false};
     uint32_t script_context{0};
+    /// The danda context plan of the paragraph around this word (Phase 1650):
+    /// the plan an unbounded danda takes when this word is shaped on its own.
+    /// Resolved from the paragraph's strong script endpoints in step 2a; `0`
+    /// only for items that are not text.
+    uint32_t script_context_danda{0};
     SharedComputedStyle style;
     std::shared_ptr<LayoutBox> source_box;
     // The enclosing inline box whose background this item's (merged) style
@@ -4604,7 +4613,8 @@ static void split_text_at_code_points(std::vector<InlineItem>& out, const Inline
             seen = measured.emplace(piece.text,
                                     measure_text_word_for_bidi(piece.text, piece.style,
                                                                para_style, es.kerning_enabled(),
-                                                               piece.script_context))
+                                                               piece.script_context,
+                                                               piece.script_context_danda))
                        .first;
         }
         piece.width = seen->second;
@@ -4688,7 +4698,8 @@ static void collect_items(
             " ", es.font_size, es.font_weight, es.font_family,
             es.font_style != FontStyle::Normal, kerning, es.font_width_class(),
             true, false, es.ligature_flags(),
-            0u, es.letter_spacing_px, es.word_spacing_px, es.caps_flags());
+            0u, /*script_context_danda=*/0u, es.letter_spacing_px, es.word_spacing_px,
+            es.caps_flags());
         const float line_h = es.effective_line_height();
         const WhiteSpace ws = es.white_space;
         const bool preserve_newlines = (ws == WhiteSpace::Pre || ws == WhiteSpace::PreWrap ||
@@ -5363,10 +5374,16 @@ void LayoutBox::layout_inline_formatting_context(float containing_width,
                     ctx = next_strong[i] != 0u ? next_strong[i] : FontRenderer::kDfltScriptTag;
                 }
                 item.script_context = ctx;
+                // The danda plan of the paragraph around this word: the plan an
+                // unbounded danda takes when the word is shaped on its own,
+                // resolved from the paragraph's strong endpoints on either side
+                // (Phase 1650).
+                item.script_context_danda = FontRenderer::danda_context_plan(prev_strong, next_strong[i]);
                 if (item_strong[i].second != 0u) prev_strong = item_strong[i].second;
                 const ComputedStyle& es = *item.style;
                 item.width = measure_text_word_for_bidi(
-                    item.text, item.style, s, es.kerning_enabled(), item.script_context);
+                    item.text, item.style, s, es.kerning_enabled(), item.script_context,
+                    item.script_context_danda);
             }
         }
     }
@@ -6351,6 +6368,7 @@ void LayoutBox::layout_inline_formatting_context(float containing_width,
             frag.is_space = (item.type == InlineItem::Type::Space);
             frag.preserve_space = item.preserve_space;
             frag.script_context = item.script_context;
+            frag.script_context_danda = item.script_context_danda;
 
             current_line.fragments.push_back(std::move(frag));
             current_line.left_intrusion = line_left;
@@ -7245,7 +7263,8 @@ void LayoutBox::resolve_list_markers(const std::shared_ptr<LayoutBox>& root) {
                 shown, ms.font_size, ms.font_weight, ms.font_family,
                 ms.font_style != FontStyle::Normal, ms.kerning_enabled(),
                 ms.font_width_class(), true, false, ms.ligature_flags(), 0u,
-                ms.letter_spacing_px, ms.word_spacing_px, ms.caps_flags());
+                /*script_context_danda=*/0u, ms.letter_spacing_px, ms.word_spacing_px,
+                ms.caps_flags());
             // The first line box of the principal box: its own, or the first
             // in-flow line of its first block descendants (an `li` whose
             // content is a `<p>` puts the marker on that paragraph's first

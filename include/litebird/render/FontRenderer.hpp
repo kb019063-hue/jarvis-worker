@@ -1041,6 +1041,16 @@ public:
     static constexpr uint32_t kDfltScriptTag =
         (static_cast<uint32_t>('D') << 24) | (static_cast<uint32_t>('F') << 16) |
         (static_cast<uint32_t>('L') << 8) | static_cast<uint32_t>('T');
+    /// The two script plans the danda context contract names (Phase 1650):
+    /// `latn`, the default plan a context-free run answers with, and `dev2`,
+    /// the Devanagari plan a Devanagari edge gives a danda. The tags the
+    /// itemizer's own tables use are the same four-letter OpenType tags.
+    static constexpr uint32_t kTagLatn =
+        (static_cast<uint32_t>('l') << 24) | (static_cast<uint32_t>('a') << 16) |
+        (static_cast<uint32_t>('t') << 8) | static_cast<uint32_t>('n');
+    static constexpr uint32_t kTagDev2 =
+        (static_cast<uint32_t>('d') << 24) | (static_cast<uint32_t>('e') << 16) |
+        (static_cast<uint32_t>('v') << 8) | static_cast<uint32_t>('2');
     static constexpr uint32_t kZzzzScriptTag =
         (static_cast<uint32_t>('Z') << 24) | (static_cast<uint32_t>('z') << 16) |
         (static_cast<uint32_t>('z') << 8) | static_cast<uint32_t>('z');
@@ -1058,6 +1068,16 @@ public:
     /// script tags present in `utf8_text`, or `{0, 0}` when none exist.
     static std::pair<uint32_t, uint32_t> strong_script_endpoints(std::string_view utf8_text);
 
+    /// The script plan a danda (U+0964/U+0965) takes when the shaping run that
+    /// holds it has no strong script on either side of it: the paragraph
+    /// context contract of Phase 1650. Devanagari wins when either neighbouring
+    /// strong script is Devanagari (the browser's own itemization keeps the
+    /// supported Devanagari ScriptExtensions plan at a Devanagari edge);
+    /// otherwise the shared neighbour script answers, and a paragraph with no
+    /// strong script at all answers the default plan. `0` for either argument
+    /// means "no strong script on that side".
+    static uint32_t danda_context_plan(uint32_t prev_strong, uint32_t next_strong);
+
     /// `letter_spacing` and `word_spacing` are the element's CSS Text 3 §3.1
     /// word separations, in px (`normal` is 0). They are part of the answer,
     /// so they are part of the cache key: two boxes that differ only in
@@ -1068,6 +1088,7 @@ public:
                        bool visual_rtl = true, bool pre_reversed = false,
                        uint8_t ligature_flags = TrueTypeFont::kLigNormal,
                        uint32_t script_context = 0u,
+                       uint32_t script_context_danda = 0u,
                        float letter_spacing = 0.0f, float word_spacing = 0.0f,
                        uint8_t caps_flags = TrueTypeFont::kCapsNone,
                        std::string_view language = {});
@@ -1185,6 +1206,7 @@ public:
                                         bool pre_reversed = false, int width_class = 5,
                                         uint8_t ligature_flags = TrueTypeFont::kLigNormal,
                                         uint32_t script_context = 0u,
+                                        uint32_t script_context_danda = 0u,
                                         float oblique_skew = kSyntheticObliqueSkew,
                                         uint8_t caps_flags = TrueTypeFont::kCapsNone,
                                         std::string_view language = {}) const;
@@ -1197,6 +1219,7 @@ public:
                                         bool pre_reversed = false, int width_class = 5,
                                         uint8_t ligature_flags = TrueTypeFont::kLigNormal,
                                         uint32_t script_context = 0u,
+                                        uint32_t script_context_danda = 0u,
                                         float oblique_skew = kSyntheticObliqueSkew,
                                         uint8_t caps_flags = TrueTypeFont::kCapsNone,
                                         std::string_view language = {}) const;
@@ -1235,6 +1258,7 @@ public:
         uint8_t ligature_flags = TrueTypeFont::kLigNormal,
         float baseline_offset = -1.0f,
         uint32_t script_context = 0u,
+        uint32_t script_context_danda = 0u,
         float oblique_skew = kSyntheticObliqueSkew,
         float letter_spacing = 0.0f,
         float word_spacing = 0.0f,
@@ -1302,6 +1326,11 @@ private:
         float size;
         int family, weight, width_class;
         uint32_t script;
+        /// The danda context plan of the run (Phase 1650): two words of the
+        /// same text and context can measure differently when their paragraph
+        /// neighbours give their danda a different plan, so it is part of the
+        /// key like every other shaping option.
+        uint32_t danda_script;
         uint8_t ligatures;
         uint8_t caps;
         bool italic, kerning, visual_rtl, pre_reversed;
@@ -1317,7 +1346,8 @@ private:
             std::size_t h = std::hash<std::string>{}(key.text);
             const auto mix = [&h](std::size_t v) { h ^= v + 0x9e3779b9u + (h << 6) + (h >> 2); };
             mix(std::hash<float>{}(key.size)); mix(static_cast<uint32_t>(key.family));
-            mix(key.weight); mix(key.width_class); mix(key.script); mix(key.ligatures);
+            mix(key.weight); mix(key.width_class); mix(key.script); mix(key.danda_script);
+            mix(key.ligatures);
             mix(key.caps);
             mix(key.italic); mix(key.kerning); mix(key.visual_rtl); mix(key.pre_reversed);
             mix(std::hash<float>{}(key.letter_spacing)); mix(std::hash<float>{}(key.word_spacing));

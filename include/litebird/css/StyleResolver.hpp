@@ -221,6 +221,10 @@ enum class FlexWrap : uint8_t {
 };
 
 enum class JustifyContent : uint8_t {
+    // `normal` is its own value, apart from `start`/`flex-start`: in a
+    // grid, normal stretches auto tracks and start does not (Align 3
+    // §10), while flex layout reads normal as flex-start.
+    Normal,
     FlexStart,
     FlexEnd,
     Center,
@@ -1301,7 +1305,7 @@ struct ComputedStyle {
     // Flexbox properties
     FlexDirection flex_direction{FlexDirection::Row};
     FlexWrap flex_wrap{FlexWrap::NoWrap};
-    JustifyContent justify_content{JustifyContent::FlexStart};
+    JustifyContent justify_content{JustifyContent::Normal};
     AlignItems align_items{AlignItems::Stretch};
     AlignContent align_content{AlignContent::Stretch};
     AlignSelf align_self{AlignSelf::Auto};

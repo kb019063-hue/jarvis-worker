@@ -6097,7 +6097,8 @@ void StyleResolver::apply_longhand(ComputedStyle& style, std::string prop, const
             return s;
         };
         auto parse_jc = [](const std::string& t, JustifyContent& out) {
-            if (t == "flex-start" || t == "start" || t == "left" || t == "normal") {
+            if (t == "normal") { out = JustifyContent::Normal; return true; }
+            if (t == "flex-start" || t == "start" || t == "left") {
                 out = JustifyContent::FlexStart; return true;
             }
             if (t == "flex-end" || t == "end" || t == "right") {
@@ -6197,7 +6198,7 @@ void StyleResolver::apply_longhand(ComputedStyle& style, std::string prop, const
                     if (second == "safe" || second == "unsafe") ss >> second;
                     parse_jc(second, style.justify_content);
                 } else if (!parse_jc(first, style.justify_content)) {
-                    style.justify_content = JustifyContent::FlexStart;
+                    style.justify_content = JustifyContent::Normal;
                 }
             }
         }

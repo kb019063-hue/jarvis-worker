@@ -669,6 +669,7 @@ was when the last watch ended.
 | ~~**Eleven rows of "Open tasks" are done, and the table still says open**~~ **Done in #1590** ([task](docs/tasks/1574-eleven-rows-of-open-tasks-are-done.md)) | | | |
 | | | | |
 | ~~**Four rows of "Open tasks" are done: a declaration, a walk, a style API and a RegExp**~~ **Done in #1732** ([task](docs/tasks/1732-four-rows-of-open-tasks-are-done.md)) | | | |
+| **Four rows of "Open tasks" are done: a dispatch, a form, a refusal and an inline background** ([task](docs/tasks/1743-four-rows-of-open-tasks-are-done-dispatch-forms-refusals-inline.md)) | | | |
 | ~~**Four further rows of "Open tasks" are done, and the table still says open**~~ **Done in #1702** ([task](docs/tasks/1702-four-further-rows-of-open-tasks-are-done.md)) | | | |
 | | | | |
 | ~~**Seven more rows of "Open tasks" are done, and the table still says open**~~ **Done in #1719** ([task](docs/tasks/1719-seven-more-rows-of-open-tasks-are-done.md)) | | | |

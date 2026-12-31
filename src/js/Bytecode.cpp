@@ -67,11 +67,26 @@ size_t Chunk::disassemble_instruction(std::ostream& os, size_t offset) const {
         case OpCode::OpGetGlobal:
         case OpCode::OpGetGlobalChecked:
         case OpCode::OpSetGlobal:
+        case OpCode::OpInitConstGlobal:
+        case OpCode::OpDeleteGlobal:
         case OpCode::OpGetProperty:
-        case OpCode::OpSetProperty: {
+        case OpCode::OpSetProperty:
+        case OpCode::OpDeleteProperty:
+        case OpCode::OpThrowTypeError: {
             uint8_t const_idx = code[offset + 1];
             os << " '" << terminal_safe(js_output_text(constants[const_idx].to_string()))
                << "' (idx=" << (int)const_idx << ")\n";
+            return offset + 2;
+        }
+        case OpCode::OpSetLiteralSlot: {
+            uint8_t slot = code[offset + 1];
+            uint8_t tag = code[offset + 2];
+            os << " slot=" << (int)slot << " tag=" << (int)tag << "\n";
+            return offset + 3;
+        }
+        case OpCode::OpObjectDefineAccessor: {
+            uint8_t is_setter = code[offset + 1];
+            os << (is_setter ? " set\n" : " get\n");
             return offset + 2;
         }
         case OpCode::OpGetLocal:
@@ -154,6 +169,26 @@ size_t Chunk::disassemble_instruction(std::ostream& os, size_t offset) const {
             uint8_t slot = code[offset + 1];
             os << " from_slot=" << (int)slot << "\n";
             return offset + 2;
+        }
+        case OpCode::OpGetArg: {
+            uint8_t args_slot = code[offset + 1];
+            uint8_t arg_index = code[offset + 2];
+            os << " args_slot=" << (int)args_slot << " index=" << (int)arg_index << "\n";
+            return offset + 3;
+        }
+        case OpCode::OpBuildRest: {
+            uint8_t args_slot = code[offset + 1];
+            uint8_t start_index = code[offset + 2];
+            os << " args_slot=" << (int)args_slot << " start=" << (int)start_index << "\n";
+            return offset + 3;
+        }
+        case OpCode::OpCreateArguments: {
+            uint8_t args_slot = code[offset + 1];
+            uint8_t flags = code[offset + 2];
+            uint8_t map_count = code[offset + 3];
+            os << " args_slot=" << (int)args_slot << " flags=" << (int)flags
+               << " map_count=" << (int)map_count << "\n";
+            return offset + 4 + map_count;
         }
         default:
             os << "\n";

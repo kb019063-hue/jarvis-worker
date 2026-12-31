@@ -43,6 +43,11 @@ each word means). A name that starts with "glob:" is a pattern for many
 subtests of the file (fnmatch, case-sensitive); every subtest it matches has
 to fail, and it has to match one.
 
+The summary also gives pass, total and file counts for each directory below
+the suite root. A directory's counts include its subdirectories, so the rows
+for `dom/nodes`, `domparsing` and `encoding` can be added without overlap.
+`--json` writes the same rows as `directories`.
+
 Usage:
     python3 tools/conformance/run_wpt.py [options]
 
@@ -204,6 +209,34 @@ class FileResult:
     path: str
     subtests: list[Subtest] = field(default_factory=list)
     note: str = ""
+
+
+def directory_totals(results: list[FileResult]) -> list[dict[str, int | str]]:
+    """Pass, total and file counts for every directory containing a test.
+
+    A directory's total includes its subdirectories. Thus ``dom/nodes``,
+    ``domparsing`` and ``encoding`` are disjoint groups that can be added for
+    the known-gaps measurement, while ``encoding`` also includes
+    ``encoding/streams``. The same rows are written to ``--json`` as
+    ``directories``.
+    """
+    counts: dict[str, list[int]] = {}
+    for result in results:
+        parts = result.path.split("/")
+        directories = ["/".join(parts[:i]) for i in range(1, len(parts))]
+        if not directories:
+            directories = ["."]
+        passed = sum(subtest.status == "PASS" for subtest in result.subtests)
+        for directory in directories:
+            row = counts.setdefault(directory, [0, 0, 0])
+            row[0] += passed
+            row[1] += len(result.subtests)
+            row[2] += 1
+    return [
+        {"directory": directory, "passed": counts[directory][0],
+         "total": counts[directory][1], "files": counts[directory][2]}
+        for directory in sorted(counts)
+    ]
 
 
 # The head of MANIFEST.txt: `# <repo> at <sha>:` is the pin (the same line
@@ -610,6 +643,25 @@ def self_test() -> int:
                        and age_in_days("2026-11-14", datetime.date(2026, 11, 14)) == 0
                        and age_in_days("") is None, ""))
 
+        totals = directory_totals([
+            FileResult("dom/nodes/probe.html", [Subtest("pass", "PASS"), Subtest("fail", "FAIL")]),
+            FileResult("domparsing/probe.html", [Subtest("pass", "PASS")]),
+            FileResult("encoding/streams/probe.any.js", [Subtest("pass", "PASS"), Subtest("fail", "FAIL")]),
+        ])
+        by_directory = {row["directory"]: row for row in totals}
+        checks.append(("directory totals include subdirectories",
+                       by_directory["encoding"]["passed"] == 1
+                       and by_directory["encoding"]["total"] == 2
+                       and by_directory["encoding"]["files"] == 1
+                       and by_directory["encoding/streams"]["total"] == 2, ""))
+        checks.append(("directory totals count files and subtests separately",
+                       by_directory["dom"]["files"] == 1
+                       and by_directory["dom/nodes"]["passed"] == 1
+                       and by_directory["dom/nodes"]["total"] == 2, ""))
+        checks.append(("the known-gaps directories are disjoint",
+                       sum(by_directory[name]["passed"] for name in ("dom/nodes", "domparsing", "encoding")) == 3
+                       and sum(by_directory[name]["total"] for name in ("dom/nodes", "domparsing", "encoding")) == 5
+                       and sum(by_directory[name]["files"] for name in ("dom/nodes", "domparsing", "encoding")) == 3, ""))
         # The listing's three states, on a file of its own: a name the run
         # reports is a listed failure, a name it reports and passes is an error,
         # and a name no run reports is a line that clock cannot see. Which lines
@@ -817,12 +869,21 @@ def main() -> int:
     # A line that matches no subtest is a stale line.
     stale = expected.unused(args.filter)
     total = sum(count for _, _, count in rows)
+    directories = directory_totals(results)
 
     if not args.quiet:
         width = max(len(path) for path, _, _ in rows)
         for path, file_pass, count in rows:
             mark = " " if file_pass == count else "*"
             print(f" {mark} {path:<{width}}  {file_pass:>4}/{count:<4}")
+        print()
+
+    if directories:
+        print("WPT directories (each total includes its subdirectories):")
+        width = max(len(row["directory"]) for row in directories)
+        for row in directories:
+            print(f"  {row['directory']:<{width}}  {row['passed']:>4}/{row['total']:<4} "
+                  f"subtests pass in {row['files']} files")
         print()
 
     if args.list_failures:
@@ -868,6 +929,7 @@ def main() -> int:
     if args.json:
         Path(args.json).write_text(json.dumps({
             "passed": passed, "total": total, "files": len(rows),
+            "directories": directories,
             "expected_failures": failed_expected, "unexpected_failures": len(unexpected),
             "expected_failures_by_reason": by_reason,
             "pin": {"repo": pin.repo, "commit": pin.commit, "date": pin.date,

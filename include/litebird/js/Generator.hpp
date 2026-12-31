@@ -172,6 +172,11 @@ struct GeneratorData {
     /// suspension, and an async generator's own promise machinery wraps its
     /// result objects (see make_generator in JsEval.cpp).
     bool is_async{false};
+    /// The realm the body was made in. Whoever resumes a coroutine from a
+    /// promise job (drive_coroutine) converts the value an `await` or a
+    /// `return` hands over (PromiseResolve's `then` lookup, a revoked proxy's
+    /// refusal) in this realm, not in the realm of the job that resumed it.
+    JsIntrinsics* realm{nullptr};
     /// Set when the engine has discarded the frame; nothing may resume it or
     /// act on its result afterwards.
     bool cancelled{false};

@@ -7,6 +7,7 @@
 #include "litebird/xml/XmlDom.hpp"
 #include "litebird/dom/Selector.hpp"
 #include "litebird/dom/TreeWalk.hpp"
+#include "litebird/dom/AccessibleRole.hpp"
 #include "litebird/html/HtmlParser.hpp"
 #include "litebird/render/SvgRenderer.hpp"
 
@@ -20,6 +21,100 @@ namespace {
 
 bool is_shadow_root(const Node& node) {
     return node.is_document_fragment() && dynamic_cast<const ShadowRoot*>(&node) != nullptr;
+}
+
+// ---------------------------------------------------------------------------
+// ARIA reference arrays: conversion and per-relationship frozen identity
+// ---------------------------------------------------------------------------
+
+struct AriaArrayConversionRoots {
+    AriaArrayConversionRoots(std::initializer_list<const JsValue*> values, std::vector<JsValue>& converted)
+        : values(values), converted(converted) {
+        Heap::default_heap().add_root_provider(this, [this](std::vector<JsValue*>& roots) {
+            for (const JsValue* value : this->values) roots.push_back(const_cast<JsValue*>(value));
+            for (JsValue& value : this->converted) roots.push_back(&value);
+        });
+    }
+    ~AriaArrayConversionRoots() { Heap::default_heap().remove_root_provider(this); }
+    AriaArrayConversionRoots(const AriaArrayConversionRoots&) = delete;
+    AriaArrayConversionRoots& operator=(const AriaArrayConversionRoots&) = delete;
+    std::vector<const JsValue*> values;
+    std::vector<JsValue>& converted;
+};
+
+std::vector<std::shared_ptr<Element>> aria_array_input(const JsValue& input, const char* property) {
+    if (!input.is_object_like()) js_throw_type_error(std::string(property) + " requires an iterable object.");
+    JsValue method, iterator, next, step, item;
+    std::vector<JsValue> converted;
+    AriaArrayConversionRoots roots({&input, &method, &iterator, &next, &step, &item}, converted);
+    const auto append = [&]() {
+        Node* node = node_ptr(item);
+        if (!node || !node->is_element()) js_throw_type_error(std::string(property) + " entries must be Elements.");
+        converted.push_back(item);
+    };
+    if (input.is_array() && input.object_val->klass == ObjectClass::Array) {
+        // Arguments use array storage too, but are not Web IDL true Arrays.
+        // Chromium's Web IDL array conversion ignores @@iterator even when
+        // replaced or a throwing accessor. Index getters and length stay live.
+        for (std::size_t i = 0; i < static_cast<std::size_t>(js_to_number(input.get_property("length"))); ++i) {
+            item = js_array_get(input, i);
+            append();
+        }
+    } else {
+        if (!js_iterator_method(input, method)) js_throw_type_error(std::string(property) + " requires an iterable object.");
+        iterator = method.call_with_this(input, {});
+        if (!iterator.is_object_like()) js_throw_type_error("Iterator result must be an object.");
+        next = iterator.get_property("next");
+        if (!next.is_callable()) js_throw_type_error("Iterator next must be callable.");
+        for (;;) {
+            step = next.call_with_this(iterator, {});
+            if (!step.is_object_like()) js_throw_type_error("Iterator result must be an object.");
+            if (step.get_property("done").is_truthy()) break;
+            item = step.get_property("value");
+            // Web IDL conversion does not call return() on failure. Do not use
+            // the language's for-of helper, which deliberately closes it.
+            append();
+        }
+    }
+    std::vector<std::shared_ptr<Element>> targets;
+    targets.reserve(converted.size());
+    for (const JsValue& value : converted) targets.push_back(std::static_pointer_cast<Element>(node_ptr(value)->shared_from_this()));
+    return targets;
+}
+
+JsValue aria_array(Realm& realm, Element& element, Element::AriaReferenceArray relationship) {
+    static const auto keys = [] {
+        std::array<std::string, Element::aria_reference_array_count> result;
+        for (std::size_t i = 0; i < result.size(); ++i) {
+            result[i] = std::string("%") + Element::aria_reference_array_attribute(static_cast<Element::AriaReferenceArray>(i)) + ":array";
+        }
+        return result;
+    }();
+    const std::string& key = keys[static_cast<std::size_t>(relationship)];
+    const JsValue owner = wrap(realm, element);
+    std::vector<std::shared_ptr<Element>> elements;
+    if (!element.aria_reference_elements(relationship, elements)) {
+        set_slot(owner, key, null());
+        return null();
+    }
+    if (const JsValue* previous = slot(owner, key); previous && previous->is_array() && previous->array_elements().size() == elements.size()) {
+        bool same = true;
+        for (std::size_t i = 0; i < elements.size(); ++i) {
+            if (node_ptr(previous->array_element(i)) != elements[i].get()) { same = false; break; }
+        }
+        if (same) return *previous;
+    }
+    std::vector<JsValue> values;
+    AriaArrayConversionRoots roots({&owner}, values);
+    values.reserve(elements.size());
+    for (const auto& element : elements) values.push_back(wrap(realm, element));
+    JsValue array = JsValue::make_array(std::move(values));
+    JsObject* cell = array.property_cell();
+    cell->frozen = true;
+    cell->sealed = true;
+    cell->extensible = false;
+    set_slot(owner, key, array);
+    return array;
 }
 
 // ---------------------------------------------------------------------------
@@ -708,6 +803,11 @@ void setup_element(Iface& I) {
                 else el.set_attribute_ns("", attr, to_str(value));
             });
     }
+    // HTML-AAM 1.0 computed role: the element's `role` attribute when present,
+    // otherwise the default role for the element (Phase 1641).
+    E.getter("computedRole", [](Realm&, Element& el) {
+        return str(computed_role(el));
+    });
     E.accessor("ariaActiveDescendantElement",
         [](Realm& r, Element& el) { return wrap(r, el.aria_active_descendant_element()); },
         [](Realm&, Element& el, const JsValue& value) {
@@ -721,6 +821,30 @@ void setup_element(Iface& I) {
             }
             el.set_aria_active_descendant_element(std::static_pointer_cast<Element>(target->shared_from_this()));
         });
+    using AriaArray = Element::AriaReferenceArray;
+    static constexpr struct { const char* property; AriaArray relationship; } arrays[] = {
+        {"ariaControlsElements", AriaArray::Controls},
+        {"ariaDescribedByElements", AriaArray::DescribedBy},
+        {"ariaDetailsElements", AriaArray::Details},
+        {"ariaErrorMessageElements", AriaArray::ErrorMessage},
+        {"ariaFlowToElements", AriaArray::FlowTo},
+        {"ariaLabelledByElements", AriaArray::LabelledBy}
+    };
+    for (const auto& entry : arrays) {
+        const auto relationship = entry.relationship;
+        const char* property = entry.property;
+        E.accessor(property,
+            [relationship](Realm& r, Element& el) { return aria_array(r, el, relationship); },
+            [relationship, property](Realm&, Element& el, const JsValue& value) {
+                if (value.is_nullish()) {
+                    el.set_aria_reference_elements(relationship, nullptr);
+                    return;
+                }
+                // Conversion completes before any relationship is mutated.
+                const auto targets = aria_array_input(value, property);
+                el.set_aria_reference_elements(relationship, &targets);
+            });
+    }
     E.string("id");
     E.string("className", "class");
     E.string("slot");
@@ -834,20 +958,13 @@ void setup_element(Iface& I) {
         return shadow && shadow->mode() == ShadowRootMode::Open ? wrap(r, shadow) : null();
     });
     E.getter("assignedSlot", [](Realm& r, Element& el) {
+        // Distribution happens in a closed tree too; only the reading of it is
+        // hidden (Phase 1657).
         auto parent = el.parent();
         if (!parent || !parent->is_element()) return null();
         auto shadow = static_cast<Element&>(*parent).shadow_root();
         if (!shadow || shadow->mode() != ShadowRootMode::Open) return null();
-        const std::string wanted = el.get_attribute("slot");
-        std::shared_ptr<Node> found;
-        for_each_descendant(*shadow, [&](Node& node) {
-            if (is_html_element(node, "slot") && static_cast<Element&>(node).get_attribute("name") == wanted) {
-                found = node.shared_from_this();
-                return false;
-            }
-            return true;
-        });
-        return wrap(r, found);
+        return wrap(r, ShadowRoot::assigned_slot_of(el));
     });
 
     // --- Selectors ------------------------------------------------------------------
@@ -1345,10 +1462,10 @@ void setup_shadow_root(Iface& I) {
     I.node_getter(&is_shadow_root, "activeElement", [](Realm& r, Node& self) {
         auto document = document_of(r, self);
         auto focused = document ? document->focused_element() : nullptr;
-        for (std::shared_ptr<Node> at = focused; at; at = at->parent()) {
-            if (at.get() == &self) return wrap(r, focused);
-        }
-        return null();
+        if (!focused) return null();
+        // The focused node retargeted to this tree: the host of an inner tree
+        // the focus is in, or the node itself (Phase 1657).
+        return wrap(r, ShadowRoot::retargeted_into(focused, &self));
     });
 }
 

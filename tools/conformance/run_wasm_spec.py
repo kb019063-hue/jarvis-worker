@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Runs the WebAssembly specification's own test scripts against Litebird.
 
-Every module, call and expected error of tests/wasm-spec/core.json.gz goes
-through the JavaScript interface a page uses (tools/conformance/wasm_spec_run.js).
-See tests/wasm-spec/README.md. `--engine node` runs the same text under Node.
+Every module, call and expected error of tests/wasm-spec/core.json.gz -- and of
+the proposal suites beside it, tests/wasm-spec/tail-call.json.gz -- goes through
+the JavaScript interface a page uses (tools/conformance/wasm_spec_run.js). See
+tests/wasm-spec/README.md. `--engine node` runs the same text under Node.
 """
 
 import argparse
@@ -50,10 +51,16 @@ def main():
     parser.add_argument("--filter", default="", help="only scripts with this in their name")
     parser.add_argument("--timeout", type=int, default=120, help="seconds for one script")
     parser.add_argument("--show", type=int, default=20, help="how many failures to print")
+    parser.add_argument("--suites", default="core.json.gz,tail-call.json.gz",
+                        help="comma-separated files in tests/wasm-spec to run")
     args = parser.parse_args()
 
-    with gzip.open(os.path.join(ROOT, "tests", "wasm-spec", "core.json.gz"), "rt", encoding="utf-8") as data:
-        scripts = json.load(data)
+    scripts = {}
+    for name in args.suites.split(","):
+        if not name:
+            continue
+        with gzip.open(os.path.join(ROOT, "tests", "wasm-spec", name), "rt", encoding="utf-8") as data:
+            scripts.update(json.load(data))
     with open(os.path.join(ROOT, "tools", "conformance", "wasm_spec_run.js"), encoding="utf-8") as source:
         harness = source.read()
     with open(os.path.join(ROOT, "tests", "wasm-spec", "expected-failures.txt"), encoding="utf-8") as listed:

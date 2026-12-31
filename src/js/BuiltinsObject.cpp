@@ -3,6 +3,7 @@
 
 #include "litebird/js/JsBuiltins.hpp"
 #include "litebird/js/Heap.hpp"
+#include "litebird/js/Promise.hpp"
 #include "litebird/js/DomBindings.hpp"
 #include "litebird/js/JsInterpreter.hpp"
 #include "litebird/js/TypedArray.hpp"
@@ -28,7 +29,12 @@ JsValue require_object(const JsValue& value, const char* where) {
     return value;
 }
 
-std::vector<JsValue> array_like_to_vector(const JsValue& value) {
+// `type_error_prototype` is the installing realm's %TypeError.prototype%
+// when the caller is a realm's own built-in (Function.prototype.apply): the
+// refusal is that realm's TypeError, whatever realm is current when it runs.
+// Null keeps the current realm's, which is what the other callers (Reflect)
+// have always thrown.
+std::vector<JsValue> array_like_to_vector(const JsValue& value, JsObject* type_error_prototype = nullptr) {
     if (value.is_nullish()) return {};
     if (value.is_array() &&
         (!value.object_val ||
@@ -36,7 +42,12 @@ std::vector<JsValue> array_like_to_vector(const JsValue& value) {
         // CreateListFromArrayLike reads every place, holes included, as undefined.
         return value.array_snapshot();
     }
-    if (!value.is_object_like()) js_throw_type_error("CreateListFromArrayLike called on non-object");
+    if (!value.is_object_like()) {
+        if (type_error_prototype) {
+            js_throw_type_error("CreateListFromArrayLike called on non-object", type_error_prototype);
+        }
+        js_throw_type_error("CreateListFromArrayLike called on non-object");
+    }
     std::vector<JsValue> out;
     double length = js_to_integer(js_to_number(value.get_property("length")));
     for (double i = 0; i < length; ++i) out.push_back(value.get_property(js_number_to_string(i)));
@@ -1638,6 +1649,19 @@ JsValue structured_clone(const JsValue& value, CloneState& state) {
     auto it = state.seen.find(value.identity());
     if (it != state.seen.end()) return it->second;
 
+    // A `WebAssembly.Module` is `[Serializable]` (js-api §5.1), and it is the
+    // one host object with a clone: the compiled code is shared, so the clone
+    // is a second script object over the same module and runs it as the
+    // original does. Everything else that is host stays refused below.
+    // (Phase 1658.)
+    {
+        JsValue module_clone;
+        if (js_wasm_module_clone(value, module_clone)) {
+            state.seen.emplace(value.identity(), module_clone);
+            return module_clone;
+        }
+    }
+
     JsObject* cell = value.object_val;
 
     // Transfer-list buffers are reserved, not read or detached here. Every
@@ -1879,6 +1903,517 @@ void detach_transfer_buffers(CloneState& state) {
             slot.state->object = JsValue();
         }
     }
+}
+
+// ---- Explicit Resource Management: SuppressedError, DisposableStack and
+// ---- AsyncDisposableStack. The `using` and `await using` statements stand
+// ---- on these built-ins (a parser slice of their own, Phase 1623's
+// ---- remainder); what lands here is the part page script can already call:
+// ---- a stack of (resource, hint, method) triples whose methods run
+// ---- backwards, every failure chained into the next with a SuppressedError
+// ---- (§3.2 of the proposal; §27's resource-management algorithms in the
+// ---- 2025 edition).
+
+struct DisposableResource {
+    JsValue value;    // [[Resource]]: the receiver the method is called on (undefined for `defer` and `adopt`)
+    JsValue method;   // [[DisposeMethod]]: undefined when the value asked for none
+    bool async_hint{false};
+    // An `adopt` entry's closure (§27.1.2 step 5): the callback and the
+    // value it is called with, receiver undefined. No method is looked up
+    // on the value — the closure is the method.
+    bool is_adopt{false};
+    JsValue adopt_value;
+    JsValue adopt_callback;
+};
+
+struct DisposableStackData {
+    enum class State { Pending, Disposing, Disposed };
+    State state{State::Pending};
+    bool is_async{false};
+    std::vector<DisposableResource> resources;
+    JsValue owner;    // the stack object itself, rooting the async continuation
+    // The AsyncDisposeCapability, while an async disposal is running.
+    JsValue promise;
+    JsValue resolve;
+    JsValue reject;
+};
+
+[[noreturn]] void throw_bad_stack_receiver(const JsValue& receiver, const char* name) {
+    js_throw_type_error(std::string("Method ") + name + " called on incompatible receiver " +
+                        js_describe_thrown(receiver));
+}
+
+std::shared_ptr<DisposableStackData> disposable_stack_data_of(const JsValue& receiver,
+                                                              ObjectClass klass,
+                                                              const char* name) {
+    if (!receiver.object_val || receiver.object_val->klass != klass || !receiver.object_val->internal)
+        throw_bad_stack_receiver(receiver, name);
+    return std::static_pointer_cast<DisposableStackData>(receiver.object_val->internal);
+}
+
+/// GetDisposeMethod(value, key) with the key already chosen by the hint:
+/// the property's function, or false (with `method` undefined) when the
+/// property is nullish. Anything else that is not callable is a TypeError.
+bool get_dispose_method(const JsValue& value, const char* key, JsValue& method) {
+    JsValue found = value.get_property(key);
+    if (found.is_nullish()) {
+        method = JsValue::make_undefined();
+        return false;
+    }
+    if (!found.is_function())
+        js_throw_type_error("Dispose method is not a function");
+    method = found;
+    return true;
+}
+
+/// AddDisposableResource through CreateDisposableResource: a given method
+/// (`defer`'s callback, `adopt`'s closure already applied by the caller)
+/// stands as-is; a nullish value records no entry on the sync hint and a
+/// method-less entry on the async one; anything else must be an object
+/// with a dispose method — a missing one is a TypeError here, at
+/// registration, not a silent no-op at disposal. The already-disposed
+/// refusal is the callers' (adopt/use/defer/move each name it, as a
+/// ReferenceError, before anything else here is asked).
+void add_disposable_resource(DisposableStackData& data, const JsValue& value, bool async_hint,
+                             const JsValue* given_method = nullptr) {
+    DisposableResource resource;
+    resource.value = value;
+    resource.async_hint = async_hint;
+    if (given_method) {
+        resource.method = *given_method;
+    } else if (value.is_nullish()) {
+        if (!async_hint) return;   // sync hint: no resource is added at all
+        resource.method = JsValue::make_undefined();
+    } else {
+        if (!value.is_object_like())
+            js_throw_type_error("DisposableStack: value is not an object");
+        JsValue method;
+        bool found = async_hint ? get_dispose_method(value, "@@asyncDispose", method)
+                                : get_dispose_method(value, "@@dispose", method);
+        if (!found && async_hint) found = get_dispose_method(value, "@@dispose", method);
+        if (!found)
+            js_throw_type_error("DisposableStack: value has no dispose method");
+        resource.method = method;
+    }
+    data.resources.push_back(std::move(resource));
+}
+
+/// The disposed refusal adopt/use/defer/move share: §27 names it a
+/// ReferenceError, not the TypeError the brand check throws.
+[[noreturn]] void throw_stack_disposed(bool is_async) {
+    js_throw_error(JsErrorKind::ReferenceError,
+                   is_async ? "AsyncDisposableStack is already disposed"
+                            : "DisposableStack is already disposed");
+}
+
+/// GetPrototypeFromConstructor's fallback (§10.1.13): the intrinsic named
+/// `global_name` of the realm `default_proto_realm` answers — newTarget's
+/// own when it has one — read off that realm's constructor, whose
+/// `prototype` property no script can rewrite. `captured` (the installing
+/// realm's intrinsic) is only the answer when the lookup finds nothing.
+JsObject* stack_intrinsic_proto(const char* global_name, JsObject* captured) {
+    if (const JsValue* ctor = JsValue::default_proto_realm()->find_global(global_name)) {
+        JsValue prototype = ctor->get_property("prototype");
+        if (prototype.is_object_like()) return prototype.object_val.get();
+    }
+    return captured;
+}
+
+/// The instance machinery handed the constructor (a derived `this`) or a
+/// fresh object under the constructor's intrinsic prototype — with
+/// newTarget's own `prototype` winning when it is an object, and the
+/// newTarget-realm intrinsic when it is not: OrdinaryCreateFromConstructor
+/// (§10.1.13), read as AggregateError below reads it.
+JsValue make_stack_object(ObjectClass klass, JsObject* fallback_proto) {
+    JsValue made;
+    if (const JsValue* derived = JsValue::current_derived_this()) made = *derived;
+    if (!made.object_val) {
+        JsObject* cell = Heap::default_heap().allocate_object();
+        cell->klass = klass;
+        cell->prototype = fallback_proto;
+        if (const JsValue* target = JsValue::current_new_target()) {
+            if (target->is_object_like()) {
+                JsValue prototype = target->get_property("prototype");
+                if (prototype.is_object_like()) {
+                    cell->prototype = prototype.object_val.get();
+                } else {
+                    cell->prototype = stack_intrinsic_proto(
+                        klass == ObjectClass::AsyncDisposableStack ? "AsyncDisposableStack"
+                                                                    : "DisposableStack",
+                        fallback_proto);
+                }
+            }
+        }
+        made = JsValue::make_object(cell);
+    }
+    made.object_val->klass = klass;
+    return made;
+}
+
+void require_new_disposable(const char* name) {
+    if (JsValue::current_requires_new())
+        js_throw_type_error(std::string("Constructor ") + name + " requires 'new'");
+}
+
+/// Everything the stack holds, rooted: the resources and their methods must
+/// outlive the disposal that will call them, however the script drops its
+/// references meanwhile.
+void root_disposable_stack(const JsValue& made, const std::shared_ptr<DisposableStackData>& data) {
+    std::weak_ptr<DisposableStackData> weak = data;
+    made.object_val->trace_extra = [weak](Heap& heap) {
+        auto live = weak.lock();
+        if (!live) return;
+        heap.mark_value(live->owner);
+        for (const DisposableResource& resource : live->resources) {
+            heap.mark_value(resource.value);
+            heap.mark_value(resource.method);
+            heap.mark_value(resource.adopt_value);
+            heap.mark_value(resource.adopt_callback);
+        }
+        if (!live->promise.is_undefined()) {
+            heap.mark_value(live->promise);
+            heap.mark_value(live->resolve);
+            heap.mark_value(live->reject);
+        }
+    };
+}
+
+/// One SuppressedError under `proto` (§20.5.8): `message` only when the
+/// argument was not undefined, then `error`, then `suppressed`, each a
+/// non-enumerable data property, on an [[ErrorData]] object like the other
+/// error types' — `Error.isError` answers true for it and the inherited
+/// `stack` accessor reads it.
+JsValue make_suppressed_error(const JsValue& error, const JsValue& suppressed,
+                              const JsValue& message, JsObject* proto) {
+    JsObject* cell = Heap::default_heap().allocate_object();
+    cell->klass = ObjectClass::Error;
+    cell->prototype = proto;
+    JsValue made = JsValue::make_object(cell);
+    if (!message.is_undefined()) {
+        made.define_property("message", JsValue::make_string(js_to_string(message)),
+                             PropertyMap::Hidden);
+    }
+    made.define_property("error", error, PropertyMap::Hidden);
+    made.define_property("suppressed", suppressed, PropertyMap::Hidden);
+    return made;
+}
+
+/// The failure chain of both disposals: the first failure stands as-is,
+/// each later one becomes the `error` of a SuppressedError whose
+/// `suppressed` is everything before it — so the last failure to happen is
+/// the outermost object, its `error` the first, its innermost
+/// `suppressed` the last.
+void accumulate_disposal_failure(JsValue& accumulated, bool& have_accumulated, JsValue failure,
+                                 JsObject* suppressed_proto) {
+    if (!have_accumulated) {
+        accumulated = std::move(failure);
+        have_accumulated = true;
+    } else {
+        accumulated = make_suppressed_error(std::move(failure), accumulated,
+                                            JsValue::make_undefined(), suppressed_proto);
+    }
+}
+
+/// DisposeResources for the synchronous stack: every method runs, in
+/// reverse order, whatever the earlier ones threw; the failures chain (see
+/// above) and the whole is thrown at the end, the state already disposed
+/// whatever it threw.
+void dispose_resources_sync(DisposableStackData& data, JsObject* suppressed_proto) {
+    data.state = DisposableStackData::State::Disposing;
+    JsValue accumulated;
+    bool have_accumulated = false;
+    while (!data.resources.empty()) {
+        DisposableResource resource = std::move(data.resources.back());
+        data.resources.pop_back();
+        if (resource.method.is_undefined() && !resource.is_adopt) continue;
+        JsValue thrown;
+        const bool proceeded = js_capture_throw(
+            [&] {
+                if (resource.is_adopt)
+                    resource.adopt_callback.call_with_this(JsValue::make_undefined(),
+                                                           {resource.adopt_value});
+                else
+                    resource.method.call_with_this(resource.value, {});
+            },
+            thrown);
+        if (!proceeded)
+            accumulate_disposal_failure(accumulated, have_accumulated, std::move(thrown),
+                                        suppressed_proto);
+    }
+    data.state = DisposableStackData::State::Disposed;
+    if (have_accumulated) js_throw(accumulated);
+}
+
+void async_dispose_step(const std::shared_ptr<DisposableStackData>& data, JsObject* suppressed_proto,
+                        JsValue accumulated, bool have_accumulated, bool needs_await,
+                        bool has_awaited);
+
+/// The end of AsyncDisposeResources: the state is disposed before the
+/// capability settles, with the accumulated failure or with undefined.
+void finish_async_dispose(const std::shared_ptr<DisposableStackData>& data, JsValue accumulated,
+                          bool have_accumulated) {
+    data->state = DisposableStackData::State::Disposed;
+    JsValue resolve = data->resolve;
+    JsValue reject = data->reject;
+    data->promise = JsValue::make_undefined();
+    data->resolve = JsValue::make_undefined();
+    data->reject = JsValue::make_undefined();
+    if (have_accumulated)
+        reject.call_with_this(JsValue::make_undefined(), {accumulated});
+    else
+        resolve.call_with_this(JsValue::make_undefined(), {JsValue::make_undefined()});
+}
+
+/// AsyncDisposeResources: the same backlog as the synchronous disposal, but
+/// each method's answer is awaited before the next runs; a synchronous
+/// throw joins the chain at once, in this same turn, as a rejected answer
+/// would join it when it settles. A nullish entry (from `use(null)` on an
+/// async stack) runs no method and awaits nothing — but if nothing at all
+/// was awaited, the standard performs one Await(undefined) at the end
+/// (needsAwait/hasAwaited), an observable extra turn of the job queue.
+void async_dispose_step(const std::shared_ptr<DisposableStackData>& data, JsObject* suppressed_proto,
+                        JsValue accumulated, bool have_accumulated, bool needs_await,
+                        bool has_awaited) {
+    while (!data->resources.empty()) {
+        DisposableResource resource = std::move(data->resources.back());
+        data->resources.pop_back();
+        if (resource.method.is_undefined() && !resource.is_adopt) {
+            needs_await = true;
+            continue;
+        }
+        JsValue result;
+        JsValue thrown;
+        const bool proceeded = js_capture_throw(
+            [&] {
+                result = resource.is_adopt
+                             ? resource.adopt_callback.call_with_this(
+                                   JsValue::make_undefined(), {resource.adopt_value})
+                             : resource.method.call_with_this(resource.value, {});
+            },
+            thrown);
+        if (!proceeded) {
+            accumulate_disposal_failure(accumulated, have_accumulated, std::move(thrown),
+                                        suppressed_proto);
+            continue;
+        }
+        const JsValue* promise_ctor = JsIntrinsics::get().find_global("Promise");
+        JsValue adopted = promise_ctor ? Promise::resolve_from(*promise_ctor, result)
+                                       : Promise::make_resolved(result);
+        std::shared_ptr<PromiseData> settled = Promise::state_of(adopted);
+        if (!settled) continue;   // a promise the engine did not make: its adoption carries the outcome
+        JsValue owner = data->owner;
+        Promise::subscribe(settled,
+                           [data, suppressed_proto, accumulated, have_accumulated](
+                               bool rejected, const JsValue& value) mutable {
+                               JsValue next_accumulated = accumulated;
+                               bool next_have = have_accumulated;
+                               if (rejected)
+                                   accumulate_disposal_failure(next_accumulated, next_have, value,
+                                                               suppressed_proto);
+                               async_dispose_step(data, suppressed_proto, next_accumulated, next_have,
+                                                  false, true);
+                           },
+                           js_roots({owner, adopted, accumulated}));
+        return;
+    }
+    if (needs_await && !has_awaited) {
+        JsValue tick = Promise::make_resolved(JsValue::make_undefined());
+        std::shared_ptr<PromiseData> settled = Promise::state_of(tick);
+        JsValue owner = data->owner;
+        Promise::subscribe(settled,
+                           [data, accumulated, have_accumulated](bool, const JsValue&) mutable {
+                               finish_async_dispose(data, std::move(accumulated), have_accumulated);
+                           },
+                           js_roots({owner, tick, accumulated}));
+        return;
+    }
+    finish_async_dispose(data, std::move(accumulated), have_accumulated);
+}
+
+/// SuppressedError, both stacks and their prototypes, installed at the end
+/// of `install_error_builtins` so the error constructor is already there
+/// for the `Object.getPrototypeOf(SuppressedError) === Error` link.
+void install_resource_management_builtins(JsIntrinsics& realm, const JsValue& error_ctor) {
+    // ---- SuppressedError (§20.5.8) -----------------------------------------
+    JsObject* suppressed_proto = Heap::default_heap().allocate_object();
+    suppressed_proto->prototype = realm.error_protos[0];
+    JsValue suppressed_ctor = js_make_native("SuppressedError", 3, [suppressed_proto](Args args) {
+        // OrdinaryCreateFromConstructor first (step 2): newTarget's
+        // `prototype` when it is an object, the intrinsic otherwise — a
+        // throwing getter there beats a throwing message, as the steps order.
+        JsObject* proto = suppressed_proto;
+        if (const JsValue* target = JsValue::current_new_target()) {
+            if (target->is_object_like()) {
+                JsValue prototype = target->get_property("prototype");
+                if (prototype.is_object_like())
+                    proto = prototype.object_val.get();
+                else
+                    proto = stack_intrinsic_proto("SuppressedError", suppressed_proto);
+            }
+        }
+        return make_suppressed_error(js_arg(args, 0), js_arg(args, 1), js_arg(args, 2), proto);
+    });
+    suppressed_ctor.define_property("prototype", js_object_value(suppressed_proto), 0);
+    js_define_hidden(suppressed_proto, "constructor", suppressed_ctor);
+    js_define_hidden(suppressed_proto, "name", JsValue::make_string("SuppressedError"));
+    js_define_hidden(suppressed_proto, "message", JsValue::make_string(""));
+    js_set_prototype(suppressed_ctor.function_cell(), error_ctor.as_prototype());
+    realm.add_global("SuppressedError", suppressed_ctor);
+
+    // ---- DisposableStack and AsyncDisposableStack ---------------------------
+    const auto install_stack = [&](const char* name, ObjectClass klass, const char* dispose_key,
+                                   const char* dispose_symbol_name) {
+        const bool is_async = klass == ObjectClass::AsyncDisposableStack;
+        const std::string display = std::string(name) + ".prototype";
+        JsObject* proto = Heap::default_heap().allocate_object();
+        proto->prototype = realm.error_protos[0]->prototype;
+
+        JsValue ctor = js_make_native(name, 0, [klass, proto, name](Args) {
+            require_new_disposable(name);
+            JsValue made = make_stack_object(klass, proto);
+            auto data = std::make_shared<DisposableStackData>();
+            data->is_async = klass == ObjectClass::AsyncDisposableStack;
+            data->owner = made;
+            made.object_val->internal = data;
+            root_disposable_stack(made, data);
+            return made;
+        });
+        ctor.define_property("prototype", js_object_value(proto), 0);
+        js_define_hidden(proto, "constructor", ctor);
+
+        const auto brand = [klass, display](const char* method) {
+            return disposable_stack_data_of(self(), klass, (display + "." + method).c_str());
+        };
+
+        js_define_method(proto, "adopt", 2, [brand, is_async](Args args) {
+            auto data = brand("adopt");
+            if (data->state == DisposableStackData::State::Disposed)
+                throw_stack_disposed(is_async);
+            const JsValue on_dispose = js_arg(args, 1);
+            if (!on_dispose.is_function())
+                js_throw_type_error("DisposableStack.adopt: onDispose is not callable");
+            const JsValue value = js_arg(args, 0);
+            DisposableResource resource;
+            resource.value = JsValue::make_undefined();
+            resource.async_hint = is_async;
+            resource.is_adopt = true;
+            resource.adopt_value = value;
+            resource.adopt_callback = on_dispose;
+            data->resources.push_back(std::move(resource));
+            return value;
+        });
+
+        js_define_method(proto, "defer", 1, [brand, is_async](Args args) {
+            auto data = brand("defer");
+            if (data->state == DisposableStackData::State::Disposed)
+                throw_stack_disposed(is_async);
+            const JsValue on_dispose = js_arg(args, 0);
+            if (!on_dispose.is_function())
+                js_throw_type_error("DisposableStack.defer: onDispose is not callable");
+            add_disposable_resource(*data, JsValue::make_undefined(), is_async, &on_dispose);
+            return JsValue::make_undefined();
+        });
+
+        js_define_method(proto, "use", 1, [brand, is_async](Args args) {
+            auto data = brand("use");
+            if (data->state == DisposableStackData::State::Disposed)
+                throw_stack_disposed(is_async);
+            const JsValue value = js_arg(args, 0);
+            add_disposable_resource(*data, value, is_async);
+            return value;
+        });
+
+        js_define_method(proto, "move", 0, [klass, proto, brand, is_async](Args) {
+            auto data = brand("move");
+            if (data->state == DisposableStackData::State::Disposed)
+                throw_stack_disposed(is_async);
+            JsObject* cell = Heap::default_heap().allocate_object();
+            cell->klass = klass;
+            cell->prototype = proto;
+            JsValue fresh = JsValue::make_object(cell);
+            auto fresh_data = std::make_shared<DisposableStackData>();
+            fresh_data->is_async = data->is_async;
+            fresh_data->owner = fresh;
+            fresh_data->resources = std::move(data->resources);
+            data->resources.clear();
+            fresh.object_val->internal = fresh_data;
+            root_disposable_stack(fresh, fresh_data);
+            data->state = DisposableStackData::State::Disposed;
+            return fresh;
+        });
+
+        // The getter js_define_getter would name "disposed"; the standard
+        // names every accessor function "get <property>".
+        {
+            auto getter = [brand](Args) {
+                auto data = brand("disposed");
+                return JsValue::make_boolean(data->state == DisposableStackData::State::Disposed);
+            };
+            JsValue getter_fn = js_make_method("get disposed", 0, getter);
+            auto& entry = proto->properties.entry("disposed");
+            entry.second = std::move(getter_fn);
+            entry.setter.reset();
+            entry.flags = PropertyMap::Configurable | PropertyMap::Accessor;
+            proto->has_accessors = true;
+        }
+
+        if (!is_async) {
+            // One function object under both names (§27.1: the initial
+            // value of @@dispose is the initial value of dispose).
+            JsValue dispose_fn = js_make_method("dispose", 0, [suppressed_proto](Args) {
+                auto data = disposable_stack_data_of(self(), ObjectClass::DisposableStack,
+                                                     "DisposableStack.prototype.dispose");
+                if (data->state == DisposableStackData::State::Disposed)
+                    return JsValue::make_undefined();
+                if (data->state == DisposableStackData::State::Disposing)
+                    js_throw_type_error("DisposableStack is already disposing");
+                dispose_resources_sync(*data, suppressed_proto);
+                return JsValue::make_undefined();
+            });
+            js_define_hidden(proto, "dispose", dispose_fn);
+            js_define_hidden(proto, dispose_key, dispose_fn);
+        } else {
+            JsValue dispose_async_fn = js_make_method("disposeAsync", 0, [suppressed_proto](Args) {
+                // An async method: the brand refusal rejects the promise it
+                // returns rather than throwing (§27.2 step 2-3), and the
+                // state is disposed before the first resource runs (step 5),
+                // so a second call answers a fresh resolved promise.
+                std::shared_ptr<DisposableStackData> data;
+                JsValue thrown;
+                const bool proceeded = js_capture_throw(
+                    [&] {
+                        data = disposable_stack_data_of(
+                            self(), ObjectClass::AsyncDisposableStack,
+                            "AsyncDisposableStack.prototype.disposeAsync");
+                    },
+                    thrown);
+                if (!proceeded) return Promise::make_rejected(thrown);
+                if (data->state == DisposableStackData::State::Disposed)
+                    return Promise::make_resolved(JsValue::make_undefined());
+                data->state = DisposableStackData::State::Disposed;
+                const JsValue* promise_ctor = JsIntrinsics::get().find_global("Promise");
+                PromiseCapability capability = Promise::new_capability(*promise_ctor);
+                data->promise = capability.promise;
+                data->resolve = capability.resolve;
+                data->reject = capability.reject;
+                async_dispose_step(data, suppressed_proto, JsValue::make_undefined(), false, false,
+                                   false);
+                return capability.promise;
+            });
+            js_define_hidden(proto, "disposeAsync", dispose_async_fn);
+            js_define_hidden(proto, dispose_key, dispose_async_fn);
+        }
+
+        auto& tag = proto->properties.entry("@@toStringTag");
+        tag.second = JsValue::make_string(name);
+        tag.flags = PropertyMap::Configurable;
+
+        realm.add_global(name, ctor);
+    };
+
+    install_stack("DisposableStack", ObjectClass::DisposableStack, "@@dispose", "[Symbol.dispose]");
+    install_stack("AsyncDisposableStack", ObjectClass::AsyncDisposableStack, "@@asyncDispose",
+                  "[Symbol.asyncDispose]");
 }
 
 const char* kErrorNames[7] = {"Error", "TypeError", "RangeError", "SyntaxError",
@@ -2684,16 +3219,22 @@ void install_object_builtins(JsIntrinsics& realm) {
     JsObject* fp = realm.function_proto;
     fp->klass = ObjectClass::Function;
 
-    js_define_method(fp, "call", 1, [](Args args) {
+    // The refusals below are this realm's TypeErrors: `otherRealm`'s
+    // Function.prototype.apply, called from here, owes its caller its own
+    // realm's error (test262's cross-realm apply tests), and the current
+    // realm at call time is the caller's, not apply's. Captured at install,
+    // as the Error.prototype.stack setter captures its home.
+    JsObject* type_error_proto = realm.error_protos[static_cast<int>(JsErrorKind::TypeError)];
+    js_define_method(fp, "call", 1, [type_error_proto](Args args) {
         JsValue fn = self();
-        if (!fn.is_function()) js_throw_type_error("Function.prototype.call called on a non-function");
+        if (!fn.is_function()) js_throw_type_error("Function.prototype.call called on a non-function", type_error_proto);
         std::vector<JsValue> rest(args.size() > 1 ? args.begin() + 1 : args.end(), args.end());
         return fn.call_with_this(js_arg(args, 0), rest);
     });
-    js_define_method(fp, "apply", 2, [](Args args) {
+    js_define_method(fp, "apply", 2, [type_error_proto](Args args) {
         JsValue fn = self();
-        if (!fn.is_function()) js_throw_type_error("Function.prototype.apply called on a non-function");
-        return fn.call_with_this(js_arg(args, 0), array_like_to_vector(js_arg(args, 1)));
+        if (!fn.is_function()) js_throw_type_error("Function.prototype.apply called on a non-function", type_error_proto);
+        return fn.call_with_this(js_arg(args, 0), array_like_to_vector(js_arg(args, 1), type_error_proto));
     });
     js_define_method(fp, "bind", 1, [](Args args) {
         JsValue target = self();
@@ -3273,6 +3814,9 @@ void install_error_builtins(JsIntrinsics& realm) {
     // `Object.getPrototypeOf(AggregateError) === Error`, as for the other six.
     js_set_prototype(aggregate_ctor.function_cell(), error_ctor.as_prototype());
     realm.add_global("AggregateError", aggregate_ctor);
+
+    // ---- SuppressedError, DisposableStack, AsyncDisposableStack ------------
+    install_resource_management_builtins(realm, error_ctor);
 }
 
 } // namespace litebird

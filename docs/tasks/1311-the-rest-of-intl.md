@@ -52,8 +52,13 @@ the component options — `weekday`, `era`, `year`, `month`, `day`, `hour`,
   language's default, and the Unicode extension keywords (`-u-nu-…`,
   `-u-ca-…`) that this phase carries as text. A fifth locale's pattern is a
   measurement against the reference, not a table entry.
-- **`Intl.Segmenter`** (its `word` and `sentence` granularities; `grapheme`
-  is phase 1442's), **`Intl.RelativeTimeFormat`**, **`Intl.DurationFormat`**. (**`Intl.ListFormat`**
+- **`Intl.Segmenter`**'s Han, Hiragana and Hangul *words* — the dictionary
+  that joins them is data the engine does not carry, so they stay possible-word
+  boundaries (`grapheme` is phase 1442's, `word` is phase 1551's, and
+  `sentence` landed in [phase 1578](../phases/1578-intl-segmenter-segments-sentences.md)
+  over Unicode's own `Sentence_Break` table: 512/512 of
+  `SentenceBreakTest.txt`, 40/40 strings against Node's ICU) —
+  **`Intl.RelativeTimeFormat`**, **`Intl.DurationFormat`**. (**`Intl.ListFormat`**
   landed in [phase 1384](../phases/1384-intl-listformat.md) over the same four
   locale patterns, and **`Intl.PluralRules`** in
   [phase 1391](../phases/1391-intl-pluralrules-answers-a-numbers-category.md):
@@ -70,7 +75,16 @@ the component options — `weekday`, `era`, `year`, `month`, `day`, `hour`,
   and `languageDisplay`, over a 544-row table of names read out of Node.
   **`Intl.Segmenter`** landed in
   [phase 1442](../phases/1442-intl-segmenter.md) for `granularity:
-  "grapheme"`; `"word"` and `"sentence"` still throw a RangeError.
+  "grapheme"` and [phase 1551](../phases/1551-intl-segmenter-segments-words.md)
+  added `"word"`; `"sentence"` still throws a RangeError.
+  **`Intl.RelativeTimeFormat`** landed in
+  [phase 1507](../phases/1507-intl-relativetimeformat.md) for `en` and
+  `en-US` only: the three styles, numeric `auto`, and the rounding ICU
+  uses for this pattern. `en-GB` followed in [phase 1568](../phases/1568-intl-relativetimeformat-en-gb.md),
+  and `de` and `de-DE` in [phase 1600](../phases/1600-intl-relativetimeformat-de.md).
+  `fr` and `fr-FR` landed in [phase 1628](../phases/1628-intl-relativetimeformat-fr.md),
+  including French patterns, narrow signs, spacing and plural operands. `ja`
+  and `supportedLocalesOf` remain open.
 - **`Number.prototype.toLocaleString`, `BigInt.prototype.toLocaleString`,
   `Date.prototype.toLocale{,Date,Time}String`, and `Array` / `%TypedArray%`
   `toLocaleString` 2-arg forwarding** — done in

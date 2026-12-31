@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import base64
 import contextlib
+import datetime
 import http.client
 import os
 import re
@@ -107,6 +108,31 @@ def revoke_and_bundle(root: Path, issuer: str, issuer_pair: tuple[Path, Path],
     bundle = root / f'{issuer}-trust-with-crl.pem'
     bundle.write_bytes(issuer_pair[0].read_bytes() + crl.read_bytes())
     return bundle
+
+
+def dated_crl(root: Path, issuer: str, issuer_pair: tuple[Path, Path],
+              name: str, last_update: datetime.datetime,
+              next_update: datetime.datetime) -> Path:
+    """A CRL whose own validity window is the one asked for.
+
+    `openssl ca -gencrl -crldays N` can only say "N days from now", so every
+    CRL this harness made before was good for the next two days: a CRL that
+    expired yesterday, and one that is not valid until tomorrow, were not
+    fixtures that could be built at all. OpenSSL 3.0 writes the two dates of
+    the CRL itself with `-crl_lastupdate` and `-crl_nextupdate`, and the
+    window is then signed into the CRL as it is written — a CRL whose dates
+    were patched afterwards would fail the signature check instead, which is
+    a different code and a different fault.
+
+    The dates are `YYYYMMDDHHMMSSZ`, the form OpenSSL takes for both.
+    """
+    config = ca_config(root, issuer, *issuer_pair)
+    crl = root / name
+    openssl('ca', '-batch', '-config', str(config), '-gencrl',
+            '-crl_lastupdate', last_update.strftime('%Y%m%d%H%M%SZ'),
+            '-crl_nextupdate', next_update.strftime('%Y%m%d%H%M%SZ'),
+            '-out', str(crl))
+    return crl
 
 
 def extensions(san: str | None, is_ca: bool, path_length: int | None = None,
@@ -387,6 +413,38 @@ def confirm_verify_names(root: Path) -> None:
                                    [subordinate_ca[0], path_limited_ca[0]])
     revoked = issued(root, 'names-revoked', 'names-root', *root_ca, san='DNS:localhost')
     revoked_bundle = revoke_and_bundle(root, 'names-root', root_ca, revoked[0])
+    # Phase 1614: a CRL carries a validity window of its own, and the two
+    # date failures it can have are 12 (it has expired) and 11 (it is not
+    # yet valid). The fixtures are built here so that the table learns
+    # OpenSSL's wording for the two from the tool that decides, the way it
+    # learned every other name in it.
+    now = datetime.datetime.now(datetime.timezone.utc)
+    dated_probe = issued(root, 'names-dated', 'names-root', *root_ca,
+                         san='DNS:localhost')
+    expired_crl_bundle = root / 'names-expired-trust.pem'
+    future_crl_bundle = root / 'names-future-trust.pem'
+    dated_fixtures = []
+    try:
+        expired_crl_bundle.write_bytes(
+            root_ca[0].read_bytes()
+            + dated_crl(root, 'names-root', root_ca, 'names-expired.crl.pem',
+                        now - datetime.timedelta(days=3),
+                        now - datetime.timedelta(days=2)).read_bytes())
+        future_crl_bundle.write_bytes(
+            root_ca[0].read_bytes()
+            + dated_crl(root, 'names-root', root_ca, 'names-future.crl.pem',
+                        now + datetime.timedelta(days=2),
+                        now + datetime.timedelta(days=3)).read_bytes())
+    except RuntimeError:
+        # An openssl without `-crl_lastupdate` cannot write a CRL's dates.
+        # The two names are then left as the table has them, which is honest:
+        # a name nothing here can confirm keeps the wording it had.
+        pass
+    else:
+        dated_fixtures = [
+            (dated_probe, expired_crl_bundle, 'localhost', None, ['-crl_check']),
+            (dated_probe, future_crl_bundle, 'localhost', None, ['-crl_check']),
+        ]
     names_int = issued(root, 'names-int', 'names-root', *root_ca, is_ca=True)
     names_int_leaf = issued(root, 'names-int-leaf', 'names-int', *names_int, san='DNS:localhost')
     names_int_chain = chain_file(root, 'names-int-chain', [names_int_leaf[0], names_int[0]])
@@ -522,6 +580,8 @@ def confirm_verify_names(root: Path) -> None:
                 startdate='20200101000000Z', enddate='20200102000000Z'), root_ca[0], 'localhost', None, []),
         (path_length_leaf, root_ca[0], 'localhost', path_length_chain, []),
         (revoked, revoked_bundle, 'localhost', None, ['-crl_check']),
+        # Phase 1614: the CRL's own dates, read back the same way.
+        *dated_fixtures,
         # A chain certificate whose issuer's CRL is not in the store is
         # refused under the full-chain check, and its code's wording is
         # OpenSSL's to give: the leaf's issuer has issued no CRL here.
@@ -587,6 +647,7 @@ CODE_FOR_REASON = {
     'certificate not trusted': 27,
     'unable to get certificate CRL': 3,
     'CRL has expired': 12,
+    'CRL is not yet valid': 11,
     'CRL signature failure': 8,
     # Phase 1271: purpose, name constraints, an unhandled critical extension
     # and a signature that is not the issuer's. Phase 1285 exercises the two
@@ -1407,16 +1468,46 @@ def main() -> int:
         # than merely causing every certificate to fail closed.
         crl_cases = [
             ('unrevoked certificate passes CRL checking', served['crl-control'],
-             identities['crl-control'][1], None),
+             identities['crl-control'][1], None, revocation_bundle),
             ('revoked certificate fails CRL checking', served['crl-revoked'],
-             identities['crl-revoked'][1], 'certificate revoked'),
+             identities['crl-revoked'][1], 'certificate revoked', revocation_bundle),
         ]
-        for label, certificates, key, expected in crl_cases:
+        # Phase 1614: the CRL's own dates. A CRL is a signed statement with a
+        # window of its own, and every CRL in this run so far was made for the
+        # next two days: a CRL that expired yesterday, and one that is not
+        # valid until tomorrow, were not fixtures that could be built at all.
+        # The two are held to OpenSSL's own answers for them — 12 and 11 —
+        # and to the wording the table learned from `openssl verify`.
+        dated_bundles = []
+        try:
+            now = datetime.datetime.now(datetime.timezone.utc)
+            expired_crl = dated_crl(root, 'root', root_ca, 'root-expired.crl.pem',
+                                    now - datetime.timedelta(days=3),
+                                    now - datetime.timedelta(days=2))
+            future_crl = dated_crl(root, 'root', root_ca, 'root-future.crl.pem',
+                                   now + datetime.timedelta(days=2),
+                                   now + datetime.timedelta(days=3))
+        except RuntimeError as error:
+            print(f'SKIP the CRL dates: this openssl cannot write a CRL\'s own dates '
+                  f'({error})')
+        else:
+            expired_bundle = root / 'root-trust-expired-crl.pem'
+            expired_bundle.write_bytes(root_ca[0].read_bytes() + expired_crl.read_bytes())
+            future_bundle = root / 'root-trust-future-crl.pem'
+            future_bundle.write_bytes(root_ca[0].read_bytes() + future_crl.read_bytes())
+            dated_bundles = [(expired_bundle, 'CRL has expired', 'a CRL that has expired'),
+                             (future_bundle, 'CRL is not yet valid',
+                              'a CRL that is not yet valid')]
+        for trust, why, label in dated_bundles:
+            crl_cases.append(
+                (f'{label} is refused', served['crl-control'],
+                 identities['crl-control'][1], why, trust))
+        for label, certificates, key, expected, trust in crl_cases:
             with server(certificates, key, '127.0.0.1') as (port, _, _):
-                reference_reason = reason(port, '127.0.0.1', revocation_bundle, crl_check=True)
+                reference_reason = reason(port, '127.0.0.1', trust, crl_check=True)
             with server(certificates, key, '127.0.0.1') as (port, requests, _):
                 env = os.environ.copy()
-                env['LITEBIRD_SSL_CA_FILE'] = str(revocation_bundle)
+                env['LITEBIRD_SSL_CA_FILE'] = str(trust)
                 env['LITEBIRD_SSL_CRL_CHECK'] = '1'
                 result = subprocess.run([binary, '--dump-dom', url_for('127.0.0.1', port)],
                                         env=env, capture_output=True, timeout=15)

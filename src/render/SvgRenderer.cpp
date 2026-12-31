@@ -439,6 +439,7 @@ bool svg_spacing_wide(std::string_view value) {
 }
 
 bool svg_spacing_number(std::string_view raw, double& number, std::string& unit);
+bool svg_spacing_unit(std::string_view unit);
 
 bool svg_opacity_property(std::string_view property) {
     return property == "opacity" || property == "fill-opacity" || property == "stroke-opacity";
@@ -549,6 +550,103 @@ std::optional<float> svg_opacity_value(std::string_view raw, const CalcContext& 
     return std::clamp(static_cast<float>(number), 0.0f, 1.0f);
 }
 
+// Phase 1521: the stroke lengths and the miterlimit number, canonicalised in
+// resolve_paints the way opacity is. Lengths resolve against the element's
+// font size (em), the root size (rem), the viewport diagonal (%), the
+// viewport itself (vw and friends) and the sibling functions, through the
+// shared calc evaluator; a percent basis is always known here (the cascade
+// holds the viewport), so a length-percentage folds to px. The syntax gate
+// mirrors svg_opacity_syntax: var() passes through to be checked again after
+// substitution, calc() must classify as a length (for lengths) or a number
+// (for the miterlimit) with known units throughout.
+bool svg_geometry_units_known(const CalcNode& node) {
+    if (node.kind == CalcNode::Dimension && !svg_spacing_unit(node.unit)) return false;
+    for (const auto& child : node.children) {
+        if (!svg_geometry_units_known(child)) return false;
+    }
+    return true;
+}
+
+bool svg_geometry_syntax(std::string_view raw, bool length) {
+    const std::string value = to_lower_ascii(trim_wsp(raw));
+    if (value.empty() || value.find_first_of(";{}!") != std::string::npos) return false;
+    if (svg_spacing_wide(value)) return true;
+    const auto vars = css_scan_var_functions(value);
+    if (vars == CssVarScan::Broken) return false;
+    if (vars == CssVarScan::Present) return true; // grammar is checked after substitution
+    double number = 0.0;
+    std::string unit;
+    if (svg_spacing_number(value, number, unit))
+        return length ? (unit.empty() || svg_spacing_unit(unit)) : unit.empty();
+    const auto open = value.find('(');
+    if (open == std::string::npos || value.back() != ')' || !svg_opacity_operator_spacing(value)) return false;
+    const auto name = std::string_view(value).substr(0, open);
+    if (name != "calc" && name != "min" && name != "max" && name != "clamp" &&
+        name != "abs" && name != "sign" && name != "sibling-index" && name != "sibling-count") return false;
+    CalcNode root;
+    if (!calc_parse(value, root)) return false;
+    // svg_opacity_classify, not calc_classify: the shared type_mask gives
+    // the zero-argument sibling functions no type (mask 0), so a product
+    // through sibling-index() classifies as nothing there. The opacity
+    // family's classify substitutes a number for them first.
+    const int kind = svg_opacity_classify(root);
+    if (length) return kind == 1 && svg_geometry_units_known(root);
+    return kind == 0;
+}
+
+std::optional<float> svg_geometry_length_value(std::string_view raw, const CalcContext& ctx,
+                                               float viewport_w, float viewport_h) {
+    const std::string value = to_lower_ascii(trim_wsp(raw));
+    if (!svg_geometry_syntax(value, true) || svg_spacing_wide(value)) return std::nullopt;
+    double number = 0.0;
+    std::string unit;
+    if (svg_spacing_number(value, number, unit)) {
+        if (unit.empty() || unit == "px") return static_cast<float>(number);
+        if (unit == "%") return static_cast<float>(number * ctx.percent_basis / 100.0);
+        if (unit == "em") return static_cast<float>(number * ctx.em);
+        if (unit == "rem") return static_cast<float>(number * ctx.rem);
+        if (unit == "pt") return static_cast<float>(number * (96.0 / 72.0));
+        if (unit == "pc") return static_cast<float>(number * 16.0);
+        if (unit == "in") return static_cast<float>(number * 96.0);
+        if (unit == "cm") return static_cast<float>(number * (96.0 / 2.54));
+        if (unit == "mm") return static_cast<float>(number * (96.0 / 25.4));
+        if (unit == "q") return static_cast<float>(number * (96.0 / 101.6));
+        const bool vertical = unit.find('h') != std::string::npos;
+        const bool smallest = unit.find("min") != std::string::npos;
+        const bool largest = unit.find("max") != std::string::npos;
+        if (unit.find("vw") != std::string::npos || unit.find("vh") != std::string::npos ||
+            smallest || largest) {
+            const double basis = smallest ? std::min(viewport_w, viewport_h)
+                                 : largest  ? std::max(viewport_w, viewport_h)
+                                 : vertical ? viewport_h
+                                            : viewport_w;
+            return static_cast<float>(number * basis / 100.0);
+        }
+        if (unit == "ex" || unit == "ch") return static_cast<float>(number * ctx.em * 0.5);
+        return std::nullopt;
+    }
+    CalcNode root;
+    if (!calc_parse(value, root) || svg_opacity_classify(root) != 1 || !svg_geometry_units_known(root))
+        return std::nullopt;
+    CalcTriple result;
+    if (!calc_eval(root, ctx, result) || !result.dimension) return std::nullopt;
+    return static_cast<float>(result.px + result.percent * ctx.percent_basis / 100.0);
+}
+
+std::optional<float> svg_geometry_number_value(std::string_view raw, const CalcContext& ctx) {
+    const std::string value = to_lower_ascii(trim_wsp(raw));
+    if (!svg_geometry_syntax(value, false) || svg_spacing_wide(value)) return std::nullopt;
+    double number = 0.0;
+    std::string unit;
+    if (svg_spacing_number(value, number, unit)) {
+        if (!unit.empty()) return std::nullopt;
+        return static_cast<float>(number);
+    }
+    double evaluated = 0.0;
+    if (!calc_eval_number(value, ctx, evaluated)) return std::nullopt;
+    return static_cast<float>(evaluated);
+}
+
 bool svg_spacing_unit(std::string_view unit) {
     return unit == "px" || unit == "em" || unit == "rem" || unit == "ex" || unit == "ch" ||
            unit == "pt" || unit == "pc" || unit == "in" || unit == "cm" || unit == "mm" || unit == "q" ||
@@ -556,6 +654,252 @@ bool svg_spacing_unit(std::string_view unit) {
            unit == "dvw" || unit == "dvh" || unit == "dvmin" || unit == "dvmax" ||
            unit == "svw" || unit == "svh" || unit == "svmin" || unit == "svmax" ||
            unit == "lvw" || unit == "lvh" || unit == "lvmin" || unit == "lvmax";
+}
+
+// Convert every non-percentage dimension in a dash calculation to px before
+// evaluating it. CalcContext deliberately has no font or viewport fields; the
+// SVG cascade has both, and doing this here also makes em/ex/ch and viewport
+// units work inside calc(), min(), max() and clamp(), not just as plain tokens.
+bool svg_dasharray_length_px(double number, const std::string& unit, const CalcContext& ctx,
+                             float viewport_w, float viewport_h, double& px) {
+    if (unit == "px") px = number;
+    else if (unit == "em") px = number * ctx.em;
+    else if (unit == "rem") px = number * ctx.rem;
+    else if (unit == "ex" || unit == "ch") px = number * ctx.em * 0.5;
+    else if (unit == "pt") px = number * (96.0 / 72.0);
+    else if (unit == "pc") px = number * 16.0;
+    else if (unit == "in") px = number * 96.0;
+    else if (unit == "cm") px = number * (96.0 / 2.54);
+    else if (unit == "mm") px = number * (96.0 / 25.4);
+    else if (unit == "q") px = number * (96.0 / 101.6);
+    else {
+        double basis = 0.0;
+        if (unit == "vw" || unit == "dvw" || unit == "svw" || unit == "lvw") basis = viewport_w;
+        else if (unit == "vh" || unit == "dvh" || unit == "svh" || unit == "lvh") basis = viewport_h;
+        else if (unit == "vmin" || unit == "dvmin" || unit == "svmin" || unit == "lvmin")
+            basis = std::min(viewport_w, viewport_h);
+        else if (unit == "vmax" || unit == "dvmax" || unit == "svmax" || unit == "lvmax")
+            basis = std::max(viewport_w, viewport_h);
+        else return false;
+        px = number * basis / 100.0;
+    }
+    return std::isfinite(px);
+}
+
+bool svg_dasharray_prepare_math(CalcNode& node, const CalcContext& ctx,
+                                float viewport_w, float viewport_h) {
+    if (node.kind == CalcNode::Dimension && node.unit != "%") {
+        double px = 0.0;
+        if (!svg_dasharray_length_px(node.number, node.unit, ctx, viewport_w, viewport_h, px)) return false;
+        node.number = px;
+        node.unit = "px";
+    }
+    for (auto& child : node.children)
+        if (!svg_dasharray_prepare_math(child, ctx, viewport_w, viewport_h)) return false;
+    return true;
+}
+
+void svg_dasharray_math_shape(const CalcNode& node, bool& percentage, bool& length) {
+    if (node.kind == CalcNode::Dimension) {
+        if (node.unit == "%") percentage = true;
+        else length = true;
+    }
+    for (const auto& child : node.children) svg_dasharray_math_shape(child, percentage, length);
+}
+
+bool svg_dasharray_clean_comments(std::string_view text, std::string& out) {
+    out.clear();
+    char quote = 0;
+    for (std::size_t i = 0; i < text.size();) {
+        const char c = text[i];
+        if (c == '\\') {
+            out += c;
+            if (i + 1 < text.size()) out += text[i + 1];
+            i += i + 1 < text.size() ? 2 : 1;
+            continue;
+        }
+        if (quote) {
+            out += c;
+            ++i;
+            if (c == quote) quote = 0;
+            continue;
+        }
+        if (c == '\'' || c == '"') { quote = c; out += c; ++i; continue; }
+        if (c == '/' && i + 1 < text.size() && text[i + 1] == '*') {
+            const std::size_t close = text.find("*/", i + 2);
+            if (close == std::string_view::npos) return false;
+            out += ' ';
+            i = close + 2;
+            continue;
+        }
+        out += c;
+        ++i;
+    }
+    return quote == 0;
+}
+
+// SVG 2's <dasharray> is a list, not one number: comma and/or whitespace
+// separated <number>, <length> and <percentage> components, or the lone
+// keyword none. Keep the splitter here, next to the scalar geometry grammar,
+// so the presentation-attribute path and the document cascade reject the same
+// malformed lists. Parentheses (notably calc()) hide their own separators.
+bool svg_dasharray_split(std::string_view raw, std::vector<std::string>& out) {
+    out.clear();
+    std::string cleaned;
+    if (!svg_dasharray_clean_comments(raw, cleaned)) return false;
+    std::string current;
+    int depth = 0;
+    bool comma = false;
+    const auto finish = [&]() {
+        const std::string part = std::string(trim_wsp(current));
+        current.clear();
+        if (!part.empty()) out.push_back(part);
+    };
+    for (std::size_t i = 0; i < cleaned.size(); ++i) {
+        const char c = cleaned[i];
+        if (c == '\\') {
+            current += c;
+            if (i + 1 < cleaned.size()) current += cleaned[++i];
+            continue;
+        }
+        if (c == '(') { ++depth; current += c; continue; }
+        if (c == ')') {
+            if (depth == 0) return false;
+            --depth;
+            current += c;
+            continue;
+        }
+        if (depth == 0 && (std::isspace(static_cast<unsigned char>(c)) || c == ',')) {
+            finish();
+            if (c == ',') {
+                // A comma must follow a component and may not be doubled or
+                // left at the end. Whitespace around it is harmless.
+                if (out.empty() || comma) return false;
+                comma = true;
+            }
+            continue;
+        }
+        if (c == ';' || c == '{' || c == '}' || c == '!' || c == '\'' || c == '"') return false;
+        current += c;
+        comma = false;
+    }
+    if (depth != 0 || comma) return false;
+    finish();
+    return !out.empty();
+}
+
+bool svg_dasharray_component_syntax(std::string_view raw) {
+    const std::string value = to_lower_ascii(trim_wsp(raw));
+    if (value.empty() || value == "none" || svg_spacing_wide(value)) return false;
+    double number = 0.0;
+    std::string unit;
+    if (svg_spacing_number(value, number, unit))
+        return std::isfinite(number) && number >= 0.0 && (unit.empty() || svg_spacing_unit(unit));
+    if (css_scan_var_functions(value) == CssVarScan::Present) return true;
+    if (!svg_opacity_operator_spacing(value)) return false;
+    CalcNode root;
+    if (!calc_parse(value, root)) return false;
+    const int kind = svg_opacity_classify(root);
+    return (kind == 0 || kind == 1) && svg_geometry_units_known(root);
+}
+
+bool svg_dasharray_syntax(std::string_view raw) {
+    const std::string value = to_lower_ascii(trim_wsp(raw));
+    if (value == "none") return true;
+    if (value.empty() || value.find_first_of(";{}!") != std::string::npos) return false;
+    const auto vars = css_scan_var_functions(value);
+    if (vars == CssVarScan::Broken) return false;
+    if (vars == CssVarScan::Present) return true; // checked after substitution
+    std::vector<std::string> parts;
+    if (!svg_dasharray_split(value, parts)) return false;
+    if (parts.size() == 1 && to_lower_ascii(trim_wsp(parts.front())) == "none") return true;
+    for (const auto& part : parts)
+        if (!svg_dasharray_component_syntax(part)) return false;
+    return true;
+}
+
+// Resolve one dash list into its two different values. `computed` is the
+// CSSOM/SVG computed list: numbers and absolute lengths are px, percentages
+// stay percentages, and a mixed calculation retains its percentage part.
+// `used` is the paint list in user units, with every percentage resolved
+// against the current viewport diagonal. Keeping both matters when a parent's
+// percentage is inherited by a child.
+bool svg_dasharray_resolve(std::string_view raw, const CalcContext& ctx,
+                           float viewport_w, float viewport_h,
+                           std::string& computed, std::vector<float>& used) {
+    computed.clear();
+    used.clear();
+    const std::string value = to_lower_ascii(trim_wsp(raw));
+    if (value == "none") { computed = "none"; return true; }
+    std::vector<std::string> parts;
+    if (!svg_dasharray_split(value, parts)) return false;
+    if (parts.size() == 1 && to_lower_ascii(trim_wsp(parts.front())) == "none") {
+        computed = "none";
+        return true;
+    }
+    for (const auto& part : parts) {
+        double number = 0.0;
+        std::string unit;
+        std::string one_computed;
+        float one_used = 0.0f;
+        if (svg_spacing_number(part, number, unit)) {
+            if (!std::isfinite(number) || number < 0.0) return false;
+            if (unit.empty()) {
+                one_used = static_cast<float>(number);
+                one_computed = calc_num_text(number) + "px";
+            } else if (unit == "%") {
+                one_used = static_cast<float>(number * ctx.percent_basis / 100.0);
+                one_computed = calc_num_text(number) + "%";
+            } else {
+                const auto px = svg_geometry_length_value(part, ctx, viewport_w, viewport_h);
+                if (!px || *px < 0.0f) return false;
+                one_used = *px;
+                one_computed = calc_num_text(*px) + "px";
+            }
+        } else {
+            CalcNode root;
+            if (!calc_parse(part, root)) return false;
+            const int kind = svg_opacity_classify(root);
+            if ((kind != 0 && kind != 1) || !svg_geometry_units_known(root)) return false;
+            if (!svg_dasharray_prepare_math(root, ctx, viewport_w, viewport_h)) return false;
+            CalcTriple result;
+            if (!calc_eval(root, ctx, result)) return false;
+            double used_value = 0.0;
+            if (result.dimension) {
+                if (!std::isfinite(result.px) || !std::isfinite(result.percent)) return false;
+                used_value = result.px + result.percent * ctx.percent_basis / 100.0;
+            } else {
+                if (!std::isfinite(result.number)) return false;
+                used_value = result.number;
+            }
+            if (!std::isfinite(used_value)) return false;
+            // The dash grammar's range is [0,inf). A negative top-level
+            // literal was rejected above; a math function is different: its
+            // terms may be negative, and its evaluated result is clamped to
+            // the non-negative range rather than making the declaration invalid.
+            used_value = std::max(0.0, used_value);
+            one_used = static_cast<float>(used_value);
+            bool percentage = false, length = false;
+            svg_dasharray_math_shape(root, percentage, length);
+            if (percentage && length && result.dimension) {
+                // A mixed calculation is not one absolute length: keep its
+                // percentage and its px part symbolic for the computed value.
+                // The used value above has already resolved both against the
+                // current SVG viewport and clamped the result to zero.
+                one_computed = calc_detail::serialize_root(root);
+            } else if (result.dimension) {
+                if (percentage) one_computed = calc_num_text(std::max(0.0, result.percent)) + "%";
+                else one_computed = calc_num_text(std::max(0.0, result.px)) + "px";
+            } else {
+                one_computed = calc_num_text(std::max(0.0, result.number)) + "px";
+            }
+        }
+        if (!std::isfinite(one_used) || one_used < 0.0f) return false;
+        if (!computed.empty()) computed += ", ";
+        computed += one_computed;
+        used.push_back(one_used);
+    }
+    return !used.empty();
 }
 
 bool svg_spacing_number(std::string_view raw, double& number, std::string& unit) {
@@ -713,12 +1057,17 @@ void apply_style_property(SvgStyle& style, std::string_view prop_raw, std::strin
         if (val_lower == "none") {
             style.stroke_dasharray.clear();
         } else {
-            auto nums = parse_number_list(val);
-            bool ok = !nums.empty();
-            for (float d : nums) {
-                if (d < 0.0f) ok = false;
-            }
-            if (ok) style.stroke_dasharray = std::move(nums);
+            // This is the no-document-cascade path (bounding-box and marker
+            // helpers). The main painter supplies the real viewport through
+            // SvgFontCascade; ref_size is already its normalized diagonal.
+            CalcContext context;
+            context.em = style.font_size;
+            context.rem = 16.0f;
+            context.percent_basis = ref_size;
+            std::string computed;
+            std::vector<float> nums;
+            if (svg_dasharray_resolve(val, context, ref_size, ref_size, computed, nums))
+                style.stroke_dasharray = std::move(nums);
         }
     } else if (prop == "stroke-dashoffset") {
         float off = 0.0f;
@@ -817,9 +1166,52 @@ constexpr char kSvgColorValue[] = "--litebird-svg-color-value-1431";
 constexpr char kSvgOpacityValue[] = "--litebird-svg-opacity-value-1471";
 constexpr char kSvgFillOpacityValue[] = "--litebird-svg-fill-opacity-value-1471";
 constexpr char kSvgStrokeOpacityValue[] = "--litebird-svg-stroke-opacity-value-1471";
+// Phase 1521: the stroke geometry properties and fill-rule, on the same
+// machinery. All six are inherited; stroke-width and stroke-dashoffset are
+// lengths (canonicalised to px in resolve_paints), stroke-miterlimit a
+// number, the other three keywords.
+constexpr char kSvgStrokeWidthProbe[] = "--litebird-svg-stroke-width-probe-1521";
+constexpr char kSvgStrokeLinecapProbe[] = "--litebird-svg-stroke-linecap-probe-1521";
+constexpr char kSvgStrokeLinejoinProbe[] = "--litebird-svg-stroke-linejoin-probe-1521";
+constexpr char kSvgStrokeMiterlimitProbe[] = "--litebird-svg-stroke-miterlimit-probe-1521";
+constexpr char kSvgStrokeDashoffsetProbe[] = "--litebird-svg-stroke-dashoffset-probe-1521";
+constexpr char kSvgFillRuleProbe[] = "--litebird-svg-fill-rule-probe-1521";
+// Phase 1639: dasharray is a list, so it has its own probe and two resolved
+// forms. The value is the computed list; the used value is the px list the
+// canvas consumes. Nested-viewport percentage bases remain Phase 1521's open
+// clause and are not changed here.
+constexpr char kSvgStrokeDasharrayProbe[] = "--litebird-svg-stroke-dasharray-probe-1639";
+constexpr char kSvgStrokeDasharrayValue[] = "--litebird-svg-stroke-dasharray-value-1639";
+constexpr char kSvgStrokeDasharrayUsedValue[] = "--litebird-svg-stroke-dasharray-used-value-1639";
+constexpr char kSvgStrokeWidthValue[] = "--litebird-svg-stroke-width-value-1521";
+constexpr char kSvgStrokeLinecapValue[] = "--litebird-svg-stroke-linecap-value-1521";
+constexpr char kSvgStrokeLinejoinValue[] = "--litebird-svg-stroke-linejoin-value-1521";
+constexpr char kSvgStrokeMiterlimitValue[] = "--litebird-svg-stroke-miterlimit-value-1521";
+constexpr char kSvgStrokeDashoffsetValue[] = "--litebird-svg-stroke-dashoffset-value-1521";
+constexpr char kSvgFillRuleValue[] = "--litebird-svg-fill-rule-value-1521";
+// Phase 1595: display and visibility use the same cascade probes as the
+// other SVG properties. They are not paint servers, but they need the same
+// origin, layer, inline and rollback bookkeeping before the painter reads
+// them.
+constexpr char kSvgDisplayProbe[] = "--litebird-svg-display-probe-1595";
+constexpr char kSvgVisibilityProbe[] = "--litebird-svg-visibility-probe-1595";
+constexpr char kSvgDisplayValue[] = "--litebird-svg-display-value-1595";
+constexpr char kSvgVisibilityValue[] = "--litebird-svg-visibility-value-1595";
+
+// The Phase 1521 family: every property it admits to the cascade.
+bool svg_geometry_property(std::string_view property) {
+    return property == "stroke-width" || property == "stroke-linecap" || property == "stroke-linejoin" ||
+           property == "stroke-miterlimit" || property == "stroke-dashoffset" || property == "fill-rule";
+}
+
+bool svg_display_or_visibility(std::string_view property) {
+    return property == "display" || property == "visibility";
+}
 
 bool svg_paint_property(std::string_view property) {
-    return property == "fill" || property == "stroke" || property == "color" || svg_opacity_property(property);
+    return property == "fill" || property == "stroke" || property == "color" ||
+           property == "stroke-dasharray" || svg_opacity_property(property) ||
+           svg_geometry_property(property) || svg_display_or_visibility(property);
 }
 
 bool svg_paint_bucket_name(std::string_view name) {
@@ -828,15 +1220,30 @@ bool svg_paint_bucket_name(std::string_view name) {
            name.starts_with("--litebird-svg-color-bucket-1431-") ||
            name.starts_with("--litebird-svg-opacity-bucket-1471-") ||
            name.starts_with("--litebird-svg-fill-opacity-bucket-1471-") ||
-           name.starts_with("--litebird-svg-stroke-opacity-bucket-1471-");
+           name.starts_with("--litebird-svg-stroke-opacity-bucket-1471-") ||
+           name.starts_with("--litebird-svg-stroke-width-bucket-1521-") ||
+           name.starts_with("--litebird-svg-stroke-linecap-bucket-1521-") ||
+           name.starts_with("--litebird-svg-stroke-linejoin-bucket-1521-") ||
+           name.starts_with("--litebird-svg-stroke-miterlimit-bucket-1521-") ||
+           name.starts_with("--litebird-svg-stroke-dashoffset-bucket-1521-") ||
+           name.starts_with("--litebird-svg-stroke-dasharray-bucket-1639-") ||
+           name.starts_with("--litebird-svg-fill-rule-bucket-1521-") ||
+           name.starts_with("--litebird-svg-display-bucket-1595-") ||
+           name.starts_with("--litebird-svg-visibility-bucket-1595-");
 }
 
 bool svg_internal_paint_property(std::string_view name) {
     return name == kSvgFontProbe || name == kSvgFillProbe || name == kSvgStrokeProbe || name == kSvgColorProbe ||
            name == kSvgOpacityProbe || name == kSvgFillOpacityProbe || name == kSvgStrokeOpacityProbe ||
+           name == kSvgStrokeWidthProbe || name == kSvgStrokeLinecapProbe || name == kSvgStrokeLinejoinProbe ||
+           name == kSvgStrokeMiterlimitProbe || name == kSvgStrokeDashoffsetProbe || name == kSvgFillRuleProbe ||
+           name == kSvgStrokeDasharrayProbe || name == kSvgDisplayProbe || name == kSvgVisibilityProbe ||
            name == kSvgFillValue || name == kSvgStrokeValue || name == kSvgColorValue ||
            name == kSvgOpacityValue || name == kSvgFillOpacityValue || name == kSvgStrokeOpacityValue ||
-           svg_paint_bucket_name(name);
+           name == kSvgStrokeWidthValue || name == kSvgStrokeLinecapValue || name == kSvgStrokeLinejoinValue ||
+           name == kSvgStrokeMiterlimitValue || name == kSvgStrokeDashoffsetValue || name == kSvgFillRuleValue ||
+           name == kSvgStrokeDasharrayValue || name == kSvgStrokeDasharrayUsedValue ||
+           name == kSvgDisplayValue || name == kSvgVisibilityValue || svg_paint_bucket_name(name);
 }
 
 struct SvgPaintWinner {
@@ -878,8 +1285,78 @@ std::string svg_color_value(const Color& color) {
 }
 
 std::string svg_paint_initial(std::string_view property) {
+    if (property == "display") return "inline";
+    if (property == "visibility") return "visible";
+    if (property == "stroke-dasharray") return "none";
     if (svg_opacity_property(property)) return "1";
+    if (property == "stroke-width") return "1";
+    if (property == "stroke-dashoffset") return "0";
+    if (property == "stroke-miterlimit") return "4";
+    if (property == "stroke-linecap") return "butt";
+    if (property == "stroke-linejoin") return "miter";
+    if (property == "fill-rule") return "nonzero";
     return property == "stroke" ? "none" : "black";
+}
+
+std::string svg_display_value(Display display) {
+    switch (display) {
+    case Display::Inline: return "inline";
+    case Display::Block: return "block";
+    case Display::Flex: return "flex";
+    case Display::Grid: return "grid";
+    case Display::None: return "none";
+    case Display::InlineBlock: return "inline-block";
+    case Display::InlineFlex: return "inline-flex";
+    case Display::InlineGrid: return "inline-grid";
+    case Display::Table: return "table";
+    case Display::InlineTable: return "inline-table";
+    case Display::TableRow: return "table-row";
+    case Display::TableCell: return "table-cell";
+    case Display::TableRowGroup: return "table-row-group";
+    case Display::TableColumn: return "table-column";
+    case Display::TableColumnGroup: return "table-column-group";
+    case Display::TableCaption: return "table-caption";
+    case Display::Contents: return "contents";
+    case Display::ListItem: return "list-item";
+    case Display::FlowRoot: return "flow-root";
+    }
+    return "inline";
+}
+
+Display svg_display_from_value(std::string_view raw) {
+    const std::string value = to_lower_ascii(trim_wsp(raw));
+    if (value == "none") return Display::None;
+    if (value == "block" || value == "block flow" || value == "block ruby" || value == "block list-item") return Display::Block;
+    if (value == "flex" || value == "block flex") return Display::Flex;
+    if (value == "grid" || value == "block grid") return Display::Grid;
+    if (value == "inline-block" || value == "inline flow-root") return Display::InlineBlock;
+    if (value == "inline-flex" || value == "inline flex") return Display::InlineFlex;
+    if (value == "inline-grid" || value == "inline grid") return Display::InlineGrid;
+    if (value == "table" || value == "block table") return Display::Table;
+    if (value == "inline-table" || value == "inline table") return Display::InlineTable;
+    if (value == "table-row") return Display::TableRow;
+    if (value == "table-cell") return Display::TableCell;
+    if (value == "table-row-group" || value == "table-header-group" || value == "table-footer-group") return Display::TableRowGroup;
+    if (value == "table-column") return Display::TableColumn;
+    if (value == "table-column-group") return Display::TableColumnGroup;
+    if (value == "table-caption") return Display::TableCaption;
+    if (value == "contents") return Display::Contents;
+    if (value == "list-item") return Display::ListItem;
+    if (value == "flow-root" || value == "block flow-root") return Display::FlowRoot;
+    return Display::Inline;
+}
+
+std::string svg_visibility_value(Visibility visibility) {
+    if (visibility == Visibility::Hidden) return "hidden";
+    if (visibility == Visibility::Collapse) return "collapse";
+    return "visible";
+}
+
+Visibility svg_visibility_from_value(std::string_view raw) {
+    const std::string value = to_lower_ascii(trim_wsp(raw));
+    if (value == "hidden") return Visibility::Hidden;
+    if (value == "collapse") return Visibility::Collapse;
+    return Visibility::Visible;
 }
 
 bool svg_css_wide(std::string_view value) {
@@ -894,8 +1371,33 @@ std::optional<std::string> svg_paint_value(std::string_view property, std::strin
     if (svg_css_wide(value)) return value;
     const CssVarScan vars = css_scan_var_functions(value);
     if (vars == CssVarScan::Broken) return std::nullopt;
+    if (svg_display_or_visibility(property)) {
+        if (vars == CssVarScan::Present) return value;
+        if (!css_keyword_value_is_valid(property, value)) return std::nullopt;
+        return to_lower_ascii(value);
+    }
+    if (property == "stroke-dasharray")
+        return svg_dasharray_syntax(value) ? std::optional<std::string>(value) : std::nullopt;
     if (svg_opacity_property(property))
         return svg_opacity_syntax(value) ? std::optional<std::string>(value) : std::nullopt;
+    if (svg_geometry_property(property)) {
+        if (vars == CssVarScan::Present) return value;
+        if (property == "stroke-width" || property == "stroke-dashoffset")
+            return svg_geometry_syntax(value, true) ? std::optional<std::string>(value) : std::nullopt;
+        if (property == "stroke-miterlimit")
+            return svg_geometry_syntax(value, false) ? std::optional<std::string>(value) : std::nullopt;
+        const std::string lower = to_lower_ascii(value);
+        if (property == "stroke-linecap") {
+            if (lower == "butt" || lower == "round" || lower == "square") return lower;
+            return std::nullopt;
+        }
+        if (property == "stroke-linejoin") {
+            if (lower == "miter" || lower == "round" || lower == "bevel") return lower;
+            return std::nullopt;
+        }
+        if (lower == "nonzero" || lower == "evenodd") return lower;
+        return std::nullopt;
+    }
     if (vars == CssVarScan::Present) return value;
     if (property == "color") return CssColor::is_valid_syntax(value) ? std::optional<std::string>(value) : std::nullopt;
     if (property == "fill" || property == "stroke") {
@@ -906,20 +1408,38 @@ std::optional<std::string> svg_paint_value(std::string_view property, std::strin
 }
 
 const char* svg_paint_probe(std::string_view property) {
+    if (property == "display") return kSvgDisplayProbe;
+    if (property == "visibility") return kSvgVisibilityProbe;
     if (property == "fill") return kSvgFillProbe;
     if (property == "stroke") return kSvgStrokeProbe;
     if (property == "opacity") return kSvgOpacityProbe;
     if (property == "fill-opacity") return kSvgFillOpacityProbe;
     if (property == "stroke-opacity") return kSvgStrokeOpacityProbe;
+    if (property == "stroke-width") return kSvgStrokeWidthProbe;
+    if (property == "stroke-linecap") return kSvgStrokeLinecapProbe;
+    if (property == "stroke-linejoin") return kSvgStrokeLinejoinProbe;
+    if (property == "stroke-miterlimit") return kSvgStrokeMiterlimitProbe;
+    if (property == "stroke-dashoffset") return kSvgStrokeDashoffsetProbe;
+    if (property == "stroke-dasharray") return kSvgStrokeDasharrayProbe;
+    if (property == "fill-rule") return kSvgFillRuleProbe;
     return kSvgColorProbe;
 }
 
 const char* svg_paint_computed(std::string_view property) {
+    if (property == "display") return kSvgDisplayValue;
+    if (property == "visibility") return kSvgVisibilityValue;
     if (property == "fill") return kSvgFillValue;
     if (property == "stroke") return kSvgStrokeValue;
     if (property == "opacity") return kSvgOpacityValue;
     if (property == "fill-opacity") return kSvgFillOpacityValue;
     if (property == "stroke-opacity") return kSvgStrokeOpacityValue;
+    if (property == "stroke-width") return kSvgStrokeWidthValue;
+    if (property == "stroke-linecap") return kSvgStrokeLinecapValue;
+    if (property == "stroke-linejoin") return kSvgStrokeLinejoinValue;
+    if (property == "stroke-miterlimit") return kSvgStrokeMiterlimitValue;
+    if (property == "stroke-dashoffset") return kSvgStrokeDashoffsetValue;
+    if (property == "stroke-dasharray") return kSvgStrokeDasharrayValue;
+    if (property == "fill-rule") return kSvgFillRuleValue;
     return kSvgColorValue;
 }
 
@@ -933,7 +1453,11 @@ std::string svg_paint_bucket(std::string_view layer, bool inline_style = false) 
 }
 
 std::string svg_paint_bucket_property(std::string_view property, bool important, const std::string& bucket) {
-    return "--litebird-svg-" + std::string(property) + (svg_opacity_property(property) ? "-bucket-1471-" : "-bucket-1431-") +
+    const char* stamp = svg_opacity_property(property) ? "1471" :
+                        property == "stroke-dasharray" ? "1639" :
+                        svg_geometry_property(property) ? "1521" :
+                        svg_display_or_visibility(property) ? "1595" : "1431";
+    return "--litebird-svg-" + std::string(property) + "-bucket-" + stamp + "-" +
            (important ? "i-" : "n-") + bucket;
 }
 
@@ -1223,7 +1747,7 @@ std::optional<std::string> svg_font_size_value(std::string_view raw, bool presen
         keyword("smaller") || keyword("larger") || keyword("inherit") || keyword("initial") ||
         keyword("unset") || keyword("revert") || keyword("revert-layer")) return value;
     if (lower.starts_with("calc(") || lower.starts_with("min(") || lower.starts_with("max(") ||
-        lower.starts_with("clamp(") || lower.starts_with("var(") || lower.starts_with("env(") ||
+        lower.starts_with("clamp(") || css_begins_with_variable_call(value) || lower.starts_with("env(") ||
         lower.starts_with("abs(") || lower.starts_with("sign(")) {
         int depth = 0;
         for (std::size_t i = 0; i < value.size(); ++i) {
@@ -1395,7 +1919,9 @@ void svg_filter_font_declarations(std::vector<Declaration>& declarations, const 
         } else if (declaration.property == "all" &&
                    (svg_css_wide(declaration.value) || css_scan_var_functions(declaration.value) == CssVarScan::Present)) {
             filtered.push_back(declaration);
-            for (const char* property : {"fill", "stroke", "color", "opacity", "fill-opacity", "stroke-opacity"}) {
+            for (const char* property : {"fill", "stroke", "color", "opacity", "fill-opacity", "stroke-opacity",
+                                         "stroke-width", "stroke-linecap", "stroke-linejoin", "stroke-miterlimit",
+                                         "stroke-dashoffset", "stroke-dasharray", "fill-rule", "display", "visibility"}) {
                 Declaration part{property, declaration.value, declaration.important};
                 svg_add_paint_probes(filtered, part, bucket);
             }
@@ -1433,7 +1959,8 @@ public:
         const std::string lower = to_lower_ascii(raw);
         if (lower.find("font") == std::string::npos && lower.find("fill") == std::string::npos &&
             lower.find("stroke") == std::string::npos && lower.find("color") == std::string::npos &&
-            lower.find("opacity") == std::string::npos && lower.find("all") == std::string::npos &&
+            lower.find("opacity") == std::string::npos && lower.find("display") == std::string::npos &&
+            lower.find("visibility") == std::string::npos && lower.find("all") == std::string::npos &&
             lower.find('\\') == std::string::npos) return;
         std::string clean;
         bool changed = false;
@@ -1484,7 +2011,9 @@ public:
             } else if (d && d->property == "all" &&
                        (svg_css_wide(d->value) || css_scan_var_functions(d->value) == CssVarScan::Present)) {
                 clean += segment + ";";
-                for (const char* property : {"fill", "stroke", "color", "opacity", "fill-opacity", "stroke-opacity"}) {
+                for (const char* property : {"fill", "stroke", "color", "opacity", "fill-opacity", "stroke-opacity",
+                                             "stroke-width", "stroke-linecap", "stroke-linejoin", "stroke-miterlimit",
+                                             "stroke-dashoffset", "stroke-dasharray", "fill-rule", "display", "visibility"}) {
                     Declaration paint{property, d->value, d->important};
                     paint_probes(paint);
                 }
@@ -1705,6 +2234,23 @@ struct SvgCascadeResult {
     SvgTextSpacing spacing;
 };
 
+// Defined beside the geometry helpers further down the file: the coordinate
+// system an `<svg>`'s children draw in, which is what their percentages
+// resolve against. Phase 1700 needs it here, at the cascade, so that a
+// nested `<svg>`'s own viewport is the basis inside it.
+void svg_viewport_of(const std::shared_ptr<Element>& svg, float& width, float& height);
+
+// The percentage basis a stroke length is resolved against: the viewport the
+// element draws in, and its normalised diagonal `sqrt(w^2 + h^2) / sqrt(2)`
+// (SVG 2 §7.10, Phase 1521's rule). The cascade is built for the root
+// viewport; a nested `<svg>` that establishes a viewport makes its own
+// (Phase 1700), and this is what carries it to the element being resolved.
+struct SvgViewportBasis {
+    float width{0.0f};
+    float height{0.0f};
+    float diagonal{0.0f};
+};
+
 class SvgFontCascade {
 public:
     SvgFontCascade(const std::shared_ptr<Element>& root, float viewport_w, float viewport_h) {
@@ -1715,6 +2261,14 @@ public:
         }
         m_resolver.set_viewport(viewport_w, viewport_h);
         m_resolver.set_device_viewport(viewport_w, viewport_h);
+        // The percentage basis of the stroke lengths (Phase 1521): the
+        // normalised viewport diagonal, as the painter computes ref_size.
+        // This is the outermost `<svg>`'s basis; an element inside a nested
+        // `<svg>` takes that viewport's own (**Phase 1700**, `basis_for`).
+        m_root = root;
+        m_viewport_w = viewport_w;
+        m_viewport_h = viewport_h;
+        m_diagonal = std::hypot(viewport_w, viewport_h) / 1.41421356f;
 
         StyleSheet probe_sheet;
         probe_sheet.layers.push_back(kSvgFontProbeLayer);
@@ -1731,6 +2285,15 @@ public:
         reset.declarations.push_back({kSvgOpacityProbe, "initial", false});
         reset.declarations.push_back({kSvgFillOpacityProbe, "initial", false});
         reset.declarations.push_back({kSvgStrokeOpacityProbe, "initial", false});
+        reset.declarations.push_back({kSvgStrokeWidthProbe, "initial", false});
+        reset.declarations.push_back({kSvgStrokeLinecapProbe, "initial", false});
+        reset.declarations.push_back({kSvgStrokeLinejoinProbe, "initial", false});
+        reset.declarations.push_back({kSvgStrokeMiterlimitProbe, "initial", false});
+        reset.declarations.push_back({kSvgStrokeDashoffsetProbe, "initial", false});
+        reset.declarations.push_back({kSvgFillRuleProbe, "initial", false});
+        reset.declarations.push_back({kSvgStrokeDasharrayProbe, "initial", false});
+        reset.declarations.push_back({kSvgDisplayProbe, "initial", false});
+        reset.declarations.push_back({kSvgVisibilityProbe, "initial", false});
         reset.declarations.push_back({kSvgLetterProbe, "initial", false});
         reset.declarations.push_back({kSvgWordProbe, "initial", false});
         std::unordered_set<const Element*> seen;
@@ -1894,7 +2457,11 @@ private:
                             const ComputedStyle& style, const std::string& inherited,
                             const std::string& without_winner) const {
         const auto hint = paint_hint(el, property);
-        const std::string fallback = property == "opacity" ? "1" : inherited;
+        // Display does not inherit: an explicit `inherit` reads the parent's
+        // value below, while `unset`, `revert` and an invalid computed value
+        // fall back to its initial value. Visibility does inherit.
+        const std::string fallback = property == "opacity" || property == "display"
+                                         ? svg_paint_initial(property) : inherited;
         auto interpret = [&](const std::string& raw) -> std::optional<std::string> {
             auto value = paint_substitute(raw, style);
             if (!value) return std::nullopt;
@@ -1937,6 +2504,36 @@ private:
             }
         }
         return context;
+    }
+
+    // The viewport `el` draws in. The outermost `<svg>` keeps the basis the
+    // cascade was built with — for an inline `<svg>` in a page that is the
+    // document's viewport, which is what Phase 1521 measured and what the
+    // root diagonal has always been here. An element inside a nested
+    // `<svg>` takes that viewport instead: its `width`/`height` (percentages
+    // against the enclosing viewport) or its `viewBox`, as
+    // `svg_viewport_of` resolves them, and the normalised diagonal of that.
+    // Cached per `<svg>`: the walk is per element, and the same nested
+    // viewport holds for every child of it.
+    SvgViewportBasis basis_for(const std::shared_ptr<Element>& el) const {
+        SvgViewportBasis root_basis;
+        root_basis.width = m_viewport_w;
+        root_basis.height = m_viewport_h;
+        root_basis.diagonal = m_diagonal;
+        if (!el) return root_basis;
+        std::shared_ptr<Element> nearest;
+        for (std::shared_ptr<Node> node = el->parent(); node; node = node->parent()) {
+            auto ancestor = std::dynamic_pointer_cast<Element>(node);
+            if (!ancestor) continue;
+            if (to_lower_ascii(ancestor->tag_name()) == "svg") { nearest = std::move(ancestor); break; }
+        }
+        if (!nearest || nearest == m_root) return root_basis;
+        const auto cached = m_basis_cache.find(nearest.get());
+        if (cached != m_basis_cache.end()) return cached->second;
+        SvgViewportBasis basis;
+        svg_viewport_of(nearest, basis.width, basis.height);
+        basis.diagonal = std::hypot(basis.width, basis.height) / 1.41421356f;
+        return m_basis_cache.emplace(nearest.get(), basis).first->second;
     }
 
     void resolve_paints(const std::shared_ptr<Element>& el, ComputedStyle& style,
@@ -1986,10 +2583,166 @@ private:
             style.custom_properties[svg_paint_computed(property)] = std::to_string(resolved);
             if (std::string_view(property) == "opacity") style.opacity = resolved;
         }
+        // Phase 1521: stroke-width and stroke-dashoffset canonicalise to px
+        // against this element's font and the viewport diagonal, the
+        // miterlimit to a plain number, the three keywords stay keywords.
+        // All six inherit, so an unwon property takes the parent's computed
+        // string, exactly as fill does above.
+        // The calc context for the lengths, built lazily and without the
+        // sibling scan opacity_context does: that scan is O(siblings) per
+        // element, and past the parser's depth cap (HtmlTreeBuilder::
+        // kMaxTreeDepth) a deep nest's remaining elements are ~200k siblings
+        // under one parent, so scanning per element is quadratic and the
+        // deep dumps time out (measured: 221.8s locally at 200k against
+        // 6.1s before this phase; finding 1521). The scan runs only when a
+        // value actually names sibling-index()/sibling-count().
+        // The viewport this element's percentage stroke lengths resolve
+        // against: the nested `<svg>`'s own, or the root's (Phase 1700).
+        // Asked for only when a percentage is actually resolved: a plain
+        // number, px length or keyword is the common case, and a walk to the
+        // nearest `<svg>` per element is not free on a deep tree.
+        std::optional<SvgViewportBasis> basis_holder;
+        const auto basis = [&]() -> const SvgViewportBasis& {
+            if (!basis_holder) basis_holder = basis_for(el);
+            return *basis_holder;
+        };
+        std::optional<CalcContext> geometry_math;
+        bool geometry_siblings = false;
+        const auto geometry_context = [&](const std::string& value) -> CalcContext& {
+            if (!geometry_math) {
+                geometry_math = CalcContext{};
+                geometry_math->em = style.font_size;
+                geometry_math->rem = m_resolver.length_value("1rem", 16.0f);
+                geometry_math->percent_basis = basis().diagonal;
+            }
+            if (!geometry_siblings) {
+                const std::string lower = to_lower_ascii(value);
+                if (lower.find("sibling-index") != std::string::npos ||
+                    lower.find("sibling-count") != std::string::npos) {
+                    geometry_siblings = true;
+                    if (const auto parent = el ? el->parent() : nullptr) {
+                        for (const auto& child : parent->children()) {
+                            if (!child->is_element()) continue;
+                            ++geometry_math->sibling_count;
+                            if (child.get() == el.get())
+                                geometry_math->sibling_index = geometry_math->sibling_count;
+                        }
+                    }
+                }
+            }
+            return *geometry_math;
+        };
+        const auto inherited_of = [&](const char* property) {
+            std::string inherited = svg_paint_initial(property);
+            if (parent) {
+                const auto found = parent->custom_properties.find(svg_paint_computed(property));
+                if (found != parent->custom_properties.end()) inherited = found->second;
+            }
+            return inherited;
+        };
+        for (const char* property : {"stroke-width", "stroke-dashoffset"}) {
+            const std::string inherited = inherited_of(property);
+            const float inherited_px = std::strtof(inherited.c_str(), nullptr);
+            const std::string value = paint_value(property, el, style, inherited, inherited);
+            // A plain number, px length or percentage needs no calc context
+            // (the percentage basis is the diagonal alone); anything else --
+            // units against font or viewport, math functions -- goes through
+            // the evaluator with the lazily built context above.
+            std::optional<float> resolved;
+            {
+                const std::string trimmed = to_lower_ascii(trim_wsp(value));
+                double number = 0.0;
+                std::string unit;
+                if (svg_spacing_number(trimmed, number, unit) && (unit.empty() || unit == "px"))
+                    resolved = static_cast<float>(number);
+                else if (svg_spacing_number(trimmed, number, unit) && unit == "%")
+                    resolved = static_cast<float>(number * basis().diagonal / 100.0);
+                else
+                    resolved = svg_geometry_length_value(value, geometry_context(value), basis().width, basis().height);
+            }
+            if (!resolved || (std::string_view(property) == "stroke-width" && *resolved < 0.0f))
+                resolved = inherited_px;
+            style.custom_properties[svg_paint_computed(property)] = std::to_string(*resolved);
+        }
+        // Phase 1639: dasharray is inherited as a computed list, while the
+        // canvas needs a second, fully resolved list. Resolve both from the
+        // same winning declaration so inheritance, variables and layer
+        // rollback cannot make the script and painter disagree.
+        {
+            const std::string inherited = inherited_of("stroke-dasharray");
+            const std::string value = paint_value("stroke-dasharray", el, style, inherited, inherited);
+            std::string computed;
+            std::vector<float> dash;
+            if (!svg_dasharray_resolve(value, geometry_context(value), basis().width, basis().height, computed, dash)) {
+                computed.clear();
+                dash.clear();
+                if (!svg_dasharray_resolve(inherited, geometry_context(inherited), basis().width, basis().height,
+                                           computed, dash)) {
+                    computed = "none";
+                    dash.clear();
+                }
+            }
+            style.custom_properties[kSvgStrokeDasharrayValue] = computed;
+            std::string used;
+            for (float segment : dash) {
+                if (!used.empty()) used += ",";
+                used += calc_exact_num_text(segment);
+            }
+            style.custom_properties[kSvgStrokeDasharrayUsedValue] = std::move(used);
+        }
+        {
+            const std::string inherited = inherited_of("stroke-miterlimit");
+            const float inherited_number = std::strtof(inherited.c_str(), nullptr);
+            const std::string value = paint_value("stroke-miterlimit", el, style, inherited, inherited);
+            std::optional<float> resolved;
+            {
+                const std::string trimmed = to_lower_ascii(trim_wsp(value));
+                double number = 0.0;
+                std::string unit;
+                if (svg_spacing_number(trimmed, number, unit) && unit.empty())
+                    resolved = static_cast<float>(number);
+                else
+                    resolved = svg_geometry_number_value(value, geometry_context(value));
+            }
+            if (!resolved || *resolved < 1.0f) resolved = inherited_number;
+            style.custom_properties[svg_paint_computed("stroke-miterlimit")] = std::to_string(*resolved);
+        }
+        for (const char* property : {"stroke-linecap", "stroke-linejoin", "fill-rule"}) {
+            const std::string inherited = inherited_of(property);
+            const std::string value = paint_value(property, el, style, inherited, inherited);
+            style.custom_properties[svg_paint_computed(property)] = to_lower_ascii(trim_wsp(value));
+        }
+        // Phase 1595: the shared resolver already understands these two CSS
+        // properties. The probes above tell us whether an author/inline
+        // declaration beat the SVG presentation hint; paint_value then applies
+        // variables, CSS-wide keywords and layer rollback in one place.
+        std::string inherited_display = svg_paint_initial("display");
+        if (parent) {
+            const auto found = parent->custom_properties.find(kSvgDisplayValue);
+            inherited_display = found != parent->custom_properties.end() ? found->second : svg_display_value(parent->display);
+        }
+        const std::string display = paint_value("display", el, style, inherited_display, svg_paint_initial("display"));
+        style.display = svg_display_from_value(display);
+        style.custom_properties[kSvgDisplayValue] = svg_display_value(style.display);
+
+        std::string inherited_visibility = svg_paint_initial("visibility");
+        if (parent) {
+            const auto found = parent->custom_properties.find(kSvgVisibilityValue);
+            inherited_visibility = found != parent->custom_properties.end() ? found->second : svg_visibility_value(parent->visibility);
+        }
+        const std::string visibility = paint_value("visibility", el, style, inherited_visibility, inherited_visibility);
+        style.visibility = svg_visibility_from_value(visibility);
+        style.custom_properties[kSvgVisibilityValue] = svg_visibility_value(style.visibility);
+
         for (auto it = style.custom_properties.begin(); it != style.custom_properties.end();) {
             if (it->first == kSvgFillProbe || it->first == kSvgStrokeProbe || it->first == kSvgColorProbe ||
                 it->first == kSvgOpacityProbe || it->first == kSvgFillOpacityProbe ||
-                it->first == kSvgStrokeOpacityProbe || svg_paint_bucket_name(it->first))
+                it->first == kSvgStrokeOpacityProbe || it->first == kSvgStrokeWidthProbe ||
+                it->first == kSvgStrokeLinecapProbe || it->first == kSvgStrokeLinejoinProbe ||
+                it->first == kSvgStrokeMiterlimitProbe || it->first == kSvgStrokeDashoffsetProbe ||
+                it->first == kSvgFillRuleProbe || it->first == kSvgStrokeDasharrayProbe ||
+                it->first == kSvgDisplayProbe || it->first == kSvgVisibilityProbe ||
+                svg_paint_bucket_name(it->first))
                 it = style.custom_properties.erase(it);
             else ++it;
         }
@@ -2024,7 +2777,7 @@ private:
                 }
             }
         }
-        if (value && value->find("var(") != std::string::npos) {
+        if (value && css_holds_variable_call(*value)) {
             auto props = style->custom_properties;
             props.erase(kSvgFontProbe);
             bool invalid = false;
@@ -2073,7 +2826,7 @@ private:
     }
 
     std::optional<std::string> spacing_value(std::string raw, const ComputedStyle& style) const {
-        if (to_lower_ascii(raw).find("var(") == std::string::npos) return raw;
+        if (!css_holds_variable_call(raw)) return raw;
         // CSS function names ignore ASCII case; custom-property names do not.
         for (std::size_t i = 0; i + 3 < raw.size(); ++i) {
             if ((raw[i] | 0x20) == 'v' && (raw[i + 1] | 0x20) == 'a' &&
@@ -2174,7 +2927,7 @@ private:
             presentation = value.has_value();
         }
         if (!value) return inherited;
-        const bool variable = to_lower_ascii(*value).find("var(") != std::string::npos;
+        const bool variable = css_holds_variable_call(*value);
         value = spacing_value(*value, style);
         if (!value) return inherited;
         if (variable) presentation = false;
@@ -2182,7 +2935,7 @@ private:
             presentation = false;
             value = spacing_rollback(property, el, style, inline_spacing, presentation);
             if (!value) return inherited;
-            if (to_lower_ascii(*value).find("var(") != std::string::npos) {
+            if (css_holds_variable_call(*value)) {
                 value = spacing_value(*value, style);
                 if (!value) return inherited;
                 presentation = false;
@@ -2317,6 +3070,10 @@ private:
     std::unordered_map<std::string, std::string> m_svg_tags;
     std::vector<std::string> m_paint_layers;
     std::vector<std::string> m_spacing_layers;
+    float m_viewport_w{0.0f}, m_viewport_h{0.0f}, m_diagonal{0.0f};
+    std::shared_ptr<Element> m_root;
+    // A nested `<svg>`'s percentage basis, per `<svg>` (Phase 1700).
+    mutable std::unordered_map<const Element*, SvgViewportBasis> m_basis_cache;
     std::shared_ptr<Element> m_top;
     std::shared_ptr<ComputedStyle> m_top_style;
     SvgTextSpacing m_top_spacing;
@@ -2344,6 +3101,32 @@ void apply_svg_font_cascade(SvgStyle& style, const std::shared_ptr<Element>& el,
     if (fill_opacity != values.end()) style.fill_opacity = svg_opacity_value(fill_opacity->second).value_or(1.0f);
     const auto stroke_opacity = values.find(kSvgStrokeOpacityValue);
     if (stroke_opacity != values.end()) style.stroke_opacity = svg_opacity_value(stroke_opacity->second).value_or(1.0f);
+    // Phase 1521: the canonical strings resolve_paints computed. Lengths and
+    // the miterlimit are plain numbers of px by then; the keywords as written.
+    if (const auto width = values.find(kSvgStrokeWidthValue); width != values.end()) {
+        const float v = std::strtof(width->second.c_str(), nullptr);
+        if (v >= 0.0f && std::isfinite(v)) style.stroke_width = v;
+    }
+    if (const auto off = values.find(kSvgStrokeDashoffsetValue); off != values.end()) {
+        const float v = std::strtof(off->second.c_str(), nullptr);
+        if (std::isfinite(v)) style.stroke_dashoffset = v;
+    }
+    if (const auto miter = values.find(kSvgStrokeMiterlimitValue); miter != values.end()) {
+        const float v = std::strtof(miter->second.c_str(), nullptr);
+        if (v >= 1.0f && std::isfinite(v)) style.stroke_miterlimit = v;
+    }
+    if (const auto dash = values.find(kSvgStrokeDasharrayUsedValue); dash != values.end())
+        style.stroke_dasharray = parse_number_list(dash->second);
+    if (const auto cap = values.find(kSvgStrokeLinecapValue); cap != values.end())
+        style.stroke_linecap = cap->second;
+    if (const auto join = values.find(kSvgStrokeLinejoinValue); join != values.end())
+        style.stroke_linejoin = join->second;
+    if (const auto rule = values.find(kSvgFillRuleValue); rule != values.end())
+        style.fill_rule = rule->second == "evenodd" ? FillRule::EvenOdd : FillRule::NonZero;
+    if (const auto display = values.find(kSvgDisplayValue); display != values.end())
+        style.display_none = display->second == "none";
+    if (const auto visibility = values.find(kSvgVisibilityValue); visibility != values.end())
+        style.visible = visibility->second == "visible";
 }
 
 SvgStyle resolve_element_style(
@@ -2354,6 +3137,9 @@ SvgStyle resolve_element_style(
 ) {
     SvgStyle style = parent_style;
     style.opacity = 1.0f;
+    // Display is not inherited. Visibility is, and is copied from the parent
+    // above just as it is in the shared resolver.
+    style.display_none = false;
     static constexpr const char* kPresAttrs[] = {
         "color", "fill", "stroke", "stroke-width", "stroke-linecap",
         "stroke-linejoin", "stroke-miterlimit", "stroke-dasharray",
@@ -4483,7 +5269,7 @@ void render_element(
                         // instance's children. Its opacity is a group of its own.
                         SvgStyle symbol_style = style;
                         apply_svg_font_cascade(symbol_style, target, style, doc_ctx.font_cascade);
-                        if (symbol_style.opacity <= 0.0f) {
+                        if (symbol_style.display_none || symbol_style.opacity <= 0.0f) {
                             active_use_ids.erase(target_id);
                             ctx.restore();
                             return;

@@ -503,8 +503,25 @@ bool run(std::string_view raw, const Url* base, Url& url, std::optional<State> o
     }
     std::string input;
     input.reserve(raw.size());
-    for (char c : raw) {
-        if (c != '\t' && c != '\n' && c != '\r') input += c;
+    for (std::size_t i = 0; i < raw.size(); ++i) {
+        const char c = raw[i];
+        if (c == '\t' || c == '\n' || c == '\r') continue;
+        // The string the URL parser is given is a scalar value string, and a
+        // surrogate is not a scalar value: WebIDL's USVString conversion
+        // replaces an unpaired one with U+FFFD, and so does every browser
+        // that is asked to read an attribute holding one. The bytes that
+        // reach here are that string's UTF-8, where an unpaired surrogate
+        // was written as the three-byte form ED A0 80 to ED BF BF; this
+        // writes U+FFFD's EF BF BD in its place, so the percent-encode that
+        // follows makes `%EF%BF%BD` of it.
+        if (static_cast<unsigned char>(c) == 0xED && i + 2 < raw.size() &&
+            (static_cast<unsigned char>(raw[i + 1]) & 0xE0) == 0xA0 &&
+            (static_cast<unsigned char>(raw[i + 2]) & 0xC0) == 0x80) {
+            input += "\xEF\xBF\xBD";
+            i += 2;
+            continue;
+        }
+        input += c;
     }
 
     State state = override ? *override : State::SchemeStart;

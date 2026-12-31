@@ -38,6 +38,9 @@ static inline std::shared_ptr<litebird::LayoutBox> unwrap_root_for_test(const st
 #include "litebird/render/AvifContainer.hpp"
 #include "litebird/render/Mp4Container.hpp"
 #include "litebird/render/WebmContainer.hpp"
+#include "litebird/render/Mp3Container.hpp"
+#include "litebird/render/MpegTsContainer.hpp"
+#include "litebird/render/MpegPsContainer.hpp"
 #include "litebird/render/OggContainer.hpp"
 #include "litebird/render/MediaAudioCodecs.hpp"
 #include "litebird/render/Av1Decoder.hpp"
@@ -53,6 +56,7 @@ static inline std::shared_ptr<litebird::LayoutBox> unwrap_root_for_test(const st
 #include <cstring>
 #include <climits>
 #include <map>
+#include <mutex>
 #include <set>
 #include "litebird/render/BitmapRenderer.hpp"
 #include "litebird/js/JsInterpreter.hpp"
@@ -77,6 +81,8 @@ static inline std::shared_ptr<litebird::LayoutBox> unwrap_root_for_test(const st
 #include "litebird/dom/ShadowRoot.hpp"
 #include "litebird/dom/CustomElementRegistry.hpp"
 #include "litebird/js/DomBindings.hpp"
+#include "litebird/js/ServiceWorker.hpp"
+#include "litebird/js/CacheStorage.hpp"
 #include "litebird/dom/IntersectionObserver.hpp"
 #include "litebird/dom/ResizeObserver.hpp"
 #include "litebird/dom/History.hpp"
@@ -872,12 +878,12 @@ TEST(bytecode_virtual_machine) {
 
     // Test compiler + VM on arithmetic and variables
     JsInterpreter interp;
-    auto compiled_fn = interp.compile_to_bytecode("let x = 12; let y = 8; x * y;");
+    auto compiled_fn = interp.compile_to_bytecode("{ let x = 12; let y = 8; x * y; }");
     assert(compiled_fn != nullptr);
     assert(!compiled_fn->chunk.code.empty());
 
     // Test execution through VM
-    auto v_res = interp.eval_ast("let x = 12; let y = 8; x * y;");
+    auto v_res = interp.eval_ast("{ let x = 12; let y = 8; x * y; }");
     assert(v_res.to_number() == 96.0);
 }
 
@@ -14519,7 +14525,7 @@ TEST(runaway_js_recursion_reports_range_error) {
     // A recursion shallow enough to fit in any build still evaluates correctly.
     {
         JsInterpreter js;
-        js.eval_ast("function f(n){ if (n === 0) { return 0; } return 1 + f(n - 1); } var r = f(50);");
+        js.eval_ast("{ function f(n){ if (n === 0) { return 0; } return 1 + f(n - 1); } var r = f(50); }");
         assert(js.global_env()->get("r").to_string() == "50");
     }
 
@@ -14527,14 +14533,14 @@ TEST(runaway_js_recursion_reports_range_error) {
     // because the call never completed.
     {
         JsInterpreter js;
-        js.eval_ast("function g(n){ if (n === 0) { return 0; } return 1 + g(n - 1); } var r = g(50000);");
+        js.eval_ast("{ function g(n){ if (n === 0) { return 0; } return 1 + g(n - 1); } var r = g(50000); }");
         assert(js.global_env()->get("r").is_undefined());
     }
 
     // Infinitely recursive function: must not hang or crash.
     {
         JsInterpreter js;
-        js.eval_ast("function forever(){ return forever(); } var r = forever();");
+        js.eval_ast("{ function forever(){ return forever(); } var r = forever(); }");
         assert(js.global_env()->get("r").is_undefined());
     }
 
@@ -14544,8 +14550,8 @@ TEST(runaway_js_recursion_reports_range_error) {
     // empty again.
     {
         JsInterpreter js;
-        js.eval_ast("function g(n){ if (n === 0) { return 0; } return 1 + g(n - 1); } g(50000);");
-        js.eval_ast("function f(n){ if (n === 0) { return 0; } return 1 + f(n - 1); } var r = f(50);");
+        js.eval_ast("{ function g(n){ if (n === 0) { return 0; } return 1 + g(n - 1); } g(50000); }");
+        js.eval_ast("{ function f(n){ if (n === 0) { return 0; } return 1 + f(n - 1); } var r = f(50); }");
         assert(js.global_env()->get("r").to_string() == "50");
     }
 }
@@ -14931,7 +14937,7 @@ TEST(deep_nesting_never_exhausts_the_native_stack) {
         JsInterpreter js;
         js.eval_ast(
             "var head = null; for (var i = 0; i < 500000; i++) head = { next: head };"
-            "function wrap(inner) { return function () { return inner; }; }"
+            "{ function wrap(inner) { return function () { return inner; }; } }"
             "var f = function () { return 0; }; for (var i = 0; i < 200000; i++) f = wrap(f);"
             "var settled = Promise.resolve(0);"
             "for (var i = 0; i < 100000; i++) settled = settled.then(function (v) { return v + 1; });"
@@ -14949,7 +14955,7 @@ TEST(deep_nesting_never_exhausts_the_native_stack) {
         JsInterpreter js;
         js.eval_ast(
             "var head = null; for (var i = 0; i < 300000; i++) head = { next: head };"
-            "function wrap(inner) { return function () { return inner; }; }"
+            "{ function wrap(inner) { return function () { return inner; }; } }"
             "var f = function () { return 0; }; for (var i = 0; i < 100000; i++) f = wrap(f);"
             "var pending = new Promise(function () {});"
             "for (var i = 0; i < 50000; i++) pending = pending.then(function (v) { return v; });");
@@ -14961,7 +14967,7 @@ TEST(deep_nesting_never_exhausts_the_native_stack) {
         js.eval_ast(
             "var a = ['x']; for (var i = 0; i < 200000; i++) a = [a];"
             "var results = [];"
-            "function attempt(fn) { try { fn(); results.push('ok'); } catch (e) { results.push(e instanceof RangeError ? 'range' : 'other'); } }"
+            "{ function attempt(fn) { try { fn(); results.push('ok'); } catch (e) { results.push(e instanceof RangeError ? 'range' : 'other'); } } }"
             "attempt(function () { String(a); });"
             "attempt(function () { a.flat(Infinity); });"
             "attempt(function () { JSON.stringify(a); });"
@@ -20122,7 +20128,7 @@ TEST(js_a_function_is_the_prototype_of_a_function) {
     assert(text("typeof child") == "object");
     assert(text("child.name + ':' + child.length + ':' + (child.prototype === Proto.prototype)") == "Proto:0:true");
     assert(text("var o = { __proto__: Proto }; Object.getPrototypeOf(o) === Proto") == "true");
-    assert(text("function C() {} C.prototype = Proto; Object.getPrototypeOf(new C()) === Proto") == "true");
+    assert(text("{ function C() {} C.prototype = Proto; Object.getPrototypeOf(new C()) === Proto }") == "true");
     // `__proto__:` in a literal sets a prototype and defines no property, so
     // a function written there is not named after it. It was, on `main` too,
     // and nothing could see it: the function could not be got back.
@@ -20136,7 +20142,7 @@ TEST(js_a_function_is_the_prototype_of_a_function) {
     // `[] instanceof Function.prototype`, and Phase 1379 removed the native
     // escape hatch that used to answer `false` here.
     assert(text("var r; try { r = String([] instanceof Function.prototype); } catch (e) { r = e.name; } r") == "TypeError");
-    assert(text("function N() {} N.prototype = 5; var r; try { r = String(({}) instanceof N); } catch (e) { r = e.name; } r") ==
+    assert(text("{ function N() {} N.prototype = 5; var r; try { r = String(({}) instanceof N); } catch (e) { r = e.name; } r }") ==
            "TypeError");
     assert(text("N.prototype = 5; 1 instanceof N") == "false");       // a primitive is answered first
     assert(text("N.prototype = {}; new N() instanceof N") == "true");
@@ -20166,13 +20172,13 @@ TEST(js_a_function_is_the_prototype_of_a_function) {
         VM vm;
         return vm.interpret(compiler.compile_to_bytecode(source)).to_string();
     };
-    assert(on_vm("function F() { return 7; } let c = Object.create(F); Object.getPrototypeOf(c) === F;") == "true");
-    assert(on_vm("function F() { return 7; } let c = Object.create(F); Object.getPrototypeOf(c)();") == "7");
-    assert(on_vm("function F() {} function G() {} Object.setPrototypeOf(F, G); Object.getPrototypeOf(F) === G;") == "true");
-    assert(on_vm("let o = {}; function G() {} Object.setPrototypeOf(o, G); Object.getPrototypeOf(o) === G;") == "true");
-    assert(on_vm("function F() {} Object.getPrototypeOf(F) === null;") == "false");
+    assert(on_vm("{ function F() { return 7; } let c = Object.create(F); Object.getPrototypeOf(c) === F; }") == "true");
+    assert(on_vm("{ function F() { return 7; } let c = Object.create(F); Object.getPrototypeOf(c)(); }") == "7");
+    assert(on_vm("{ function F() {} function G() {} Object.setPrototypeOf(F, G); Object.getPrototypeOf(F) === G; }") == "true");
+    assert(on_vm("{ let o = {}; function G() {} Object.setPrototypeOf(o, G); Object.getPrototypeOf(o) === G; }") == "true");
+    assert(on_vm("{ function F() {} Object.getPrototypeOf(F) === null; }") == "false");
     // A loop is refused there too.
-    assert(on_vm("function F() {} function G() {} Object.setPrototypeOf(F, G); Object.setPrototypeOf(G, F);"
+    assert(on_vm("{ function F() {} function G() {} Object.setPrototypeOf(F, G); Object.setPrototypeOf(G, F); }"
                  "Object.getPrototypeOf(G) === F;") == "false");
 }
 
@@ -27039,7 +27045,7 @@ TEST(private_names_are_identities_and_not_strings) {
     // throw that reaches the host is reported by the interpreter, not rethrown.
     // A parse error is reached the same way, through `eval` in the script: it
     // is a SyntaxError a `catch` clause can see.
-    text("function errName(f) { try { f(); return 'no error'; } catch (e) { return e.name; } }");
+    text("{ function errName(f) { try { f(); return 'no error'; } catch (e) { return e.name; } } }");
     auto syntax_error = [&](const std::string& source) {
         return text(("errName(function () { eval('" + source + "'); })").c_str()) == "SyntaxError";
     };
@@ -27047,24 +27053,30 @@ TEST(private_names_are_identities_and_not_strings) {
     // The field is read and written from inside the class, and is not a
     // property: no string key reaches it, it does not enumerate, and a
     // prototype object is not branded.
-    assert(text(R"JS(
+    assert(text(R"JS({
+
         class C { #x = 41; read() { return this.#x; } write(v) { this.#x = v; } }
         var c = new C();
         c.read() + "|" + (c.write(7), c.read()) + "|" + c['#x'] + "|" + ('#x' in c) +
         "|" + Object.keys(c).length + "|" + Object.getOwnPropertyNames(c).length
-    )JS") == "41|7|undefined|false|0|0");
+    
+})JS") == "41|7|undefined|false|0|0");
 
     // A property a script itself names `#p` is an ordinary property, seen by
     // every walk. It was hidden while a private field was stored under the same
     // kind of name; now that a private member has a table of its own, the `#`
     // prefix is not engine bookkeeping any more.
-    assert(text(R"JS(
+    assert(text(R"JS({
+
         var o = {}; o['#p'] = 1;
         Object.keys(o).join() + "|" + Object.getOwnPropertyNames(o).join() + "|" + JSON.stringify(o)
-    )JS") == "#p|#p|{\"#p\":1}");
+    
+})JS") == "#p|#p|{\"#p\":1}");
 
     // Reading or writing a private field on an object whose class did not make
     // it is a TypeError, not `undefined` and not a new field.
+    // D stays at the top level on purpose: the three scripts below use it, and
+    // a class binding does not leave a block the way a sloppy function does.
     text("class D { #x = 1; read() { return this.#x; } write(v) { this.#x = v; } }");
     assert(text("errName(function () { return new D().read.call({}); })") == "TypeError");
     assert(text("errName(function () { new D().write.call({}, 1); })") == "TypeError");
@@ -27073,66 +27085,82 @@ TEST(private_names_are_identities_and_not_strings) {
 
     // `#p in o` asks the brand question and is the language's `in`, so it is a
     // TypeError on something that is not an object.
-    assert(text(R"JS(
+    assert(text(R"JS({
+
         class E { #x = 1; has(o) { return #x in o; } }
         var e = new E();
         e.has(e) + "|" + e.has({}) + "|" + e.has(Object.create(E.prototype))
-    )JS") == "true|false|false");
-    assert(text("class E { #x = 1; has(o) { return #x in o; } } errName(function () { new E().has(1); })") == "TypeError");
+    
+})JS") == "true|false|false");
+    assert(text("{ class E { #x = 1; has(o) { return #x in o; } } errName(function () { new E().has(1); }) }") == "TypeError");
 
     // Two classes that each have a `#x` have two names, and two evaluations of
     // one class expression have two more: the second cannot read the first's
     // instance, and neither can the other class.
-    assert(text(R"JS(
+    assert(text(R"JS({
+
         class A { #x = 1; get(o) { return o.#x; } }
         class B { #x = 2; get(o) { return o.#x; } }
         var a = new A();
         A.prototype.get.call(new B(), a)
-    )JS") == "1");
-    assert(text(R"JS(
+    
+})JS") == "1");
+    assert(text(R"JS({
+
         function make() { return class { #p = 5; get() { return this.#p; } }; }
         var M = make(), N = make(), n = new N();
         (function () { try { return n.get.call(new M(), n); } catch (e) { return e.name; } })()
-    )JS") == "TypeError");
+    
+})JS") == "TypeError");
 
     // Instance private methods and accessors are part of the brand every
     // instance gets, so a subclass instance has the parent's; a static private
     // field belongs to the constructor that declared it and to nothing below.
-    assert(text(R"JS(
+    assert(text(R"JS({
+
         class P { #m() { return "m"; } get #v() { return "v"; } run() { return this.#m() + this.#v; } }
         class Q extends P {}
         new Q().run() + "|" + new P().run()
-    )JS") == "mv|mv");
-    assert(text(R"JS(
+    
+})JS") == "mv|mv");
+    assert(text(R"JS({
+
         class S { static #n = 1; static bump(o) { return o.#n; } }
         class T extends S {}
         S.bump(S) + "|" + (function () { try { return S.bump(T); } catch (e) { return e.name; } })()
-    )JS") == "1|TypeError");
+    
+})JS") == "1|TypeError");
 
     // A getter without a setter, a setter without a getter, and a method are
     // each a TypeError in the direction they do not support.
-    assert(text(R"JS(class G1 { set #v(v) {} read() { return this.#v; } }
-        errName(function () { new G1().read(); }))JS") == "TypeError");
-    assert(text(R"JS(class G2 { get #v() { return 1; } write() { this.#v = 2; } }
-        errName(function () { new G2().write(); }))JS") == "TypeError");
-    assert(text(R"JS(class G3 { #m() {} write() { this.#m = 1; } }
-        errName(function () { new G3().write(); }))JS") == "TypeError");
+    assert(text(R"JS({
+class G1 { set #v(v) {} read() { return this.#v; } }
+        errName(function () { new G1().read(); })
+})JS") == "TypeError");
+    assert(text(R"JS({
+class G2 { get #v() { return 1; } write() { this.#v = 2; } }
+        errName(function () { new G2().write(); })
+})JS") == "TypeError");
+    assert(text(R"JS({
+class G3 { #m() {} write() { this.#m = 1; } }
+        errName(function () { new G3().write(); })
+})JS") == "TypeError");
 
     // ...and the syntax errors: a private field cannot be deleted, named with
     // `super`, declared twice, or used outside a class that declares it, and
     // `#p` alone is not an expression.
     for (std::string source : {
-             "class H { #x; m() { delete this.#x; } }",
-             "class H { #x; m() { return super.#x; } }",
-             "class H { #x; #x; }",
-             "class H { static #x; #x; }",
-             "class H { #x() {} get #x() {} }",
-             "class H { #constructor() {} }",
-             "class H { m() { return this.#nope; } }",
-             "class H { m() { return #nope in this; } }",
+             "{ class H { #x; m() { delete this.#x; } } }",
+             "{ class H { #x; m() { return super.#x; } } }",
+             "{ class H { #x; #x; } }",
+             "{ class H { static #x; #x; } }",
+             "{ class H { #x() {} get #x() {} } }",
+             "{ class H { #constructor() {} } }",
+             "{ class H { m() { return this.#nope; } } }",
+             "{ class H { m() { return #nope in this; } } }",
              "var h = { #x: 1 };",
-             "class H { #x; m() { return #x; } }",
-             "class H { #x; } new H().#x;",
+             "{ class H { #x; m() { return #x; } } }",
+             "{ class H { #x; } new H().#x; }",
          }) {
         assert(syntax_error(source));
     }
@@ -27140,10 +27168,12 @@ TEST(private_names_are_identities_and_not_strings) {
     // A direct eval written inside the class body can name that class's
     // private fields -- the names are in scope where they were written -- and
     // an eval outside every class cannot.
-    assert(text(R"JS(
+    assert(text(R"JS({
+
         class K { #m() { return "seen"; } v = eval("this.#m()"); }
         new K().v
-    )JS") == "seen");
+    
+})JS") == "seen");
     assert(text("errName(function () { eval('this.#m()'); })") == "SyntaxError");
 }
 
@@ -29223,7 +29253,8 @@ TEST(an_accessor_on_an_array_index_is_its_property) {
 
     // The four tests, as test262 writes them: a setter and no getter, on a
     // hole.
-    js.eval(R"JS(
+    js.eval(R"JS({
+
         var failures = [];
         function check(what, f, want) {
             var got;
@@ -29272,11 +29303,13 @@ TEST(an_accessor_on_an_array_index_is_its_property) {
             a.reduceRight(function (previous, current, index) { seen.push(index + ':' + typeof current); }, 'first');
             return seen;
         }, '["2:number","1:undefined","0:number"]');
-    )JS");
+    
+})JS");
     assert(none_failed());
 
     // A getter is what the index reads, for everything that reads an index.
-    js.eval(R"JS(
+    js.eval(R"JS({
+
         check('a getter on a hole is read by the index, by join and by every callback method', function () {
             var a = [1, , 3];
             Object.defineProperty(a, '1', { get: seven, enumerable: true, configurable: true });
@@ -29320,11 +29353,13 @@ TEST(an_accessor_on_an_array_index_is_its_property) {
         check('JSON.stringify asks the replacer about a hole, as about any index', function () {
             return JSON.parse(JSON.stringify([1, , 3], function (key, value) { return value === undefined ? 'hole' : value; }));
         }, '[1,"hole",3]');
-    )JS");
+    
+})JS");
     assert(none_failed());
 
     // A setter is what a write to the index calls.
-    js.eval(R"JS(
+    js.eval(R"JS({
+
         check('a write calls the setter and stores nothing', function () {
             var log = [];
             var a = [1, 2, 3];
@@ -29353,12 +29388,14 @@ TEST(an_accessor_on_an_array_index_is_its_property) {
             a[1] = 9;
             return a[1];
         }, '7');
-    )JS");
+    
+})JS");
     assert(none_failed());
 
     // Past the end, the array grows to the index, and the places between are
     // holes.
-    js.eval(R"JS(
+    js.eval(R"JS({
+
         check('an accessor past the end makes the array that long', function () {
             var a = [1, 2];
             Object.defineProperty(a, '5', { get: seven, enumerable: true });
@@ -29369,11 +29406,13 @@ TEST(an_accessor_on_an_array_index_is_its_property) {
             Object.defineProperty(a, 0, { get: function () { return 'g'; } });
             return [a.length, a[0], describe(a, 0)];
         }, '[1,"g","get=fn set=undefined enumerable=false configurable=false"]');
-    )JS");
+    
+})JS");
     assert(none_failed());
 
     // delete, a second definition, and length.
-    js.eval(R"JS(
+    js.eval(R"JS({
+
         check('delete takes a configurable accessor away and leaves a hole', function () {
             var a = [1, 2, 3];
             Object.defineProperty(a, '1', { get: seven, configurable: true });
@@ -29458,11 +29497,13 @@ TEST(an_accessor_on_an_array_index_is_its_property) {
             a.push(5);
             return [a.length, a.join()];
         }, '[3,"7,2,5"]');
-    )JS");
+    
+})JS");
     assert(none_failed());
 
     // An array that takes no changes.
-    js.eval(R"JS(
+    js.eval(R"JS({
+
         check('a frozen array refuses an accessor on an element', function () {
             var a = Object.freeze([1, 2]);
             Object.defineProperty(a, '0', { get: seven });
@@ -29489,12 +29530,14 @@ TEST(an_accessor_on_an_array_index_is_its_property) {
             Object.freeze(a);
             return [Object.isFrozen(a), describe(a, 0), a[0]];
         }, '[true,"get=fn set=undefined enumerable=true configurable=false",7]');
-    )JS");
+    
+})JS");
     assert(none_failed());
 
     // The prototype: an index it has is still read, by the methods that read a
     // place too.
-    js.eval(R"JS(
+    js.eval(R"JS({
+
         check('an accessor on Array.prototype makes it one place long, as any index does', function () {
             Object.defineProperty(Array.prototype, '0', { set: nothing, configurable: true });
             var result = [Array.prototype.length, 0 in [, ], [, ].hasOwnProperty(0)];
@@ -29529,13 +29572,15 @@ TEST(an_accessor_on_an_array_index_is_its_property) {
             Array.prototype.length = 0;
             return result;
         }, '["1,p,3",[1,"p",3],[1,"p",3],true,"p",[1,"p",3],[1,"p",3],[1,"p",3],[3,"p",1],3,"p",1]');
-    )JS");
+    
+})JS");
     assert(none_failed());
 
     // The length is taken once, as the standard takes it: an element a getter
     // adds is not looked at. `with` does not read the index it replaces, and
     // `toSpliced` not the places it drops.
-    js.eval(R"JS(
+    js.eval(R"JS({
+
         check('indexOf, includes and lastIndexOf do not look at an element a getter adds', function () {
             function grown() {
                 var a = [20];
@@ -29605,12 +29650,14 @@ TEST(an_accessor_on_an_array_index_is_its_property) {
             var gone = b.includes(undefined, { valueOf: function () { b.length = 1; return 0; } });
             return [found, gone, b.length];
         }, '[true,true,1]');
-    )JS");
+    
+})JS");
     assert(none_failed());
 
     // Whether a hole can read as anything is remembered between holes, and
     // what happens in the middle of a loop is not missed.
-    js.eval(R"JS(
+    js.eval(R"JS({
+
         check('an index Array.prototype gets while a loop is under way is read from then on', function () {
             var a = [1, , , 4];
             var seen = [];
@@ -29667,12 +29714,14 @@ TEST(an_accessor_on_an_array_index_is_its_property) {
             var result = [listed.pop(), plain.pop() === undefined, listed.pop() === undefined, plain.pop() === undefined, listed.length, plain.length];
             return result;
         }, '["listed",true,true,true,1,1]');
-    )JS");
+    
+})JS");
     assert(none_failed());
 
     // What has not changed: a hole with nothing behind it, and an accessor
     // that is not on an index.
-    js.eval(R"JS(
+    js.eval(R"JS({
+
         check('a hole is still no property', function () {
             var a = [1, , 3];
             return [1 in a, a.hasOwnProperty(1), Object.keys(a), describe(a, 1), a[1] === undefined, a.length, describe(a, 0), describe(a, 'length')];
@@ -29694,7 +29743,8 @@ TEST(an_accessor_on_an_array_index_is_its_property) {
             Object.defineProperty(a, 'y', { get: function () { return 2; }, enumerable: true });
             return [Object.keys(a), a.y, a.length, a[1]];
         }, '[["0","1","2","x","y"],2,3,2]');
-    )JS");
+    
+})JS");
     assert(none_failed());
 }
 
@@ -30314,7 +30364,8 @@ TEST(instanceof_asks_symbol_has_instance) {
         return failed.empty();
     };
 
-    js.eval(R"JS(
+    js.eval(R"JS({
+
         var failures = [];
         function check(what, f, want) {
             var got;
@@ -30415,12 +30466,14 @@ TEST(instanceof_asks_symbol_has_instance) {
             try { 1 instanceof (() => {}); } catch (e) { caught = e.name; }
             return caught;
         }, '"none"');
-    )JS");
+    
+})JS");
     assert(none_failed());
 
     // A host constructor with a `prototype` is walked as before, and the ones
     // that have none still answer rather than throw.
-    js.eval(R"JS(
+    js.eval(R"JS({
+
         var failures = [];
         function check(what, f, want) {
             var got = String(f());
@@ -30437,7 +30490,8 @@ TEST(instanceof_asks_symbol_has_instance) {
             try { answer = document.body instanceof Response; } catch (e) { caught = e.name; }
             return answer + ' ' + caught;
         }, 'false none');
-    )JS");
+    
+})JS");
     assert(none_failed());
 }
 
@@ -30671,7 +30725,7 @@ TEST(dataview_and_the_iterating_typed_array_methods) {
 
     JsInterpreter js(nullptr);
     auto text = [&](const char* source) { return js.eval(source).to_string(); };
-    text("function errName(f) { try { f(); return 'no error'; } catch (e) { return e.name; } }");
+    text("{ function errName(f) { try { f(); return 'no error'; } catch (e) { return e.name; } } }");
 
     // ---- construction, and the three properties --------------------------
     assert(text("var b = new ArrayBuffer(16); var d = new DataView(b, 4, 8); d.byteOffset + '|' + d.byteLength") == "4|8");
@@ -30807,9 +30861,11 @@ TEST(dataview_and_the_iterating_typed_array_methods) {
     assert(text("errName(function () { Uint8Array.prototype.map.call([1], function (v) { return v; }); })") == "TypeError");
 
     // ---- a subclass keeps its own prototype ------------------------------
-    assert(text("class L extends Int16Array {}; var l = new L([1, 2]);"
-                "l.map(function (v) { return v + 1; }) instanceof L") == "true");
-    assert(text("class L extends Int16Array {}; var l = new L([3, 1]); l.toSorted() instanceof L") == "true");
+    // L is used by the rest of the same script, so the whole script is one
+    // block: a class binding does not leave a block.
+    assert(text("{ class L extends Int16Array {}; var l = new L([1, 2]);"
+                " l.map(function (v) { return v + 1; }) instanceof L }") == "true");
+    assert(text("{ class L extends Int16Array {}; var l = new L([3, 1]); l.toSorted() instanceof L }") == "true");
 }
 
 TEST(an_array_to_locale_string_asks_every_element)
@@ -31297,7 +31353,8 @@ TEST(reflect_describes_and_answers_extensibility) {
         return failed.empty();
     };
 
-    js.eval(R"JS(
+    js.eval(R"JS({
+
         var failures = [];
         function check(what, f, want) {
             var got;
@@ -31446,7 +31503,8 @@ check('descriptor of an object that is not extensible', function () {
   return desc(Reflect.getOwnPropertyDescriptor(o, 'a'));
 }, '"true true true"');
 failures;
-    )JS");
+    
+})JS");
     if (!none_failed()) { std::cout << "\033[31mFAILED\033[0m"; return; }
     std::cout << "\033[32mPASSED\033[0m";
 }
@@ -32106,7 +32164,8 @@ TEST(text_codec_a_decoder_and_an_encoder_in_script) {
     TestPage page;
     JsInterpreter& js = page.js;
 
-    js.eval(R"JS(
+    js.eval(R"JS({
+
         var failures = [];
         function ok(what, got, want) {
             if (String(got) !== String(want)) failures.push(what + ': got ' + got + ', expected ' + want);
@@ -32226,7 +32285,8 @@ ok('encodeInto empty source', e.encodeInto('', new Uint8Array(4)).written, 0);
 throws('encodeInto needs a view', function() { e.encodeInto('hi', [104, 105]); }, 'TypeError');
 
 if (failures.length) throw new Error(failures.join('\n'));
-    )JS");
+    
+})JS");
 }
 
 TEST(annex_b_string_html_methods) {

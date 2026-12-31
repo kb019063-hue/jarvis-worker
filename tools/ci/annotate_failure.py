@@ -42,6 +42,9 @@ import re
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import ghsanity  # tools/ci/ghsanity.py: the writer-side check, so the rule is in one place
+
 LINE_WIDTH = 260          # characters kept of one line
 ASSERTION_WIDTH = 150     # ...of which an assertion at its end may take these
 BEFORE_MAKE_ERROR = 60    # lines kept before make's first `***`
@@ -192,6 +195,14 @@ def pieces(lines: list[str]) -> list[str]:
 
 
 def escape_data(text: str) -> str:
+    # A failed step's log can carry the shape that makes GitHub answer a read with
+    # unparseable JSON -- a backslash immediately before a `u`, which is what a
+    # compiler or a test suite prints when it quotes an escape. Annotations are the
+    # channel this repository falls back on precisely because it can always be read
+    # (see the docstring), so the payload is mended here: the zero-width separator
+    # changes nothing a person can see in the annotation. The rule lives with the
+    # writer-side check, tools/ci/ghsanity.py, so the two cannot drift apart.
+    text = ghsanity.mend(text)
     return text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
 
 

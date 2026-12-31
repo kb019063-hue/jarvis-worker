@@ -589,15 +589,24 @@ void collect_css_chunks(
 
         std::size_t media_start = i;
         while (i < n && css[i] != ';' && css[i] != '{') ++i;
-        std::string_view import_media = trim_ascii(std::string_view(css).substr(media_start, i - media_start));
+        // `layer`, `layer(name)`, `supports(...)` and then the media list
+        // (CSS Cascading 5 §4.1). A prelude the grammar refuses loads nothing.
+        CssParser::ImportConditions conditions;
+        const bool conditions_ok = CssParser::parse_import_conditions(
+            std::string_view(css).substr(media_start, i - media_start), conditions);
         if (i < n && css[i] == ';') ++i;
         skip_ws_and_comments();
         body_start = i;
         consumed_any_import = true;
 
-        if (!href.empty()) {
+        if (!href.empty() && conditions_ok) {
             std::string wrapped_media;
-            if (media_matches_or_needs_wrapper(import_media, wrapped_media)) {
+            // An import whose `supports()` does not hold loads nothing that
+            // applies, as one whose media does not match; the cascade keeps
+            // none of its rules either way.
+            const bool supports_holds = !conditions.supported ||
+                CssParser::supports_condition_holds(CssParser::import_supports_condition(conditions.supports));
+            if (supports_holds && media_matches_or_needs_wrapper(conditions.media, wrapped_media)) {
                 // Referrer Policy §7.3 + Fetch `#main-fetch` step 2.7 (and
                 // Chromium `StyleRuleImport::RequestStyleSheet` -> `SetReferrer`):
                 // an `@import` carries its importing sheet's URL (or the
@@ -643,6 +652,16 @@ void collect_css_chunks(
                             for (std::size_t k = before; k < chunks_out.size(); ++k) {
                                 chunks_out[k].css_text =
                                     "@media " + wrapped_media + " {\n" + chunks_out[k].css_text + "\n}";
+                            }
+                        }
+                        // `layer` and `layer(name)` put the sheet in a layer of its own:
+                        // an anonymous one for the bare keyword, as `@layer { }` is.
+                        if (conditions.layered) {
+                            const std::string layer_prelude =
+                                conditions.layer.empty() ? std::string("@layer") : "@layer " + conditions.layer;
+                            for (std::size_t k = before; k < chunks_out.size(); ++k) {
+                                chunks_out[k].css_text =
+                                    layer_prelude + " {\n" + chunks_out[k].css_text + "\n}";
                             }
                         }
                         if (inserted_final) visited.erase(sub_final_url);

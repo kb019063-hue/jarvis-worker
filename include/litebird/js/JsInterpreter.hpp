@@ -157,6 +157,7 @@ public:
         drop_frame();
         m_parent = std::move(parent);
         m_is_var_scope = is_var_scope;
+        m_is_parameter_scope = false;
         m_is_with_scope = false;
         m_has_with_ancestor = m_parent ? m_parent->m_has_with_ancestor : false;
         is_simple_catch = false;
@@ -173,6 +174,7 @@ public:
                                bool is_strict) {
         m_parent = std::move(parent);
         m_is_var_scope = is_var_scope;
+        m_is_parameter_scope = false;
         m_is_with_scope = false;
         m_has_with_ancestor = m_parent ? m_parent->m_has_with_ancestor : false;
         is_simple_catch = false;
@@ -199,6 +201,7 @@ public:
         m_with_object = JsValue::make_undefined();
         m_global_object_value = JsValue::make_undefined();
         m_is_var_scope = false;
+        m_is_parameter_scope = false;
         m_is_with_scope = false;
         m_has_with_ancestor = false;
         is_simple_catch = false;
@@ -505,6 +508,15 @@ public:
     /// Function and global environments are variable environments. Lexical
     /// block, catch and loop environments deliberately are not.
     void mark_var_scope() { m_is_var_scope = true; }
+    /// The parameter environment of an ordinary (non-arrow) function whose
+    /// parameter list is not simple (§10.2.11): the environment its
+    /// initializers run in, and the one carrying the function's `arguments`
+    /// object binding in the standard's model. EvalDeclarationInstantiation
+    /// (§19.2.1.4) refuses a sloppy direct eval's `var`/`function`
+    /// declaration of `arguments` from here (Phase 1694); an arrow's
+    /// parameter environment is not marked, having no `arguments` object.
+    void mark_parameter_scope() { m_is_parameter_scope = true; }
+    bool is_parameter_scope() const { return m_is_parameter_scope; }
     std::shared_ptr<JsEnvironment> var_scope() {
         auto scope = shared_from_this();
         while (scope->m_parent && !scope->m_is_var_scope) scope = scope->m_parent;
@@ -661,6 +673,7 @@ private:
 
     std::shared_ptr<JsEnvironment> m_parent;
     bool m_is_var_scope{false};
+    bool m_is_parameter_scope{false};
     bool m_is_with_scope{false};
     bool m_has_with_ancestor{false};
     uint32_t m_agent{0};

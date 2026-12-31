@@ -27,6 +27,16 @@ it gets that far, and why four files of `dom/events/scrolling/` were vendored an
 taken out of the tree: a listing cannot hold a subtest that is sometimes reported and
 sometimes not, nor one that fails on one branch's head and passes in another's lot.
 
+**Phase 1616 added the eighth family, `dom/abort`**: 7 files at the same pin — 6
+tests and the one resource they load — 37 subtests, **35 of them green at the
+first run**, with `abort-signal-any-crash.html` left upstream because its pass
+condition is a garbage collector and a `test-wait` class this runner does not wait
+on. It needed no rule of the road: no engine file moved, and the family's two
+failures went out as a [row of their own](1616-what-the-dom-abort-family-reveals.md).
+That is what a family costs when the API was built once and built properly, and it
+is the shape to look for in the next one: `dom/abort` is 37 subtests and two defects,
+where `dom/events` was 869 and fourteen words.
+
 **Still open:** the next family, and the one after that. Two rules of the road.
 Take a family no other open pull request has named in its `Files:` line — the
 runner's `--filter` makes one family a day's work, and two agents who vendor the
@@ -62,6 +72,31 @@ above. `README.md` says what WPT's whole catalog is: about 120,000 files, of
 which this copy has 476. The row is not finishable by one agent, and that is not
 what it asks for; it asks that each family that comes in be able to say why the
 tests in it fail.
+
+**A family that has come in is not finished either** (Phase 1539, which took 36 rows
+out of the `url/` table Phase 1457 had written). Listing why a test fails and then
+closing the list are different jobs, and the second one is cheaper than it looks from
+a fresh family: the rows of a landed table are already grouped by cause, the runner
+already filters on the directory, and the file names point at the rule. One hazard
+came with it and belongs to every table here: **a word is usually named after the test
+file, which states the test's subject rather than the subtest's cause.**
+`setter-no-strip-c0-control` read as "the engine keeps the control"; the setter
+stripped it correctly and the live pair list had simply been filled from the argument.
+The shape of the rows said so — only three of the five characters, only names ending
+`updates searchParams` — and reading that shape at the time would have found the defect
+in a minute instead of a phase.
+
+**The hazard repeated itself within a day, which is the point.** Phase 1598 took the family's
+next bucket, 93 rows listed as `idna-uts46-not-implemented`. UTS #46 was in the tree — the mapping
+table, the bidi rule, the joiner rule and Punycode all existed, and 2,582 of the same file's cases
+passed. What was missing was a table one Unicode version behind, the arithmetic Hangul composition
+that no pair table lists, and a Punycode *decoder*. So the listing's word named the subsystem at
+its largest gap for the second time, and the same reading settles it: **a genuinely missing
+subsystem fails broadly, and these rows failed narrowly** — not on STD3, not on bidi (the corpus
+excludes both), but on new assignments, on Hangul, and on one comment code. Three words on
+`tests/wpt/README.md` have now been retired for describing the test file instead of the subtest's
+cause. Read the row shape before believing the word, and say in the word what the rows actually
+have in common.
 
 ## Files
 

@@ -40,18 +40,8 @@ TEST(vm_refuses_closures_and_block_functions_hoist) {
     agree("var f = function self(n) { return n <= 1 ? 1 : n * self(n - 1); }; f(4)", "24");
     agree("function o() { var f = function self() { return () => self; }; return typeof f()(); } o()", "function");
     // Strict-mode assignment to a named function expression's own binding
-    // throws TypeError in the interpreter and stays refused by the bytecode compiler.
-    {
-        TestPage walked, compiled;
-        assert(walked.js.eval("var f = function self() { 'use strict'; try { self = 1; } catch (e) { return e.name; } return 'ok'; }; f()").to_string() == "TypeError");
-        bool refused = false;
-        try {
-            compiled.js.eval_bytecode("var f = function self() { 'use strict'; self = 1; return self; }; f()");
-        } catch (const std::exception& e) {
-            refused = std::string(e.what()).find("not supported by the bytecode compiler") != std::string::npos;
-        }
-        assert(refused);
-    }
+    // throws TypeError in both the interpreter and the bytecode VM (Phase 1593).
+    agree("var f = function self() { 'use strict'; try { self = 1; } catch (e) { return e.name; } return 'ok'; }; f()", "TypeError");
 
     // Non-capturing nested functions (shadowed locally or top-level recursion) stay compiled on the VM.
     agree("function o() { let x = 1; function f() { var x = 2; return x; } return f() + ':' + x; } o()", "2:1");

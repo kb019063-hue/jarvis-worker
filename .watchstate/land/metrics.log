@@ -1,0 +1,18 @@
+check_numbers: refreshing the figures the documents publish
+  README.md:77: 1421 -> 1425
+  README.md:139: 1421 -> 1425
+  README.md:841: 1421 -> 1425
+  README.md:917: 1421 -> 1425
+  README.md:924: 1421 -> 1425
+  README.md:1084: 1421/1421 -> 1425/1425
+
+check_numbers: the numbers the documents publish
+  ok    README.md, ROADMAP.md: 11 percentage claims divide
+  ok    tests/js-conformance: 1,203 cases, README.md names 1,203
+  ok    tests/dom-conformance: 678 cases, README.md names 678
+  ok    tests/test_suite.cpp and tests/suites/ hold 1425 suites, as README.md says
+  ok    22 marked claim(s) match docs/metrics.json and the tree
+  ok    ci.yml and the Makefile: 4 floor(s) match the ledger
+  ok    README.md: 12 row(s) of graded answers say what their ledgers have
+
+check_numbers: 0 failure(s)

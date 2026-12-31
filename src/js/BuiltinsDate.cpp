@@ -4,6 +4,7 @@
 // invalid date. Calendar arithmetic is done here with integer day counts; the
 // C library is only asked for the local time-zone offset.
 
+#include "litebird/js/BigInt.hpp"
 #include "litebird/js/JsBuiltins.hpp"
 #include "litebird/js/BuiltinsIntl.hpp"
 #include "litebird/js/EventLoop.hpp"
@@ -670,6 +671,49 @@ JsValue make_date(double t) {
     return JsValue::make_object(cell);
 }
 
+/// The engine slot a Temporal.Instant carries its epoch nanoseconds in;
+/// the slot's absence is the brand check its prototype's accessor makes.
+const char* const kTemporalInstantSlot = "%temporal_instant_ns";
+
+/// The Temporal.Instant range is exactly the Date range in nanoseconds:
+/// ±8.64e21.
+void check_temporal_instant_range(const BigIntData& epoch_ns) {
+    static const BigIntData kMaxEpochNs = *bigint_from_string("8640000000000000000000").big_int_value();
+    BigIntData magnitude = epoch_ns;
+    magnitude.negative = false;
+    if (bigint_compare(magnitude, kMaxEpochNs) > 0) {
+        js_throw_range_error("Temporal.Instant epoch nanoseconds out of range");
+    }
+}
+
+JsValue make_temporal_instant(const JsValue& epoch_ns, JsObject* prototype) {
+    JsValue instance = JsValue::make_object();
+    JsObject* cell = instance.object_val.get();
+    cell->prototype = prototype;
+    cell->slots[kTemporalInstantSlot] = epoch_ns;
+    return instance;
+}
+
+/// %Temporal.Instant.prototype% of the current realm, resolved through the
+/// realm's Temporal global at call time. The natives below must not capture
+/// the prototype value instead: a capture is a handle the collector cannot
+/// see into, so the captured cell counts as held from outside the heap
+/// (see CellRef) — and the prototype's `constructor` points back at the
+/// constructor, closing a cycle the collector then keeps alive for the
+/// life of the process, one per realm. Suite 1008's GC-delta assertion is
+/// what caught that (finding 1633). The current realm at a native call is
+/// the callee's, which is the realm that installed the method/constructor.
+JsObject* temporal_instant_prototype() {
+    JsIntrinsics& realm = JsIntrinsics::get();
+    if (const JsValue* temporal = realm.find_global("Temporal")) {
+        JsValue proto = temporal->get_property("Instant").get_property("prototype");
+        if (proto.is_object_like()) {
+            return proto.property_cell();
+        }
+    }
+    return realm.object_proto;
+}
+
 double arg_or(Args args, size_t index, double fallback) {
     return index < args.size() ? js_to_number(args[index]) : fallback;
 }
@@ -838,6 +882,94 @@ void install_date_builtins(JsIntrinsics& realm) {
         js_throw_type_error("Cannot convert object to primitive value");
     });
     to_primitive.flags = PropertyMap::Configurable; // non-writable, non-enumerable
+
+    // ---- Temporal.Instant and Date.prototype.toTemporalInstant ------------
+    //
+    // The slice of Temporal that Date.prototype.toTemporalInstant returns
+    // (finding 1633), installed with the Date builtins because the
+    // per-realm installer list in JsIntrinsics::install (JsOps.cpp) is a
+    // file other pull requests hold, and Date is the first feature to
+    // reach Temporal. An Instant is an ordinary object whose epoch
+    // nanoseconds ride in an engine slot (kTemporalInstantSlot) that the
+    // prototype's accessor reads; the slot's absence is the brand check.
+    // The rest of Temporal does not exist yet.
+    JsValue instant_prototype = JsValue::make_object();
+    JsValue instant_ctor = js_make_native("Instant", 1, [](Args args) {
+        if (!JsValue::current_is_construct()) {
+            js_throw_type_error("Temporal.Instant is a constructor");
+        }
+        const JsValue& epoch_ns = js_arg(args, 0);
+        if (!epoch_ns.is_bigint()) {
+            js_throw_type_error("Temporal.Instant constructor requires a BigInt");
+        }
+        check_temporal_instant_range(*epoch_ns.big_int_value());
+        // OrdinaryCreateFromConstructor(newTarget, %Temporal.Instant.prototype%):
+        // a new.target naming a prototype object wins over the intrinsic.
+        JsObject* prototype = temporal_instant_prototype();
+        const JsValue* new_target = JsValue::current_new_target();
+        if (new_target && new_target->is_object_like()) {
+            JsValue proto = new_target->get_property("prototype");
+            if (proto.is_object_like()) {
+                prototype = proto.property_cell();
+            }
+        }
+        return make_temporal_instant(epoch_ns, prototype);
+    });
+    instant_ctor.define_property("prototype", instant_prototype, 0);
+    js_define_hidden(instant_prototype.object_val.get(), "constructor", instant_ctor);
+    // The accessor, named the way BuiltinsCollections names its getters
+    // (js_define_getter would put the property under "get epochNanoseconds"
+    // and leave the function itself named "epochNanoseconds").
+    {
+        JsValue epoch_getter = js_make_native("get epochNanoseconds", 0, [](Args) {
+            JsValue receiver = self();
+            JsObject* cell = receiver.property_cell();
+            const JsValue* epoch_ns = cell ? cell->find_slot(kTemporalInstantSlot) : nullptr;
+            if (!epoch_ns) {
+                js_throw_type_error(
+                    "Temporal.Instant.prototype.epochNanoseconds called on incompatible receiver");
+            }
+            return *epoch_ns;
+        });
+        epoch_getter.mark_not_constructor();
+        JsObject* proto_cell = instant_prototype.object_val.get();
+        auto& entry = proto_cell->properties.entry("epochNanoseconds");
+        entry.second = std::move(epoch_getter);
+        entry.setter.reset();
+        entry.flags = PropertyMap::Configurable | PropertyMap::Accessor;
+        proto_cell->has_accessors = true;
+    }
+    {
+        auto& tag = instant_prototype.object_val.get()->properties.entry("@@toStringTag");
+        tag.second = JsValue::make_string("Temporal.Instant");
+        tag.flags = PropertyMap::Configurable;
+    }
+
+    JsValue temporal = JsValue::make_object();
+    temporal.object_val.get()->prototype = nullptr;   // a namespace object
+    temporal.define_property("Instant", instant_ctor, PropertyMap::Writable | PropertyMap::Configurable);
+    {
+        auto& tag = temporal.object_val.get()->properties.entry("@@toStringTag");
+        tag.second = JsValue::make_string("Temporal");
+        tag.flags = PropertyMap::Configurable;
+    }
+    realm.add_global("Temporal", temporal);
+
+    // ECMA-262 Date.prototype.toTemporalInstant ( ): RequireInternalSlot
+    // ([[DateValue]]) is time_slot's TypeError — Date.prototype itself has
+    // no slot here, so it refuses like any other non-Date — then
+    // NumberToBigInt(t) × 10^6, whose NaN case is a RangeError.
+    js_define_method(dp, "toTemporalInstant", 0, [](Args) {
+        const double t = *time_slot(self(), "toTemporalInstant");
+        if (std::isnan(t)) {
+            js_throw_range_error("Invalid Date");
+        }
+        // In BigInt so the ends of the Date range stay exact past 2^53:
+        // js_number_to_string of an integral double is its exact digits.
+        JsValue epoch_ns = bigint_mul(*bigint_from_string(js_number_to_string(t)).big_int_value(),
+                                      *bigint_from_string("1000000").big_int_value());
+        return make_temporal_instant(epoch_ns, temporal_instant_prototype());
+    });
 
     // ---- Value access -----------------------------------------------------
     js_define_method(dp, "getTime", 0, [](Args) { return JsValue::make_number(*time_slot(self(), "getTime")); });

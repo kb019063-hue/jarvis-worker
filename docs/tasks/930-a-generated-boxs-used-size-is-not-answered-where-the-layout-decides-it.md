@@ -70,10 +70,32 @@ with `font: 10px/12px monospace`, the engine against Chromium 158.0.8127.0:
 `min-width` and `min-height` answer `0px` for the initial `auto` on every box
 that is no flex or grid item, and keep `auto` on an item of one, a generated
 box taking the answer of the box its originating element made -- 22 of the 24
-readings the phase took differed on `main` and none differ now. What it leaves
-is the **logical** pair: `min-inline-size` and `min-block-size` read nothing
-when undeclared and do not reach their physical partners, which is row 781's
-question over the min sizes.
+readings the phase took differed on `main` and none differ now. What it left,
+the **logical** pair, is mended too: see below.
+
+**The logical size bounds are mended in Phase 1547**
+([phase](../phases/1547-the-min-and-max-sizes-are-one-family-in-both-spellings.md),
+[finding](../findings/1547-a-size-bound-answered-only-its-own-spelling.md)):
+`min-inline-size`/`min-block-size` and `max-inline-size`/`max-block-size` are
+the same values as their physical partners, by the writing mode's axes -- the
+declaration applied last answers both spellings, a logical name nobody declared
+answers the initial value its partner holds (`0px`, `auto` on a flex or grid
+item, `none` for a `max`), and the same table turns the pair round in a
+vertical mode. 33 readings agree with Chromium 158. What that phase leaves, and
+this row still holds, is the **used** size: `inline-size`/`block-size` answer
+the layout's length in Chromium and `auto` here, as do a box's used
+`width`/`height` under a `min-height` and a vertical mode's used sizes.
+
+**The logical size names are mended in Phase 1584**
+([phase](../phases/1584-a-logical-size-declaration-sizes-the-box.md),
+[finding](../findings/1584-a-logical-size-never-reached-the-box.md)): the six
+logical size declarations now size the box (`inline-size: 50px` is 50 wide,
+`max-inline-size: 40px` clamps, `min-block-size: 40px` holds an empty box open)
+and `getComputedStyle(el).inlineSize`/`blockSize` answer the used length on the
+axis the writing mode gives them, either declaration order. What that leaves,
+and this row still holds, is the **vertical writing mode's layout**: the axis a
+logical size names is right and the other one is the block's own, because the
+engine lays every block out horizontally.
 
 ## Files
 

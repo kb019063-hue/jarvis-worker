@@ -624,6 +624,23 @@ struct SelectorParser {
                                                  "slotted", "part", "cue"};
             if (std::find(std::begin(known), std::end(known), name) == std::end(known)) return false;
             if (has_any_pseudo_element) *has_any_pseudo_element = true;
+            // CSS Shadow Parts §3: `::part(<ident>)`, one identifier and
+            // nothing else. The pseudo-element is the subject, and what it
+            // names is the part of the shadow host's tree it styles.
+            if (name == "part") {
+                if (!functional) return false;
+                ++pos; // '('
+                skip_space();
+                std::string part;
+                if (!read_identifier(part)) return false;
+                skip_space();
+                if (peek() != ')') return false;
+                ++pos;
+                out.kind = Pseudo::Never;
+                out.part_name = part;
+                if (pseudo_element) *pseudo_element = name;
+                return true;
+            }
             // CSS Positioned Layout 4 §3.2: `::backdrop`, the pseudo-element
             // of an element in the top layer. It has no argument, and neither
             // has `::before` or `::after` (CSS Pseudo-Elements 4 §4.1).
@@ -2185,6 +2202,23 @@ long SelectorList::matching_specificity_for_host(const Element& element) const {
 
 long SelectorList::most_specific() const {
     return SelectorSpecificity::of_list(*this);
+}
+
+long SelectorList::matching_specificity_for_part(const Element& host, const std::vector<std::string>& part_names,
+                                                 const Node* scope, const Element* tree_host,
+                                                 bool tree_host_known) const {
+    SelectorMatcher matcher{scope, tree_host_known ? tree_host : tree_host_of(host)};
+    long most = -1;
+    for (const auto& complex : m_selectors) {
+        const std::size_t last = complex.compounds.size() - 1;
+        const auto& subject = complex.compounds[last];
+        if (subject.pseudo_element != "part" || subject.pseudo_element_index < 0) continue;
+        const auto& name = subject.pseudos[static_cast<std::size_t>(subject.pseudo_element_index)].part_name;
+        if (std::find(part_names.begin(), part_names.end(), name) == part_names.end()) continue;
+        if (!matcher.match_complex(complex, last, host, nullptr, /*subject_is_pseudo_element=*/true)) continue;
+        most = std::max(most, SelectorSpecificity::of_complex(complex));
+    }
+    return most;
 }
 
 long SelectorList::matching_specificity_for_pseudo(const Element& element, std::string_view pseudo_element,

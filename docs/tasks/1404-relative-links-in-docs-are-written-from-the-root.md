@@ -17,6 +17,10 @@ request for its own task or in the later run the row allows
 target exists under no name — `docs/tasks/847-…` and `docs/tasks/935-…`
 need the author's word.
 
+**Done in #1561 (no phase, no finding):** `docs/tasks-done.md`, its 67 root-path links, rewritten by
+`tools/docs_relative_links.py --fix` and checked by `--check`: 0 left in scope, and every link resolves from its own file.
+**Still open:** the `docs/tasks/` files (`--scope-tasks`, each in its own task's pull request), and the links whose root target exists under no name, which need the author's word.
+
 ## Files
 
 - `tools/docs_relative_links.py` (measure and rewrite, with `--check` and `--skip`)

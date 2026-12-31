@@ -4,5 +4,5 @@
 # agreeing fails the run until it is deleted, and a disagreement that is not
 # here fails as a REGRESSION. `make diff-style-api-write` writes it from a run,
 # and a person reads what it wrote.
-# 200 cases, 4340 graded answers, 73 excluded, 0 disagreements, 0 unanswered, 0 refusals
+# 200 cases, 4403 graded answers, 74 excluded, 0 disagreements, 0 unanswered, 0 refusals
 #

@@ -149,13 +149,19 @@ CUSTOM_BOUNDARIES = (
     # after a name that ended.
     "--x: a\\var(); color: red", "--x: a\\var(--y; 1px); color: red",
     "--x: \\76 ar(a; b); color: red", "--x: foo\\2d  var(); color: red",
-    # `--x: foo\2d var()` is held back: the declaration is written as both
-    # references write it, but the cascade's read of a custom property asks the
-    # substitution scanner, which finds the variable by the substring `var(` and
-    # so reads the name `var` after the space a hex escape took — and answers
-    # nothing where both references answer `foo\2d var()`. Measured on the branch
-    # base as it is on this head, so it is not this row's cause: finding 1514
-    # names the sites.
+    # `--x: foo\2d var()` is in since Phase 1555: it was held back by the other
+    # half of finding 1514's open cause, the cascade reading the substring `var(`
+    # and so the name `var` after the whitespace a hex escape took. The four values
+    # after it are the same rule at the same door, from the other side: `var`
+    # written as an escape is the function (`\76 ar(--y)` is a reference, and the
+    # name `var(--\79)` gives is `--y`), and `var` written inside a longer token is
+    # not (`1var(--y)` is one dimension with the unit `var`, `#var(--y)` a hash and
+    # `@var(--y)` an at-keyword — a `;` inside any of the three is the end of the
+    # declaration, because none of them opened a function block).
+    "--x: foo\\2d var(); color: red", "--x: \\76 ar(--y); color: red",
+    "--x: var(--\\79); --y: 5px; color: red",
+    "--x: 1var(--y); color: red", "--x: #var(--y); color: red",
+    "--x: @var(--y); color: red",
 )
 
 

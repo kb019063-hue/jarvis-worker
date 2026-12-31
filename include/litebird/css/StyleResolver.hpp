@@ -1305,6 +1305,13 @@ struct ComputedStyle {
     AlignItems align_items{AlignItems::Stretch};
     AlignContent align_content{AlignContent::Stretch};
     AlignSelf align_self{AlignSelf::Auto};
+    /// `align-self: baseline` or `first baseline` (CSS Align 3 §5.2): an item that
+    /// participates in baseline alignment. Layout still places it as `auto`;
+    /// the baseline of an `inline-flex` box reads it (Phase 1546).
+    bool align_self_baseline{false};
+    /// `order` (CSS Flexbox 1 §5.4). Layout places items in document order; the
+    /// baseline of an `inline-flex` box reads it (Phase 1546).
+    int flex_order{0};
     AlignItems justify_items{AlignItems::Stretch};
     AlignSelf justify_self{AlignSelf::Auto};
     float gap{0.0f};
@@ -1363,6 +1370,11 @@ struct ComputedStyle {
     };
     std::vector<GridAutoRowDef> grid_auto_rows;
     std::vector<GridAutoRowDef> grid_auto_columns;
+    /// `grid-auto-flow` (CSS Grid §7.7): bit 1 is `column` (the auto-placement
+    /// fills a column before the next), bit 2 is `dense`. Zero is `row`.
+    static constexpr uint8_t kGridFlowColumn = 1;
+    static constexpr uint8_t kGridFlowDense = 2;
+    uint8_t grid_auto_flow{0};
 
     // CSS UI appearance is non-inherited; the UA gives checkbox/radio auto.
     Appearance appearance{Appearance::None};
@@ -1600,6 +1612,15 @@ public:
     bool matches_selector_for_pseudo(const std::shared_ptr<Element>& element,
                                      const Selector& selector, int which) const;
 
+    /// `::part(name)` (CSS Shadow Parts §3): the name a selector's subject
+    /// pseudo-element names, false for any other selector.
+    static bool part_name_of(const Selector& selector, std::string& name);
+    /// Whether `host` matches what precedes the subject `::part()` of
+    /// `selector`; the pseudo-element left out and its type counted in
+    /// `out_spec`, as CSS Selectors 4 §17 counts it.
+    bool matches_part_of_host(const std::shared_ptr<Element>& host, const Selector& selector,
+                              Specificity* out_spec) const;
+
     /// The style of `element`'s `::backdrop` (CSS Positioned Layout 4 §7.2):
     /// the box the size of the viewport that an element in the top layer has
     /// beneath it. The pseudo-element inherits from nothing, so every property
@@ -1679,7 +1700,10 @@ private:
     // origin; with one origin group here they answer alike.
     static bool is_revert_value(const std::string& keyword);
     /// Applies a single longhand property (no shorthand expansion).
-    void apply_longhand(ComputedStyle& style, const std::string& prop, const std::string& val) const;
+    /// `prop` is by value: a logical size is mapped to the physical one it
+    /// names before anything else is done with it, so every branch below reads
+    /// the name the box is actually sized by.
+    void apply_longhand(ComputedStyle& style, std::string prop, const std::string& val) const;
     /// `text-decoration-thickness`: `auto`, `from-font`, a length or a
     /// percentage/`em` (kind and value). False for anything else.
     bool parse_decoration_thickness(std::string_view val, TextDecorationThickness& kind, float& value) const;
@@ -1757,6 +1781,13 @@ private:
     mutable bool m_inherit_parent_is_slot{false};
     /// The flat-tree parent's style when it makes no box (see `resolve_style`).
     mutable const ComputedStyle* m_flat_parent{nullptr};
+    /// The writing mode the element's own cascade ends with, known before its
+    /// declarations are replayed so that a logical `inline-size` is the axis
+    /// the mode gives it whichever order the two were declared in: Chromium
+    /// 158 lays `inline-size: 50px; writing-mode: vertical-rl` out 12 by 50,
+    /// and the reverse order the same. Empty outside a resolve, where the mode
+    /// already applied is the one to use.
+    mutable std::string m_cascade_writing_mode;
     /// The parent `inherit` takes for a background longhand: none for a slotted
     /// child, so the initial value is kept, as the browser shows; otherwise the
     /// flat-tree parent, which is the box parent unless it makes no box.

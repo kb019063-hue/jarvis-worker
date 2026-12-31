@@ -4,8 +4,9 @@
 // and offset below was read from its segmenter: the fixed cases cover CRLF,
 // combining marks, Devanagari and Bengali conjuncts (GB9c), Hangul jamo and
 // LV/LVT syllables (GB6-GB8), ZWJ emoji, flags, a skin tone, a keycap, and lone
-// surrogates, and 40 seeded strings add a random sample. `word` and `sentence`
-// are not built yet, so they throw a RangeError where Node segments them.
+// surrogates, and 40 seeded strings add a random sample. `word` (Phase 1551) and
+// `sentence` (Phase 1578) are built now, so the rows that said they threw a
+// RangeError say what they answer instead.
 TEST(intl_segmenter_segments_graphemes_as_node_does) {
     using namespace litebird;
     TestPage page;
@@ -132,8 +133,10 @@ TEST(intl_segmenter_segments_graphemes_as_node_does) {
             // ---- granularity: grapheme is the one that works ----------------
             eq('grapheme resolves', new Intl.Segmenter('en', { granularity: 'grapheme' }).resolvedOptions().granularity, 'grapheme');
             eq('default granularity', new Intl.Segmenter().resolvedOptions().granularity, 'grapheme');
-            eq('word throws RangeError', threw(RangeError, () => new Intl.Segmenter('en', { granularity: 'word' })), 'ok');
-            eq('sentence throws RangeError', threw(RangeError, () => new Intl.Segmenter('en', { granularity: 'sentence' })), 'ok');
+            // Phase 1551 added `word`; before it this row said RangeError.
+            eq('word resolves', new Intl.Segmenter('en', { granularity: 'word' }).resolvedOptions().granularity, 'word');
+            // Phase 1578 added `sentence`; before it this row said RangeError.
+            eq('sentence resolves', new Intl.Segmenter('en', { granularity: 'sentence' }).resolvedOptions().granularity, 'sentence');
             eq('unknown throws RangeError', threw(RangeError, () => new Intl.Segmenter('en', { granularity: 'bogus' })), 'ok');
             eq('non-object options throw TypeError', threw(TypeError, () => new Intl.Segmenter('en', 5)), 'ok');
             eq('a call without new throws TypeError', threw(TypeError, () => Intl.Segmenter('en')), 'ok');

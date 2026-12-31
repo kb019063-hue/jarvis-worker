@@ -17,7 +17,10 @@ def main():
     cases = [
         ('uncaught thrown string', 'throw ' + attack, 1, b'', b'Uncaught ' + clean + b'\n'),
         ('uncaught Error object', 'throw new Error(' + attack + ')', 1, b'', b'Uncaught Error: ' + clean + b'\n'),
-        ('unhandled promise rejection', 'Promise.reject(' + attack + ')', 1, b'', b'Uncaught (in promise) ' + clean + b'\n'),
+        # Phase 1535: an ignored rejection is still reported (the bytes below
+        # are the point of this verifier) but the script ran to completion,
+        # so the exit status is 0; only uncaught exceptions fail the run.
+        ('unhandled promise rejection', 'Promise.reject(' + attack + ')', 0, b'', b'Uncaught (in promise) ' + clean + b'\n'),
         ('uncanceled error event keeps original value',
          "addEventListener('error',function(e){console.log('EVENT:'+e.message.length+':'+e.message.charCodeAt(0)+':'+e.error.charCodeAt(9));});throw " + attack,
          1, b'EVENT:10:27:155\n', b'Uncaught ' + clean + b'\n'),

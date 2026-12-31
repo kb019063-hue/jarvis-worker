@@ -64,10 +64,12 @@ TEST(the_bytecode_vm_iterates_for_of) {
     abrupt("var s={}; s[Symbol.iterator]=function(){return {next:function(){return {value:1,done:false};},return:function(){record('r');return 1;}}};for(var x of s){break;}", "r");
     abrupt("var s={}; s[Symbol.iterator]=function(){return {next:function(){return Object.defineProperty({}, 'done', {get:function(){record('d');return Object.create(42);}});},return:function(){record('r');return {};}}};for(var x of s){}", "d");
 
-    // The compiler has no per-iteration lexical environments or assignment
-    // references for patterns, so these remain explicit refusals.
-    for (const char* source : {"for(let x of [1,2]){}", "for(var [x] of [[1]]){}",
-                               "for(var x in [1,2]){}"}) {
+    // Phase 1593 enabled per-iteration lexical loops, destructuring loop
+    // targets, and for...in; async for-await-of remains explicitly refused.
+    agree("var s=''; for(let x of [1,2]){s+=x;} s", "12");
+    agree("var s=''; for(var [x] of [[1],[2]]){s+=x;} s", "12");
+    agree("var s=''; for(var x in [1,2]){s+=x;} s", "01");
+    for (const char* source : {"async function f(){ for await (var x of [1,2]) {} }"}) {
         TestPage page;
         bool refused = false;
         try { page.js.eval_bytecode(source); }

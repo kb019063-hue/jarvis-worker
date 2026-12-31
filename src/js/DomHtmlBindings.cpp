@@ -20,6 +20,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <limits>
+#include <iomanip>
 #include <unordered_map>
 #include <vector>
 
@@ -412,6 +413,9 @@ void define_common_element_members(Iface& I, bool (*accepts)(const Node&)) {
 
 void setup_html_element(Iface& I) {
     Html H(I);
+    H.method("attachInternals", 0, [](Realm& r, Element& el, Args) {
+        return attach_element_internals(r, el);
+    });
     reflect(I, "s:title s:lang b:hidden s:accessKey:accesskey b:inert s:inputMode:inputmode "
                "s:enterKeyHint:enterkeyhint s:autocapitalize");
     H.accessor("popover",
@@ -4956,6 +4960,39 @@ std::vector<double> dash_sequence(const JsValue& value, JsObject* error_prototyp
 // while its context is reachable, and lets the collector reclaim the cycle.
 // Separate slots brand the two WebIDL interfaces even if script changes a
 // context's prototype; neither getter accepts an inheriting/forged receiver.
+// The serialised form of a shadow colour, as Chromium answers it:
+// `#rrggbb` when opaque, else `rgba(r, g, b, a)` with the alpha trimmed
+// to the shortest decimal that reads back to the same byte (0.5, not
+// 0.502: Chromium keeps the parsed alpha as a float, the native state
+// here quantises it to a byte, and the shortest round-tripping decimal
+// is the one Chromium prints for the values pages actually write).
+static std::string shadow_colour_string(Color c) {
+    if (c.a == 255) return c.to_hex();
+    const double alpha = static_cast<double>(c.a) / 255.0;
+    std::string text;
+    for (int precision = 0; precision <= 6 && text.empty(); ++precision) {
+        double scale = 1.0;
+        for (int i = 0; i < precision; ++i) scale *= 10.0;
+        const double rounded = std::round(alpha * scale) / scale;
+        if (std::lround(rounded * 255.0) != c.a) continue;
+        std::ostringstream stream;
+        stream << std::fixed << std::setprecision(precision) << rounded;
+        text = stream.str();
+    }
+    if (text.empty()) {  // not reached: a fine precision always round-trips
+        std::ostringstream stream;
+        stream << std::fixed << std::setprecision(3) << alpha;
+        text = stream.str();
+    }
+    if (text.find('.') != std::string::npos) {
+        while (!text.empty() && text.back() == '0') text.pop_back();
+        if (!text.empty() && text.back() == '.') text.pop_back();
+    }
+    return "rgba(" + std::to_string(static_cast<int>(c.r)) + ", " +
+           std::to_string(static_cast<int>(c.g)) + ", " +
+           std::to_string(static_cast<int>(c.b)) + ", " + text + ")";
+}
+
 void setup_canvas_2d_context(Iface& I) {
     const bool offscreen = std::string_view(I.def.name) == "OffscreenCanvasRenderingContext2D";
     const char* owner_slot = offscreen ? "offscreen2dCanvas" : "html2dCanvas";
@@ -5422,6 +5459,49 @@ void setup_canvas_2d_context(Iface& I) {
         setter.set_payload_captured({type_error_prototype});
         define_accessor_value(I.proto, "globalAlpha", getter, setter);
     }
+    for (const char* name : {"imageSmoothingEnabled", "imageSmoothingQuality"}) {
+        // Both are shared receiver-checked accessors. The boolean converts
+        // without consulting object methods (even for Symbol); the enum uses
+        // DOMString's string hint and silently retains the previous value for
+        // strings outside its exact three spellings. The native fields already
+        // participate in save/restore, reset and resize; sampling is untouched.
+        const bool enabled = std::string_view(name) == "imageSmoothingEnabled";
+        const std::string getter_name = std::string("get ") + name;
+        const std::string setter_name = std::string("set ") + name;
+        const std::string prefix = std::string("Failed to set the '") + name + "' property on '" + interface_name + "': ";
+        JsValue getter = js_make_method(getter_name.c_str(), 0,
+            [owner_slot, enabled](Args) {
+            const JsValue receiver = JsValue::current_this();
+            JsObject* error_prototype = JsValue::current_captured()[0].property_cell();
+            auto context = receiver.canvas_context();
+            if (!context || !slot(receiver, owner_slot))
+                js_throw_type_error("Illegal invocation", error_prototype);
+            return enabled ? JsValue::make_boolean(context->image_smoothing_enabled) :
+                             JsValue::make_string(context->image_smoothing_quality);
+        });
+        JsValue setter = js_make_method(setter_name.c_str(), 1,
+            [owner_slot, enabled, prefix](Args args) {
+            const JsValue receiver = JsValue::current_this();
+            JsObject* error_prototype = JsValue::current_captured()[0].property_cell();
+            auto context = receiver.canvas_context();
+            if (!context || !slot(receiver, owner_slot))
+                js_throw_type_error("Illegal invocation", error_prototype);
+            const JsValue value = args.empty() ? undefined() : args[0];
+            if (enabled) {
+                context->image_smoothing_enabled = value.is_truthy();
+            } else {
+                const std::string text = dom_string_value_to_string(value, error_prototype, prefix);
+                if (text == "low" || text == "medium" || text == "high")
+                    context->image_smoothing_quality = text;
+            }
+            return undefined();
+        });
+        const JsValue type_error_prototype = JsValue::make_object(
+            I.realm.intrinsics->error_protos[static_cast<int>(JsErrorKind::TypeError)]);
+        getter.set_payload_captured({type_error_prototype});
+        setter.set_payload_captured({type_error_prototype});
+        define_accessor_value(I.proto, name, getter, setter);
+    }
     {
         // direction is a shared prototype accessor, not the renderer's
         // captured-owner own accessor: brand-checked before any conversion,
@@ -5459,6 +5539,261 @@ void setup_canvas_2d_context(Iface& I) {
         getter.set_payload_captured({type_error_prototype});
         setter.set_payload_captured({type_error_prototype});
         define_accessor_value(I.proto, "direction", getter, setter);
+    }
+    {
+        // The four shadow members are shared prototype accessors like
+        // globalAlpha: brand-checked before any conversion, shadowColor
+        // converting as a DOMString and the three lengths as unrestricted
+        // doubles, each with this property's prefix. An unparseable colour
+        // is ignored and the previous colour retained; a blur that is
+        // negative or non-finite is ignored, as are non-finite offsets;
+        // accepted lengths are narrowed through float, as Blink stores
+        // them. There is no document-lifetime rejection, like globalAlpha:
+        // Chromium resets a discarded HTML context's shadow fields when
+        // its document goes away (discard_canvas_document below) and later
+        // setters still work there.
+        static constexpr std::array<const char*, 4> shadow_names = {
+            "shadowColor", "shadowBlur", "shadowOffsetX", "shadowOffsetY"};
+        for (int which = 0; which < 4; ++which) {
+            const char* name = shadow_names[which];
+            const std::string prefix = std::string("Failed to set the '") + name +
+                "' property on '" + interface_name + "': ";
+            const std::string getter_name = std::string("get ") + name;
+            const std::string setter_name = std::string("set ") + name;
+            JsValue getter = js_make_method(getter_name.c_str(), 0,
+                [owner_slot, interface_name, which](Args) {
+                const JsValue receiver = JsValue::current_this();
+                JsObject* error_prototype = JsValue::current_captured()[0].property_cell();
+                auto context = receiver.canvas_context();
+                if (!context || !slot(receiver, owner_slot))
+                    js_throw_type_error("Illegal invocation", error_prototype);
+                if (which == 0) return str(shadow_colour_string(context->shadow_color));
+                return num(which == 1 ? context->shadow_blur
+                         : which == 2 ? context->shadow_offset_x
+                                      : context->shadow_offset_y);
+            });
+            JsValue setter = js_make_method(setter_name.c_str(), 1,
+                [owner_slot, prefix, which](Args args) {
+                const JsValue receiver = JsValue::current_this();
+                JsObject* error_prototype = JsValue::current_captured()[0].property_cell();
+                auto context = receiver.canvas_context();
+                if (!context || !slot(receiver, owner_slot))
+                    js_throw_type_error("Illegal invocation", error_prototype);
+                const JsValue value = args.size() ? args[0] : undefined();
+                if (which == 0) {
+                    const std::string text =
+                        dom_string_value_to_string(value, error_prototype, prefix);
+                    Color parsed;
+                    if (Color::try_parse(text, parsed, Color::black()))
+                        context->shadow_color = parsed;
+                } else {
+                    const double number =
+                        dash_value_to_number(value, error_prototype, prefix);
+                    if (!std::isfinite(number)) return undefined();
+                    // Blink narrows through float with saturation at the
+                    // float range, not overflow to infinity (1e308 reads
+                    // back as the largest float).
+                    const double limit =
+                        static_cast<double>(std::numeric_limits<float>::max());
+                    const float narrowed = static_cast<float>(
+                        std::clamp(number, -limit, limit));
+                    if (which == 1) {
+                        if (number < 0.0) return undefined();
+                        context->shadow_blur = static_cast<double>(narrowed);
+                    } else if (which == 2) {
+                        context->shadow_offset_x = narrowed;
+                    } else {
+                        context->shadow_offset_y = narrowed;
+                    }
+                }
+                return undefined();
+            });
+            const JsValue type_error_prototype = JsValue::make_object(
+                I.realm.intrinsics->error_protos[static_cast<int>(JsErrorKind::TypeError)]);
+            getter.set_payload_captured({type_error_prototype});
+            setter.set_payload_captured({type_error_prototype});
+            define_accessor_value(I.proto, name, getter, setter);
+        }
+    }
+    {
+        // textAlign is a shared prototype accessor like direction:
+        // brand-checked before any conversion, converting its value as a
+        // DOMString with this property's prefix. Only the exact enum
+        // strings are taken; anything else is ignored and the previous
+        // value retained. Errors carry the operation realm's traced
+        // TypeError prototype; and there is no document-lifetime
+        // rejection, like direction: a removed frame's retained context
+        // still takes a textAlign (Chromium 158, Phase 1544).
+        const std::string textAlign_prefix = std::string("Failed to set the 'textAlign' property on '") + interface_name + "': ";
+        JsValue getter = js_make_method("get textAlign", 0,
+            [owner_slot, interface_name](Args) {
+            const JsValue receiver = JsValue::current_this();
+            JsObject* error_prototype = JsValue::current_captured()[0].property_cell();
+            auto context = receiver.canvas_context();
+            if (!context || !slot(receiver, owner_slot))
+                js_throw_type_error("Illegal invocation", error_prototype);
+            return JsValue::make_string(context->text_align);
+        });
+        JsValue setter = js_make_method("set textAlign", 1,
+            [owner_slot, textAlign_prefix](Args args) {
+            const JsValue receiver = JsValue::current_this();
+            JsObject* error_prototype = JsValue::current_captured()[0].property_cell();
+            auto context = receiver.canvas_context();
+            if (!context || !slot(receiver, owner_slot))
+                js_throw_type_error("Illegal invocation", error_prototype);
+            const std::string value = dom_string_value_to_string(args.size() ? args[0] : undefined(), error_prototype, textAlign_prefix);
+            if (value == "start" || value == "end" || value == "left" || value == "right" || value == "center")
+                context->text_align = value;
+            return undefined();
+        });
+        const JsValue type_error_prototype = JsValue::make_object(
+            I.realm.intrinsics->error_protos[static_cast<int>(JsErrorKind::TypeError)]);
+        getter.set_payload_captured({type_error_prototype});
+        setter.set_payload_captured({type_error_prototype});
+        define_accessor_value(I.proto, "textAlign", getter, setter);
+    }
+    {
+        // textBaseline is textAlign's twin: the same shared prototype
+        // accessor, DOMString conversion, exact enum strings only
+        // (top, hanging, middle, alphabetic, ideographic, bottom),
+        // retention on failure, operation-realm errors, and no
+        // document-lifetime rejection (Phase 1544).
+        const std::string textBaseline_prefix = std::string("Failed to set the 'textBaseline' property on '") + interface_name + "': ";
+        JsValue getter = js_make_method("get textBaseline", 0,
+            [owner_slot, interface_name](Args) {
+            const JsValue receiver = JsValue::current_this();
+            JsObject* error_prototype = JsValue::current_captured()[0].property_cell();
+            auto context = receiver.canvas_context();
+            if (!context || !slot(receiver, owner_slot))
+                js_throw_type_error("Illegal invocation", error_prototype);
+            return JsValue::make_string(context->text_baseline);
+        });
+        JsValue setter = js_make_method("set textBaseline", 1,
+            [owner_slot, textBaseline_prefix](Args args) {
+            const JsValue receiver = JsValue::current_this();
+            JsObject* error_prototype = JsValue::current_captured()[0].property_cell();
+            auto context = receiver.canvas_context();
+            if (!context || !slot(receiver, owner_slot))
+                js_throw_type_error("Illegal invocation", error_prototype);
+            const std::string value = dom_string_value_to_string(args.size() ? args[0] : undefined(), error_prototype, textBaseline_prefix);
+            if (value == "top" || value == "hanging" || value == "middle" || value == "alphabetic" || value == "ideographic" || value == "bottom")
+                context->text_baseline = value;
+            return undefined();
+        });
+        const JsValue type_error_prototype = JsValue::make_object(
+            I.realm.intrinsics->error_protos[static_cast<int>(JsErrorKind::TypeError)]);
+        getter.set_payload_captured({type_error_prototype});
+        setter.set_payload_captured({type_error_prototype});
+        define_accessor_value(I.proto, "textBaseline", getter, setter);
+    }
+    {
+        // lineCap is a shared prototype accessor like textAlign:
+        // brand-checked before any conversion, converting its value as a
+        // DOMString with this property's prefix. Only the exact enum
+        // strings are taken; anything else is ignored and the previous
+        // value retained. Errors carry the operation realm's traced
+        // TypeError prototype, so a saved accessor keeps working after
+        // its realm ends (Chromium 158, Phase 1580).
+        const std::string lineCap_prefix = std::string("Failed to set the 'lineCap' property on '") + interface_name + "': ";
+        JsValue getter = js_make_method("get lineCap", 0,
+            [owner_slot, interface_name](Args) {
+            const JsValue receiver = JsValue::current_this();
+            JsObject* error_prototype = JsValue::current_captured()[0].property_cell();
+            auto context = receiver.canvas_context();
+            if (!context || !slot(receiver, owner_slot))
+                js_throw_type_error("Illegal invocation", error_prototype);
+            return JsValue::make_string(context->line_cap);
+        });
+        JsValue setter = js_make_method("set lineCap", 1,
+            [owner_slot, lineCap_prefix](Args args) {
+            const JsValue receiver = JsValue::current_this();
+            JsObject* error_prototype = JsValue::current_captured()[0].property_cell();
+            auto context = receiver.canvas_context();
+            if (!context || !slot(receiver, owner_slot))
+                js_throw_type_error("Illegal invocation", error_prototype);
+            const std::string value = dom_string_value_to_string(args.size() ? args[0] : undefined(), error_prototype, lineCap_prefix);
+            if (value == "butt" || value == "round" || value == "square")
+                context->line_cap = value;
+            return undefined();
+        });
+        const JsValue type_error_prototype = JsValue::make_object(
+            I.realm.intrinsics->error_protos[static_cast<int>(JsErrorKind::TypeError)]);
+        getter.set_payload_captured({type_error_prototype});
+        setter.set_payload_captured({type_error_prototype});
+        define_accessor_value(I.proto, "lineCap", getter, setter);
+    }
+    {
+        // lineJoin is lineCap's twin: the same shared prototype accessor,
+        // DOMString conversion, exact enum strings only (miter, round,
+        // bevel), retention on failure, and operation-realm errors
+        // (Phase 1580).
+        const std::string lineJoin_prefix = std::string("Failed to set the 'lineJoin' property on '") + interface_name + "': ";
+        JsValue getter = js_make_method("get lineJoin", 0,
+            [owner_slot, interface_name](Args) {
+            const JsValue receiver = JsValue::current_this();
+            JsObject* error_prototype = JsValue::current_captured()[0].property_cell();
+            auto context = receiver.canvas_context();
+            if (!context || !slot(receiver, owner_slot))
+                js_throw_type_error("Illegal invocation", error_prototype);
+            return JsValue::make_string(context->line_join);
+        });
+        JsValue setter = js_make_method("set lineJoin", 1,
+            [owner_slot, lineJoin_prefix](Args args) {
+            const JsValue receiver = JsValue::current_this();
+            JsObject* error_prototype = JsValue::current_captured()[0].property_cell();
+            auto context = receiver.canvas_context();
+            if (!context || !slot(receiver, owner_slot))
+                js_throw_type_error("Illegal invocation", error_prototype);
+            const std::string value = dom_string_value_to_string(args.size() ? args[0] : undefined(), error_prototype, lineJoin_prefix);
+            if (value == "miter" || value == "round" || value == "bevel")
+                context->line_join = value;
+            return undefined();
+        });
+        const JsValue type_error_prototype = JsValue::make_object(
+            I.realm.intrinsics->error_protos[static_cast<int>(JsErrorKind::TypeError)]);
+        getter.set_payload_captured({type_error_prototype});
+        setter.set_payload_captured({type_error_prototype});
+        define_accessor_value(I.proto, "lineJoin", getter, setter);
+    }
+    {
+        // miterLimit is a shared prototype accessor converting its value
+        // as an unrestricted double (the dash conversion above, with this
+        // property's prefix). A non-finite or non-positive result is
+        // ignored and the previous value retained; an accepted value is
+        // narrowed to float with saturation at FLT_MAX, as in Blink, so a
+        // tiny positive double can underflow to the stored float 0
+        // (Chromium 158, Phase 1580). Errors carry the operation realm's
+        // traced TypeError prototype, so a saved accessor keeps working
+        // after its realm ends.
+        const std::string miterLimit_prefix = std::string("Failed to set the 'miterLimit' property on '") + interface_name + "': ";
+        JsValue getter = js_make_method("get miterLimit", 0,
+            [owner_slot, interface_name](Args) {
+            const JsValue receiver = JsValue::current_this();
+            JsObject* error_prototype = JsValue::current_captured()[0].property_cell();
+            auto context = receiver.canvas_context();
+            if (!context || !slot(receiver, owner_slot))
+                js_throw_type_error("Illegal invocation", error_prototype);
+            return num(static_cast<double>(context->miter_limit));
+        });
+        JsValue setter = js_make_method("set miterLimit", 1,
+            [owner_slot, miterLimit_prefix](Args args) {
+            const JsValue receiver = JsValue::current_this();
+            JsObject* error_prototype = JsValue::current_captured()[0].property_cell();
+            auto context = receiver.canvas_context();
+            if (!context || !slot(receiver, owner_slot))
+                js_throw_type_error("Illegal invocation", error_prototype);
+            const double value = dash_value_to_number(args.size() ? args[0] : undefined(), error_prototype, miterLimit_prefix);
+            if (!std::isfinite(value) || value <= 0.0) return undefined();
+            const float maximum = std::numeric_limits<float>::max();
+            context->miter_limit = value > static_cast<double>(maximum) ? maximum
+                : static_cast<float>(value);
+            return undefined();
+        });
+        const JsValue type_error_prototype = JsValue::make_object(
+            I.realm.intrinsics->error_protos[static_cast<int>(JsErrorKind::TypeError)]);
+        getter.set_payload_captured({type_error_prototype});
+        setter.set_payload_captured({type_error_prototype});
+        define_accessor_value(I.proto, "miterLimit", getter, setter);
     }
     {
         // font is a shared prototype accessor like direction: brand-checked
@@ -5571,7 +5906,7 @@ void associate_canvas_2d(Realm& realm, const JsValue& context, const JsValue& ca
     // The renderer's standalone JS bridge still supplies its legacy methods;
     // DOM contexts expose only the realm's shared operations, never those
     // captured-owner closures. Do not disturb other legacy context members.
-    for (const char* name : {"createLinearGradient", "createRadialGradient", "createConicGradient", "measureText", "getLineDash", "setLineDash", "lineDashOffset", "globalAlpha", "direction", "font", "reset", "beginPath", "closePath", "moveTo", "lineTo", "rect", "bezierCurveTo", "quadraticCurveTo", "arc", "arcTo", "ellipse", "roundRect", "save", "restore"})
+    for (const char* name : {"createLinearGradient", "createRadialGradient", "createConicGradient", "measureText", "getLineDash", "setLineDash", "lineDashOffset", "globalAlpha", "imageSmoothingEnabled", "imageSmoothingQuality", "direction", "font", "reset", "beginPath", "closePath", "moveTo", "lineTo", "rect", "bezierCurveTo", "quadraticCurveTo", "arc", "arcTo", "ellipse", "roundRect", "save", "restore", "textAlign", "textBaseline", "lineCap", "lineJoin", "miterLimit", "shadowColor", "shadowBlur", "shadowOffsetX", "shadowOffsetY"})
         context.property_cell()->properties.erase(name);
     if (!offscreen) {
         // These four attributes are now prototype members (save/restore are
@@ -6738,8 +7073,23 @@ void discard_canvas_document(const Document& document) {
     std::erase_if(canvas_coordinate_lifetimes, [&](const auto& entry) {
         auto state = entry.lock();
         if (!state) return true;
-        if (auto canvas = state->canvas.lock(); canvas && canvas->owner_document().get() == &document)
+        if (auto canvas = state->canvas.lock(); canvas && canvas->owner_document().get() == &document && !state->lost) {
             state->lost = true;
+            // Chromium resets a retained HTML context's smoothing fields
+            // when its document goes away, and its shadow fields too
+            // (Phase 1665), but later setters still work (and an authored
+            // conversion that discards it may write the new value). Only
+            // these fields are touched; offscreen and other members are
+            // independent of this bounded change.
+            if (auto context = canvas->canvas_context()) {
+                context->image_smoothing_enabled = true;
+                context->image_smoothing_quality = "low";
+                context->shadow_blur = 0.0;
+                context->shadow_color = Color(0, 0, 0, 0);
+                context->shadow_offset_x = 0.0f;
+                context->shadow_offset_y = 0.0f;
+            }
+        }
         return false;
     });
 }

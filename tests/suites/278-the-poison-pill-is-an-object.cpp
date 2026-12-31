@@ -60,11 +60,13 @@ TEST(the_poison_pill_is_a_pair_of_accessors_on_function_prototype) {
                "answer")
                .to_string() == "TypeError");
     // And the exotic ones inherit it too: a class and a generator throw.
+    // C and g come from the first script: a second script's `class C` is
+    // refused now (§16.1.7, the cross-script lexical check) — Node v22.22.3
+    // (vm.runInThisContext) refuses it with the same sentence.
     assert(js.eval(
-               "class C {}"
-               "function* g() {}"
+               "function* g2() {}"
                "var out = [];"
-               "[C, g].forEach(function (f) {"
+               "[C, g2].forEach(function (f) {"
                "  try { f.caller; out.push('no'); } catch (e) { out.push(e.name); }"
                "});"
                "out.join(',')")

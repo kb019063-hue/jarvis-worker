@@ -129,9 +129,13 @@ TEST(svg_opacity_follows_the_document_cascade) {
                   rect("opacity=\".8\"")), 51, 51);
     paints(render(sheet("@layer a{#r{fill-opacity:.5;stroke-opacity:.25}}#r{all:revert-layer;fill:red;stroke:blue}"),
                   rect("fill-opacity=\".8\" stroke-opacity=\".8\"")), 128, 64);
-    paints(render(sheet("g{fill-opacity:.5;stroke-opacity:.25}#r{all:initial;fill:red;stroke:blue}"),
+    // Phase 1521: all:initial/all:unset now reach stroke-width too (it was
+    // attribute-only here), resetting it to its initial/inherited 1px and
+    // moving the stroke off the sampled point; pin the width the sample
+    // assumes (6, the attribute's) after the all:.
+    paints(render(sheet("g{fill-opacity:.5;stroke-opacity:.25}#r{all:initial;fill:red;stroke:blue;stroke-width:6}"),
                   "<g>" + rect() + "</g>"), 255, 255);
-    paints(render(sheet("g{fill-opacity:.5;stroke-opacity:.25}#r{all:unset;fill:red;stroke:blue}"),
+    paints(render(sheet("g{fill-opacity:.5;stroke-opacity:.25}#r{all:unset;fill:red;stroke:blue;stroke-width:6}"),
                   "<g>" + rect() + "</g>"), 128, 64);
 
     // Variables are substituted after the cascade; invalid-at-computed-value

@@ -7151,6 +7151,12 @@ public:
     /// The layout keeps what each of the two boxes holds apart, and a used
     /// size is read for one of them (Phase 1249).
     bool generated_after{false};
+    /// The block of a named pseudo-element that is not a generated box --
+    /// `::first-line`, `::selection`, `::marker` and the rest of Phase 1763's
+    /// set. It inherits from its originating element exactly as a generated
+    /// box does (CSS Pseudo-Elements 4 §1.1), but no box is generated for it
+    /// and `content` keeps its initial value.
+    bool origin_inherited{false};
 
     void clear() {
         entries.clear();
@@ -7159,6 +7165,7 @@ public:
         orphan = false;
         generated = false;
         generated_after = false;
+        origin_inherited = false;
     }
 
     const Entry* find(const std::string& name) const {
@@ -11961,9 +11968,46 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
 
     block.generated = pseudo_element == "before" || pseudo_element == "after";
     block.generated_after = pseudo_element == "after";
-    // A generated box has its originating element to inherit from; every
-    // other pseudo-element the reader computes (`::backdrop`) has nothing.
-    block.orphan = !pseudo_element.empty() && !block.generated;
+    // A generated box has its originating element to inherit from; so has a
+    // named pseudo-element of Phase 1763's set (CSS Pseudo-Elements 4 §1.1).
+    // `::backdrop` alone has nothing.
+    static const char* const kOriginInherited[] = {
+        "first-line", "first-letter", "selection", "marker", "placeholder",
+        "target-text", "column", "details-content", "file-selector-button", "grammar-error",
+        "spelling-error", "cue", "view-transition",
+    };
+    const bool named_pseudo = !pseudo_element.empty() &&
+        (std::find(std::begin(kOriginInherited), std::end(kOriginInherited), pseudo_element) !=
+             std::end(kOriginInherited) ||
+         pseudo_element.rfind("highlight(", 0) == 0);
+    block.origin_inherited = named_pseudo;
+    block.orphan = !pseudo_element.empty() && !block.generated && !named_pseudo;
+    // The three pseudo-elements whose author rules the browser applies only
+    // on the element kinds they belong to: `::placeholder` on the
+    // placeholder-capable controls (HTML: `input` of a text-entry type, and
+    // `textarea`), `::details-content` on a `details`, and
+    // `::file-selector-button` on an `input[type=file]` (Chromium 158,
+    // probed: on a `<p>` the same rules read nothing and the pseudo answers
+    // its user-agent style).
+    const bool pseudo_rule_applies = !named_pseudo ||
+        (pseudo_element != "placeholder" && pseudo_element != "details-content" &&
+         pseudo_element != "file-selector-button") ||
+        [&]() -> bool {
+            if (pseudo_element == "details-content") return element.tag_name() == "details";
+            if (pseudo_element == "file-selector-button")
+                return element.tag_name() == "input" && element.attribute("type") &&
+                       ascii_lower(*element.attribute("type")) == "file";
+            // `::placeholder`: a `textarea`, or an `input` whose type is one
+            // the placeholder attribute shows on (the default `text`
+            // included).
+            if (element.tag_name() == "textarea") return true;
+            if (element.tag_name() != "input") return false;
+            std::string type;
+            if (const std::string* t = element.attribute("type")) type = ascii_lower(*t);
+            static const char* const kTextEntry[] = {"text", "search", "url", "tel", "email", "password"};
+            if (type.empty()) return true;
+            return std::find(std::begin(kTextEntry), std::end(kTextEntry), type) != std::end(kTextEntry);
+        }();
     float viewport_width = 1024.0f;
     float viewport_height = 768.0f;
     float device_width = 1024.0f;
@@ -11993,6 +12037,25 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
                 {"background-color", "rgba(0, 0, 0, 0.1)", false},
             };
             for (const auto& declaration : ua) matched.push_back({-1, 0, &declaration});
+        } else if (named_pseudo) {
+            // The user-agent pseudo-element's own box, what the references
+            // answer for the named set (Chromium 158, probed -- Phase 1763):
+            // `::marker` and `::file-selector-button` are inline-blocks,
+            // `::cue` and `::view-transition` blocks, the rest inline; the
+            // three host-bound ones take their own box only where the host
+            // is one they apply to and read `inline` elsewhere, which is
+            // also the word for the names that are never host-bound.
+            static const std::vector<RawDeclaration> ua_inline = {{"display", "inline", false}};
+            static const std::vector<RawDeclaration> ua_block = {{"display", "block", false}};
+            static const std::vector<RawDeclaration> ua_inline_block = {{"display", "inline-block", false}};
+            const std::vector<RawDeclaration>* ua = &ua_inline;
+            if (pseudo_element == "marker") ua = &ua_inline_block;
+            else if (pseudo_element == "file-selector-button")
+                ua = pseudo_rule_applies ? &ua_inline_block : &ua_inline;
+            else if (pseudo_element == "cue" || pseudo_element == "view-transition") ua = &ua_block;
+            else if (pseudo_element == "placeholder") ua = pseudo_rule_applies ? &ua_block : &ua_inline;
+            else if (pseudo_element == "details-content") ua = pseudo_rule_applies ? &ua_block : &ua_inline;
+            for (const auto& declaration : *ua) matched.push_back({-1, 0, &declaration});
         }
     } else if (element.has_attribute("hidden") && !element.is_foreign()) {
         block.set("display", "none", false);
@@ -12085,7 +12148,18 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
             return;
         }
         // A pseudo-element's cascade takes only the selectors whose subject
-        // names it, and matches the originating element by the rest.
+        // names it, and matches the originating element by the rest. A
+        // host-bound pseudo-element's rules are no declarations on a host
+        // they do not belong to: `#p::placeholder` styles no `<p>` (Chromium
+        // 158, Phase 1763).
+        if (!pseudo_element.empty() && !pseudo_rule_applies &&
+            (pseudo_element == "placeholder" || pseudo_element == "details-content" ||
+             pseudo_element == "file-selector-button")) {
+            for (const auto& nested : rule.nested) {
+                if (nested) self(self, *nested, layer, css_layer);
+            }
+            return;
+        }
         const long specificity = pseudo_element.empty()
                                      ? rule.selector.matching_specificity(element, nullptr, tree_host, true)
                                      : rule.selector.matching_specificity_for_pseudo(element, pseudo_element,
@@ -13215,9 +13289,10 @@ double font_size_px(Realm& realm, const Element& element, const Block* own = nul
         return false;
     };
     bool done = false;
-    if (own && own->generated) {
+    if (own && (own->generated || own->origin_inherited)) {
         // A generated box's own declaration comes first, against its
-        // originating element's size (CSS Pseudo-Elements 4 §4.1).
+        // originating element's size (CSS Pseudo-Elements 4 §4.1); a named
+        // pseudo-element inherits the same way (Phase 1763).
         done = link(*own, element);
     }
     // Each ancestor is computed against its own tree root: the walk crosses
@@ -13309,9 +13384,10 @@ double font_weight_of(Realm& realm, const Element& element, const Block* own = n
         return false;
     };
     bool done = false;
-    if (own && own->generated) {
+    if (own && (own->generated || own->origin_inherited)) {
         // A generated box's own declaration comes first; its parent is its
-        // originating element, which the walk below starts at.
+        // originating element, which the walk below starts at. A named
+        // pseudo-element inherits the same way (Phase 1763).
         done = step(*own, element);
     }
     const Node* walked_root = nullptr;
@@ -15464,9 +15540,10 @@ std::string resolved(Realm& realm, const Element& subject, const Element& from, 
         CssColor cc;
         if (lower.find("currentcolor") != std::string::npos) {
             std::string cc_str = "rgb(0, 0, 0)";
-            if (name == "color" && block.generated) {
+            if (name == "color" && (block.generated || block.origin_inherited)) {
                 // A generated box's parent is its originating element, which
-                // is asked for its own block.
+                // is asked for its own block; a named pseudo-element
+                // inherits the same way (Phase 1763).
                 Block own_block;
                 compute_block(realm, from, own_block, tree_root_of(from));
                 cc_str = computed_value(realm, from, own_block, "color", depth + 1);
@@ -16215,7 +16292,8 @@ std::string computed_longhand(Realm& realm, const Element& element, const Block&
         // node is the shadow root the step crossed.
         const Node* walked_root = nullptr;
         const Element* walked_host = tree_host_of(element);
-        for (const Element* at = block.generated ? &element : parent_element_of(element, next); at;
+        for (const Element* at = (block.generated || block.origin_inherited) ? &element
+                                                                            : parent_element_of(element, next); at;
              at = parent_element_of(*at, next)) {
             keep = next;
             if (!walked_root || (keep && dynamic_cast<const ShadowRoot*>(keep.get()))) {

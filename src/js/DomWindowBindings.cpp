@@ -2210,15 +2210,49 @@ void setup_window(Iface& I) {
         bool empty_declaration = false;
         if (args.size() > 1 && !args[1].is_nullish() && args[1].type == JsType::String) {
             const std::string text = ascii_lower(to_str(args[1]));
+            // The named pseudo-elements the references answer (Phase 1763,
+            // measured beside Chromium 158 and jsdom 31.0.0): the four CSS
+            // Pseudo-Elements 4 spellings, ::backdrop, ::marker and the
+            // highlight/target/column family. The legacy single-colon forms
+            // are four (Selectors 4 §3.6.1): `:marker` and `:placeholder`
+            // are empty declarations in both references, as any name that is
+            // not a pseudo-element's (`::foo`, `:: cue`, `"::before "` with
+            // the space after) is. `::view-transition` and `::cue` the two
+            // references disagree about the display of; the answer held is
+            // Chromium's. `::scroll-marker` Chromium answers with an empty
+            // declaration and jsdom with the element's own style; the empty
+            // one is held.
             if (text == "::backdrop") pseudo_element = "backdrop";
             else if (text == "::before" || text == ":before") pseudo_element = "before";
             else if (text == "::after" || text == ":after") pseudo_element = "after";
+            else if (text == "::first-line" || text == ":first-line") pseudo_element = "first-line";
+            else if (text == "::first-letter" || text == ":first-letter") pseudo_element = "first-letter";
+            else if (text == "::selection") pseudo_element = "selection";
+            else if (text == "::marker") pseudo_element = "marker";
+            else if (text == "::placeholder") pseudo_element = "placeholder";
+            else if (text == "::target-text") pseudo_element = "target-text";
+            else if (text == "::column") pseudo_element = "column";
+            else if (text == "::details-content") pseudo_element = "details-content";
+            else if (text == "::file-selector-button") pseudo_element = "file-selector-button";
+            else if (text == "::grammar-error") pseudo_element = "grammar-error";
+            else if (text == "::spelling-error") pseudo_element = "spelling-error";
+            else if (text == "::cue") pseudo_element = "cue";
+            else if (text == "::view-transition") pseudo_element = "view-transition";
+            else if (text == "::scroll-marker") empty_declaration = true;
+            else if (text.rfind("::highlight(", 0) == 0 && text.back() == ')') pseudo_element = text.substr(2);
             // CSSOM explicitly excludes ::part() and ::slotted(). Even a
             // malformed argument beginning with either function cannot
             // name a computable pseudo-element. Do not turn it into the
             // originating element's style. Other pseudo syntax is separate.
             else if (text.rfind("::part(", 0) == 0 || text.rfind("::slotted(", 0) == 0)
                 empty_declaration = true;
+            // A name that is not a pseudo-element's is an empty declaration
+            // when it is spelled as one (`::foo`, `:: cue`, `"::before "`
+            // with the space after); a word with no colon in front of it is
+            // no pseudo-element spelling at all, and the element's own style
+            // is what the references answer for it (`'backdrop'` without the
+            // colons, Phase 776).
+            else if (!text.empty() && text[0] == ':') empty_declaration = true;
         }
         return computed_style(r, static_cast<Element&>(*node), pseudo_element, empty_declaration);
     });

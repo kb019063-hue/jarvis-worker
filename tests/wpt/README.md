@@ -197,14 +197,14 @@ with `--quiet`.
 The runner fails when a subtest fails that is not listed, and when a listed
 one passes, so the list stays what is true today.
 
-**20,314 of 20,837 subtests pass in 513 files. 523 are listed in 517 rows:** the 7 below from the DOM
-suites, the 1 in the section on `dom/abort` after them, the 1 of `dom/nodes`, these 255 from the CSS parsing suites (247 grid and 8 flexbox), the 254 in the section on `dom/events` below,
+**20,326 of 20,856 subtests pass in 521 files. 530 are listed in 524 rows:** the 7 below from the DOM
+suites, the 1 of `dom/nodes`, the 8 in the section on `hr-time` above them, these 255 from the CSS parsing suites (247 grid and 8 flexbox), the 254 in the section on `dom/events` below,
 and the 5 in the section on `url/` after it (Phase 1457 vendored it, Phase 1539 took 36 of its rows out as a rule). The 73 rows that waited for `formData()` are gone from the list in Phase 1513, which
 taught the engine to read a `multipart/form-data` body back: the 3 of `fetch/api/response`
 (`no-body-form-data`) and the 70 of `url/urlencoded-parser.any.js` (35 inputs, each through a
 Request and a Response). The encoding suite's
 script tests had 1 row here until Phase 1434 and have none now; the section below says what it was.
-Phase 1598 took the family's whole IDNA bucket (93 rows) and the word with them. Phase 1625 took its `url/failure.html` bucket (392 rows, 450 subtests) and the two words `no-window-open` and `send-beacon-no-url-check` with it.
+Phase 1598 took the family's whole IDNA bucket (93 rows) and the word with them. Phase 1625 took its `url/failure.html` bucket (392 rows, 450 subtests) and the two words `no-window-open` and `send-beacon-no-url-check` with it. Phase 1715 vendored `hr-time`, whose 8 failures are 8 rows under four words, and moved no engine file. Phase 1681 then fixed `dom/abort`'s composite-signal row, which is why the family names no clause above: the listing was 516 rows and the suite 20,315 before `hr-time` joined it, and the sentence above had been left saying 523 in 517 rows — the drift finding 1671 describes, in a smaller size.
 
 
 | Reason | Subtests | What it is |

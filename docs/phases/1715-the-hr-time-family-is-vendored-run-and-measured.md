@@ -58,11 +58,14 @@ engine's own**, each with a word in
 | `no-cross-origin-isolation` | 2 | `self.crossOriginIsolated` is not a global at all |
 | `no-idlharness` | 1 | the copy has no `/resources/idlharness.js`, so the file reports one `(harness)` failure |
 
-No engine file moved. The suite reads **20,325 of 20,856 subtests in 521 files,
-531 listed in 525 rows, 0 failing and unlisted**, which is `WPT_FLOOR`. Measured
-on the merged tree: this branch is main's own figures plus the family's — main was
-at 20,314 of 20,837 with 523 listed in 517 rows when Phase 1625's `url/` cleanup
-landed, and `hr-time` adds 11 passes, 19 subtests, 8 files and 8 rows.
+No engine file moved. The suite reads **20,326 of 20,856 subtests in 521 files,
+530 listed in 524 rows, 0 failing and unlisted**, which is `WPT_FLOOR`. Measured
+on the merged tree twice over, because main moved under the branch twice while it
+waited: Phase 1625 took `url/`'s 450-odd rows (523 listed in 517 rows at 20,314),
+and Phase 1681 then fixed the composite-signal row this copy had listed for
+`dom/abort` — leaving 516 rows and a suite at 20,315, with main's own roll-up and
+floor still saying 523 and 20,314. `hr-time` adds 11 passes, 19 subtests, 8 files
+and 8 rows on top of that.
 
 ## What is worth knowing from it
 

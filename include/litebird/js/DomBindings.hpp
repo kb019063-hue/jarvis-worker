@@ -990,6 +990,12 @@ struct Activation {
     bool was_indeterminate{false};
     std::shared_ptr<Element> radio_previous;
     bool legacy_pre{false};
+    /// The input type the element had when the pre-click steps ran (Phase 1746).
+    /// A listener may change it — `checkbox.type = "date"` — and the cancellation
+    /// steps belong to the type that was clicked, not to the one that is there
+    /// afterwards: `dom/events/Event-dispatch-click.tentative.html` says a
+    /// checkbox morphed into another type must not keep its mutated checked state.
+    std::string legacy_type;
 };
 Activation before_click(Realm& realm, const NodeVector& path);
 void after_click(Realm& realm, Activation& activation, const JsValue& event, bool cancelled);

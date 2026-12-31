@@ -49,9 +49,12 @@ since the alias resolves to the same computed read.
 
 - `make suite` green for 1779 and for every neighbour that reads a computed
   mask or background url: 963, 934, 910, the five 1000 suites, 1100, 1134,
-  1136 and 1288 (after their pins), 1200 and 1522; and the whole
-  `test_suite` binary run end to end, green but for the one pre-existing
-  worker-startup failure that also fails on the base.
+  1136 and 1288 (after their pins), 1200 and 1522. The whole `test_suite`
+  binary, run locally, aborts at suite 906's timing assertion in-process
+  (1023 suites passed before it) — on this tree and on the base code with
+  this phase's three files reverted alike (1022 passed, the same 200 ms
+  bound), while 906 alone passes at a hundredth of its allowance: a
+  sandbox-process artefact, not this change. CI runs the whole binary.
 - `make check-numbers`: 0 failures. `make diff-computed`: 200 cases, 2646
   graded answers, 0 disagreements — no graded computed answer moved.
 

@@ -63,12 +63,16 @@ since the alias resolves to the same computed read.
   sandbox-process artefact, not this change. CI runs the whole binary.
 - `make check-numbers`: 0 failures. `make diff-computed`: 200 cases, 2646
   graded answers, 0 disagreements — no graded computed answer moved.
-- CI run 53002813604 failed only suite 906's bound (202 ms against 200) and
-  the rerun 53007542794 likewise (209 ms, fast control, scale 1); the same
-  in-process failure reproduces on the base code in a sandbox (228 ms) with
-  this phase's files reverted, and 906's own comments record the same shape
-  on 27–28 December. After the length switch above (cheaper than the base
-  scan by measurement), a fresh head was pushed for CI to re-measure.
+- CI on this pull request failed only suite 906's bound three times
+  (202 ms, 209 ms, then 200.56 ms against the 200 ms budget, fast control
+  each time, all other lanes passing); the same in-process failure
+  reproduces on the base code in a sandbox (228 ms) with this phase's files
+  reverted and suite 1779 removed, and 906's own comments record the same
+  shape on 27–28 December. The length switch above keeps this read cheaper
+  than the base scan by measurement (~5 ns against ~42 ns a call). `main`
+  had no CI run after 12:28Z that day, so no same-evening main sample
+  exists; the head is left ready for the landing session with the readings
+  recorded on the pull request.
 
 The oracle basis is Phase 963's own measurement (Chromium 158 and jsdom 31:
 a computed resource url is the absolute address) applied to the one family

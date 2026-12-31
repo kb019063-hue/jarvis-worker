@@ -2240,11 +2240,11 @@ JsValue VM::run(size_t stop_depth) {
                 JsObject* array_proto = JsIntrinsics::get().array_proto;
                 arguments.object_val->prototype = object_proto;
                 if (array_proto != nullptr) {
-                    for (const char* key : {"@@iterator", "Symbol.iterator"}) {
-                        const auto found = array_proto->properties.find(key);
-                        if (found == array_proto->properties.end()) continue;
-                        arguments.define_property(key, found->second,
-                                                  PropertyMap::Writable | PropertyMap::Configurable);
+                    {
+                        const auto found = array_proto->properties.find(kIteratorKey);
+                        if (found != array_proto->properties.end())
+                            arguments.define_property(kIteratorKey, found->second,
+                                                      PropertyMap::Writable | PropertyMap::Configurable);
                     }
                 }
                 if (flags & 1) {

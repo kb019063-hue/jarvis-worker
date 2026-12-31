@@ -2006,10 +2006,10 @@ JsValue JsInterpreter::make_arguments_object(const FunctionNode& node, const JsV
     JsObject* array_proto = JsIntrinsics::get().array_proto;
     arguments.object_val->prototype = object_proto;
     if (array_proto != nullptr) {
-        for (const char* key : {"@@iterator", "Symbol.iterator"}) {
-            const auto found = array_proto->properties.find(key);
-            if (found == array_proto->properties.end()) continue;
-            arguments.define_property(key, found->second, PropertyMap::Writable | PropertyMap::Configurable);
+        {
+            const auto found = array_proto->properties.find(kIteratorKey);
+            if (found != array_proto->properties.end())
+                arguments.define_property(kIteratorKey, found->second, PropertyMap::Writable | PropertyMap::Configurable);
         }
     }
     // §10.4.4.6: an own `callee` holding the function being run. It is

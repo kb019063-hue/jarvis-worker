@@ -346,7 +346,14 @@ bool parse_array_index(const std::string& name, size_t& out) {
 /// `Object.keys`, `getOwnPropertyNames` and `JSON.stringify` all see it, as
 /// they do in every other engine.
 bool is_hidden_key(const std::string& key) {
-    if (key.size() >= 2 && key[0] == '@' && key[1] == '@') return true;
+    // Phase 1726: a `@@` key is hidden when it is a symbol the engine made,
+    // not because of how it is spelled — a script's own `@@anything` property
+    // enumerates like any other, which is what Node answers and what
+    // `iteration.dat` asks for.
+    if (key.size() >= 2 && key[0] == '@' && key[1] == '@') return js_is_symbol_key(key);
+    // hid a script's own `@@anything` property from `Object.keys` and `for…in`.
+    JsValue ignored;
+    if (js_symbol_from_key(key, ignored)) return true;
     // `%` slots are in `JsObject::slots`, not in the property table, so a
     // script's own `%` property is ordinary and must enumerate (row 42).
     // `__name__` is the engine's own bookkeeping -- `__get_x__`, `__set_x__`
@@ -1525,7 +1532,7 @@ bool JsValue::has_property(const std::string& name) const {
     if (object_val && object_val->exotic && object_val->exotic->blocks_prototype(object_val, name)) {
         return false;
     }
-    if (object_val && object_val->is_array && (name == "@@iterator" || name == "Symbol.iterator")) return true;
+    if (object_val && object_val->is_array && name == kIteratorKey) return true;
     JsObject* proto = nullptr;
     const auto& intrinsics = JsIntrinsics::get();
     switch (type) {

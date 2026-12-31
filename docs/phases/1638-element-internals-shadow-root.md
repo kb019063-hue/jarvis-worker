@@ -259,9 +259,12 @@ this replacement snapshot (`origin/main=63c47ebac` at the check); earlier
 failure against a different fetched main's rules remains historical evidence,
 not a rules edit made here. The branch has not merged main in this step and
 is not declared current/ready from a moving ref's check. The original full-run
-worker blocker remains open. Next: only the pushed PR's own sanitizer suite
-via `make -j1 asan-suite SUITE=tests/suites/1638-element-internals-shadow-root.cpp`;
-full local asan/deep/asan-unit are not run. Exclusive fuzz remains pending.
+worker blocker remains open. The pushed PR's own sanitizer check is now
+building through `make -j1 asan-suite SUITE=tests/suites/1638-element-internals-shadow-root.cpp`
+(log `/tmp/bramble1638-own-asan-suite.log`). It has progressed through the DOM
+bindings into network compilation, single-threaded with healthy available
+memory; **no completed sanitizer result is claimed yet**. Full local
+asan/deep/asan-unit are not run. Exclusive fuzz remains pending.
 
 Generated corpus logs/statuses and fresh browser output are under
 `build/bramble1638-focused/`; build/native logs are `/tmp/bramble1638-focused-*`.

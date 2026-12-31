@@ -50,7 +50,13 @@ inside one tree looked right: the field and the listener were in the same tree.
 - `./build/test_suite` in one process passes 996 suites and then stops at
   `getcomputedstyle_with_many_container_rules`, a timing assertion this two-core
   sandbox trips under load (210 ms of the 200 it allows; alone, 16 ms of 1,700).
-  None of the DOM suites before it failed.
+  None of the DOM suites before it failed. CI's first run on this head
+  (52930192540, job 163870967159) stopped on the same suite for the same reason —
+  `218.11 ms` of the `200` it allows beside the other 973 of stretch 0 — which is
+  `main`'s own failure in run 52913059398 (`210.392 ms`, same assertion, tree
+  `4383fab`), and no engine suite of this branch failed: the run cannot be
+  re-triggered from here (`gh run rerun` and the API both answer 403), so the
+  head was pushed again and the lane retested.
 - Bite proof: taking the block out of `invoke_listeners` again and rebuilding
   fails the suite at its first assertion with **six of the 23 lines** wrong — the
   window and the target of the closed tree (`INPUT#shadowInput` for `DIV#host`),

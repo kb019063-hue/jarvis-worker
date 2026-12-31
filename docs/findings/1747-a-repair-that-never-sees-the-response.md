@@ -36,6 +36,29 @@ before shipping:
 That third question is the uncomfortable one. The gap was not caused by missing information — I had
 written the information myself, days earlier, in the same module.
 
+## The trigger does not reproduce, and saying so is part of the fix
+
+Proving the reader meant producing a corrupt object. Three probes were posted to this pull request's
+own thread — one, two and seven backslashes before `u` followed by non-hex digits, the last matching
+the length in the comment that broke the board on 29 December — each stored, each fetched, each
+deleted, each verified gone. **`gh` served all three back without error.** The route works: it
+authenticates, fetches, parses and deletes. The failure it exists for could not be conjured on
+demand.
+
+Two readings survive, and neither is comfortable. Either GitHub's serializer changed between 29 and
+31 December, or the original trigger was not a comment: the first failure that morning came through
+`commits/…`, from a **commit message**, which is a different response path. Testing that would mean
+committing the shape to this branch — the very fault that disables `check_pr.py merge` for whichever
+pull request carries it, which is a bad price for a demonstration.
+
+So the fallback rests on the observed incident plus cases on a fake transport, and this document says
+that plainly. The temptation, having built the thing, is to describe the demonstration as though it
+had run. This session has now caught me three times reaching for a claim I had not earned — a parity
+rule that predicted wrongly (#1695), a re-draft effect that did not reproduce (#1717), and here a
+proof I did not obtain — and in each case the cost was not the wrong claim but the wrong claim
+**written into the durable documents**, where the next agent reads it as fact. Recording the negative
+result is the part that makes the guard trustworthy.
+
 ## The lesson for the fleet's rules, not just this module
 
 The same test applies to a guardrail that is documented rather than built. `record.answered()` was

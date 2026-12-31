@@ -75,14 +75,38 @@ Full battery: `ghjson` 20/20, `ghpost` 8/8, `ghsanity` 12/12, `check_pr` 326/326
 29/29, `gate` 18/18, `annotate_failure` 19/19, `record` 16 cases 0 failures, `check_docs` 0,
 `check_srcs` 144 sources 0 problems.
 
-## The live end-to-end proof, run once and undone
+## What was proven live, and what was not
 
-A reader for a state nobody has exercised is an assertion, not a tool. So, on this pull request's
-own thread — never the board — in one script with a guaranteed cleanup: post a comment carrying the
-shape; confirm `gh api` cannot read the thread; confirm `ghjson.read()` returns it, repaired and
-readable; delete it through the same raw route; confirm `gh` reads the thread cleanly afterwards.
-The window is seconds, the thread is this branch's, and the check that the thread is readable again
-is part of the script rather than an assumption.
+A reader for a state nobody has exercised is an assertion, so this was run against GitHub on this
+pull request's own thread — never the board — with post, test, delete and a readable-again check in
+one script that cleans up whether the test passes or fails.
+
+Proven live, three times over, with the thread verified readable and the probe gone after each: the
+raw route authenticates with the token `gh` holds, fetches a real thread, parses the body through
+`loads()`, and deletes an object — which is also how the 204-with-no-body defect was found, since a
+delete succeeds by returning nothing.
+
+**Not proven live: `gh` refusing the body.** Three probes were posted, carrying one, two and seven
+backslashes before `u` followed by non-hex digits — the last being the length that appeared in the
+comment that broke the board on 29 December. All three were stored, and `gh api` served the thread
+back without error every time. So the fallback path could not be demonstrated against a live corrupt
+object, and this document does not claim it was.
+
+What that leaves is honest rather than tidy. The outage was real and observed — `gh api` on
+`issues/1378/comments?page=454` and on a single comment both failed with an invalid hexadecimal
+escape, twice, and the object was repaired through the raw route that day — but the emission is not
+reproducible on demand from a comment body authored now. Either GitHub's serializer changed in those
+two days, or the trigger was not the comment at all: the first failure that morning came from a
+**commit message** (`#1601`'s head, read through `commits/…`, which is what the poisoned comment was
+itself reporting), and that route goes through the files and commit payloads rather than a thread.
+Testing it would mean putting the shape into a commit on this branch, which is the fault that
+disables `check_pr.py merge` for the pull request that carries it — a poor way to prove a reader.
+
+So the fallback is covered by the fake-transport cases, which assert the behaviour that matters —
+that when `gh` yields nothing usable the raw route answers, and that neither route ever reads as
+empty — and the live work establishes everything about the route except the trigger. The
+discrepancy is recorded here because the alternative, quietly describing a demonstration that did not
+happen, is the failure this branch keeps tripping over.
 
 ## Still open
 

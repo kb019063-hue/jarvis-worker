@@ -110,3 +110,16 @@ written down twice in this repository: Phase 1182's `browsing_realm_of` answers
 null for a detached document, and Phase 1498's predicate names it. Chromium
 158.0.8127.0 passes the subtest; the vendored harness compares the engine to
 the test, not to a hand-written expectation.
+
+**Sent back, and what the mend was.** The watch of 30 December 03:36 sent this
+pull request back at head `1f237fb` for an *in-lot* conflict: the four ledger
+files it writes — `Makefile`'s `WPT_FLOOR`, `README.md`'s `web-platform-tests`
+row, `docs/metrics.json` and `tests/wpt/README.md` — are the four every
+`dom/*` phase writes, and the lot's earlier members write them too. The mend
+was `main`, not the numbers: `main` had moved to `ffb8c8f10` (139 commits,
+`README.md`'s unit-suite count 1421 → 1430), the merge was clean, and every
+figure was measured again on the merged tree rather than carried over —
+`dom/abort` 36 of 37, `abort-signal-timeout.html` passing, `make wpt`
+19,864 / 20,837 with 973 listed and 0 unlisted, so `WPT_FLOOR` stays 19864
+and `docs/metrics.json` did not move. `check_numbers`, `check_docs`,
+`check_suites` and `check_rows` pass on the merged tree.

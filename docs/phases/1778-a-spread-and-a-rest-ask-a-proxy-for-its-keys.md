@@ -94,7 +94,7 @@ key. Node v22.22.3's order over the same fixture is
   duplicate-key invariant, the array target's indices, the excluded key of a
   rest pattern, and the primitives and ordinary objects whose answers did not
   move.
-- **The full unit suite**: **1,465 of 1,465 engine suites** green
+- **The full unit suite**: **1,482 of 1,482 engine suites** green
   (`tools/ci/run_stretches.py ./build/test_suite 2`; one stretch was re-run by
   itself after the other ran out of memory beside it, and passed), this
   phase's suite included.

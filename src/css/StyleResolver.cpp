@@ -4533,6 +4533,11 @@ bool StyleResolver::expand_shorthand(const std::string& prop, const std::string&
                 if (found_color.empty() && is_color_token(token)) {
                     if (p + 1 != pieces.size()) colour_ok = false;
                     found_color = token;
+                } else if (is_color_token(token)) {
+                    // A second colour is no <bg-layer>: the declaration is
+                    // refused, not silently dropped (`background: red blue`
+                    // paints nothing, Chromium 158).
+                    colour_ok = false;
                 }
             }
             if (!piece_image) found_images.push_back("none");

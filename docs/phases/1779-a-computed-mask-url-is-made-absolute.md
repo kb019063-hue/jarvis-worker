@@ -1,0 +1,72 @@
+# A computed `mask-image` url is made absolute
+
+**Phase 1779, [finding 1779](../findings/1779-a-computed-mask-url-was-echoed-as-written.md).**
+Task: "The `background` read after a later `background-color` shows only the
+colour" ([task](../tasks/910-a-background-read-after-a-later-colour-shows-only-the-colour.md));
+the still-open slice of that row's file is the computed-url rule of Phase 963
+carried into `docs/tasks/947-a-computed-url-is-not-made-absolute.md`. Agent
+Oystercatcher.
+
+## What was wrong
+
+Phase 963 made a computed `url()` read back as the absolute address it resolves
+to, property by property: its table in `takes_url_value()` named `background`,
+`background-image`, `border-image`, `border-image-source`, `cursor`,
+`list-style` and `list-style-image`. The mask family was never added, so on
+this tree `getComputedStyle(el).maskImage` answered `url("m.png")` where the
+computed `background-image` of the same page answered
+`url("http://example.test/dir/m.png")`, and the `mask` shorthand, which is
+composed from its computed longhands, carried the relative address too.
+
+Claiming this task began by re-measuring its written residuals, and both were
+already whole on this tree: the multi-layer `background` shorthand composes
+every longhand with absolute urls (Phase 1000, verified here end to end), and
+`border-image` reads back in full, specified and computed (Phase 1522,
+likewise re-verified). The mask family was the one member of the Phase 963
+family still echoing the address as written — a `-webkit-mask-image` included,
+since the alias resolves to the same computed read.
+
+## What changed
+
+- `src/js/DomStyleBindings.cpp`: `mask` and `mask-image` join the
+  `takes_url_value()` table. `computed_longhand` already runs
+  `absolute_url_tokens()` over a value whose property is in the table, after
+  `resolved()`; the `mask` shorthand composes its longhands through that same
+  read, so it needs no branch of its own. A gradient has no url to rewrite, a
+  `data:` address resolves to itself, a fragment-only or empty reference keeps
+  its text, and the declared value is untouched — each as Phase 963 pinned
+  them for the other families.
+- `tests/suites/1136-…`: one pin corrected, `sheetKept`'s computed
+  `mask-image` of `#t` now reads `url("https://example.test/y.png")` — the
+  placed correction Phase 963 made to suites 910 and 934 for the same reason.
+- `tests/suites/1779-…`: the mask family (longhand, list, shorthand, alias,
+  style attribute), the untouched shapes beside it, the specified read-back,
+  and one pin each for the already-whole multi-layer `background` and the
+  `border-image` read-back, as the record of the re-measurement.
+
+## Verification
+
+- `make suite` green for 1779 and for every neighbour that reads a computed
+  mask or background url: 963, 934, 910, the five 1000 suites, 1100, 1134,
+  1136 (after its pin), 1200 and 1522.
+- `make check-numbers`: 0 failures. `make diff-computed`: 200 cases, 2646
+  graded answers, 0 disagreements — no graded computed answer moved.
+
+The oracle basis is Phase 963's own measurement (Chromium 158 and jsdom 31:
+a computed resource url is the absolute address) applied to the one family
+its table missed; no fresh Chromium measurement is claimed for `mask-image`
+itself in this phase.
+
+## Still open
+
+- `mask-border-source` computes to the empty string here: the mask-border
+  properties are not answered on the computed path at all, which is a missing
+  read, not a url serialization. Recorded in
+  `docs/tasks/947-a-computed-url-is-not-made-absolute.md`.
+- The `var()` and CSS-wide-keyword remainder in
+  `docs/tasks/910-a-background-read-after-a-later-colour-shows-only-the-colour.md`
+  is untouched.
+
+See `docs/tasks/947-a-computed-url-is-not-made-absolute.md` for the task
+family and `docs/findings/1779-a-computed-mask-url-was-echoed-as-written.md`
+for the finding.

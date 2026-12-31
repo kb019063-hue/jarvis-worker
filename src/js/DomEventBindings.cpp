@@ -1884,23 +1884,91 @@ struct AbortSignalState : JsExotic {
     bool aborted{false};
     JsValue reason;
     std::vector<std::function<void()>> algorithms;
-    void trace(Heap& heap) override { heap.mark_value(reason); }
+    /// DOM §3.3's *source signals*: the signals a composite made by
+    /// `AbortSignal.any()` depends on, already flattened to the signals that
+    /// can abort on their own. `linked` tells a composite (even one made from
+    /// an empty list) from a signal that can abort by itself.
+    bool linked{false};
+    std::vector<JsValue> sources;
+    /// DOM §3.3's *dependent signals*: the composites that abort with this
+    /// one, in the order they were made.
+    std::vector<JsValue> dependents;
+    void trace(Heap& heap) override {
+        heap.mark_value(reason);
+        for (auto& source : sources) heap.mark_value(source);
+        for (auto& dependent : dependents) heap.mark_value(dependent);
+    }
 };
 
 JsValue new_signal(Realm& realm) {
     return realm.make("AbortSignal", std::make_shared<AbortSignalState>());
 }
 
+// `sequence<AbortSignal>`, converted as WebIDL converts it and refused in the
+// browser's own sentences (measured on Chromium 158; finding 1681): `undefined`,
+// a number, a string, a symbol, `null` and `true` *cannot be converted to a
+// sequence*, an object with no callable `Symbol.iterator` *must have a callable
+// @@iterator property*, and an entry that is not a signal is *Failed to convert
+// value to 'AbortSignal'* — refused as it is read, not after the last one. A
+// `Set`, a generator and any other iterable are seqences like an array is.
+std::vector<JsValue> convert_abort_signals(const JsValue& list, const std::string& who) {
+    if (!list.is_object_like() || list.is_nullish()) {
+        js_throw_type_error(who + "The provided value cannot be converted to a sequence.");
+    }
+    if (!list.get_property(kIteratorKey).is_callable()) {
+        js_throw_type_error(who + "The object must have a callable @@iterator property.");
+    }
+    std::vector<JsValue> signals;
+    IterationCursor cursor(list);
+    while (!cursor.done()) {
+        const JsValue value = cursor.pull();
+        if (cursor.done()) break;
+        if (!state_of<AbortSignalState>(value)) {
+            js_throw_type_error(who + "Failed to convert value to 'AbortSignal'.");
+        }
+        signals.push_back(value);
+    }
+    return signals;
+}
+
+// DOM §3.3 "signal abort". Two things happen in an order a page can see.
+//
+// First the whole dependent closure is marked aborted -- the signal, then its
+// dependent signals in the order they were made -- because a listener on the
+// origin must find every composite it made from that origin already aborted
+// (the `Dependent signals are marked aborted before abort events fire` case).
+//
+// Only then do the signals fire, and the origin fires first: its abort
+// algorithms and its `abort` event, then each dependent's. That is the order
+// `Abort events for signals fire in the right order` asks for (`01234`), and
+// it is why a composite is linked to the signals that abort on their own
+// rather than to another composite -- the origin's dependents are all
+// siblings, in creation order.
 void signal_abort(Realm& realm, const JsValue& signal, const JsValue& reason) {
     AbortSignalState* state = state_of<AbortSignalState>(signal);
     if (!state || state->aborted) return;
-    state->aborted = true;
-    state->reason = reason.is_undefined()
+    const JsValue aborted_reason = reason.is_undefined()
         ? make_dom_exception(realm, "AbortError", "signal is aborted without reason") : reason;
-    auto algorithms = std::move(state->algorithms);
-    state->algorithms.clear();
-    for (auto& algorithm : algorithms) algorithm();
-    fire(realm, signal, "abort");
+    std::vector<JsValue> order;
+    std::function<void(const JsValue&, const JsValue&)> mark = [&](const JsValue& current, const JsValue& why) {
+        AbortSignalState* marking = state_of<AbortSignalState>(current);
+        if (!marking || marking->aborted) return;
+        marking->aborted = true;
+        marking->reason = why;
+        order.push_back(current);
+        const std::vector<JsValue> dependents = marking->dependents;
+        marking->dependents.clear();
+        for (const auto& dependent : dependents) mark(dependent, why);
+    };
+    mark(signal, aborted_reason);
+    for (const auto& fired : order) {
+        AbortSignalState* firing = state_of<AbortSignalState>(fired);
+        if (!firing) continue;
+        auto algorithms = std::move(firing->algorithms);
+        firing->algorithms.clear();
+        for (auto& algorithm : algorithms) algorithm();
+        fire(realm, fired, "abort");
+    }
 }
 
 void setup_abort_signal(Iface& I) {
@@ -1942,24 +2010,39 @@ void setup_abort_signal(Iface& I) {
     });
     I.static_method("any", 1, [](Realm& r, Args args) {
         require_args(args, 1, "AbortSignal.any");
-        JsValue result = new_signal(r);
-        Realm* realm = &r;
-        for (const JsValue& source : js_iterable_to_vector(args[0])) {
-            AbortSignalState* state = state_of<AbortSignalState>(source);
-            if (!state) js_throw_type_error("AbortSignal.any: a member of the list is not an AbortSignal");
+        const std::vector<JsValue> signals =
+            convert_abort_signals(args[0], "Failed to execute 'any' on 'AbortSignal': ");
+        std::vector<JsValue> source_signals;
+        for (const JsValue& signal : signals) {
+            AbortSignalState* state = state_of<AbortSignalState>(signal);
+            if (!state) js_throw_type_error("Failed to execute 'any' on 'AbortSignal': "
+                                            "Failed to convert value to 'AbortSignal'.");
+            // An already aborted member makes an already aborted result, with
+            // that member's own reason, before anything is linked.
             if (state->aborted) {
-                AbortSignalState& made = *state_of<AbortSignalState>(result);
+                JsValue already = new_signal(r);
+                AbortSignalState& made = *state_of<AbortSignalState>(already);
                 made.aborted = true;
                 made.reason = state->reason;
-                return result;
+                return already;
+            }
+            // DOM §3.3: a member that is itself a composite contributes the
+            // signals it depends on, so no composite ever depends on another
+            // one. `any(any([a]))` holds `a`.
+            if (state->linked) {
+                for (const auto& own : state->sources) source_signals.push_back(own);
+            } else {
+                source_signals.push_back(signal);
             }
         }
-        for (const JsValue& source : js_iterable_to_vector(args[0])) {
-            JsValue from = source;
-            state_of<AbortSignalState>(source)->algorithms.push_back([realm, result, from]() {
-                if (!realm->alive) return;
-                signal_abort(*realm, result, state_of<AbortSignalState>(from)->reason);
-            });
+        JsValue result = new_signal(r);
+        AbortSignalState& made = *state_of<AbortSignalState>(result);
+        made.linked = true;
+        made.sources = source_signals;
+        for (const auto& source : source_signals) {
+            if (AbortSignalState* state = state_of<AbortSignalState>(source)) {
+                state->dependents.push_back(result);
+            }
         }
         return result;
     });

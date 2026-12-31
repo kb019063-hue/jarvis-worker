@@ -2515,6 +2515,89 @@ bool normalize_mask_image(const std::string& value, std::string& out) {
 // components are not a position: `right 10px bottom` is refused.
 // A length written as a bare number is a length in pixels: `0 0` is
 // `0px 0px` in the browser's store, as it is for a background's position.
+
+// One part of a `<position>` (CSS Values 4 §5.4.1): an edge word, optionally
+// followed by the length-percentage it offsets by, or a bare `center` that
+// takes whichever axis the named edges leave. `axis` is 1 horizontal, 2
+// vertical, 0 for a centre awaiting its axis.
+struct PositionPart {
+    int axis{0};
+    std::string edge;
+    bool has_length{false};
+    std::string length;
+};
+
+// Splits a position's words into its parts. The three- and four-word
+// edge-offset forms are what this walks: `left 10px top 20px` is two parts,
+// `center left 10px` is a centre and one part, `left top 20px` likewise. A
+// word that is neither an edge nor — beside an edge — a length-percentage
+// makes the walk fail. The two-word legacy forms are their own answers and
+// are not this walk's.
+bool position_parts_parse(const std::vector<std::string>& words,
+                          std::vector<PositionPart>& parts) {
+    const auto axis_of = [](const std::string& word) {
+        if (word == "left" || word == "right") return 1;
+        if (word == "top" || word == "bottom") return 2;
+        if (word == "center") return 0;
+        return -1;
+    };
+    for (std::size_t i = 0; i < words.size();) {
+        const int axis = axis_of(words[i]);
+        if (axis == 1 || axis == 2) {
+            PositionPart part;
+            part.axis = axis;
+            part.edge = words[i];
+            if (i + 1 < words.size() && axis_of(words[i + 1]) < 0 &&
+                is_length_percentage(words[i + 1])) {
+                part.has_length = true;
+                part.length = words[i + 1];
+                i += 2;
+            } else {
+                i += 1;
+            }
+            parts.push_back(part);
+        } else if (axis == 0) {
+            parts.push_back(PositionPart{});  // a centre, axis undecided
+            i += 1;
+        } else {
+            return false;
+        }
+    }
+    // A centre takes whichever axis the named parts leave; two named parts
+    // must sit on different axes, and a walk of more parts than axes or of
+    // two centres beside a named part is no position.
+    int taken = 0;
+    for (const PositionPart& part : parts) taken += part.axis != 0 ? 1 : 0;
+    if (parts.size() != 2) return false;
+    if (taken == 2 && parts[0].axis == parts[1].axis) return false;
+    if (taken == 0) return false;  // `center center` is the two-word form
+    for (PositionPart& part : parts) {
+        if (part.axis == 0) part.axis = parts[0].axis == 1 || parts[1].axis == 1 ? 2 : 1;
+    }
+    if (parts[0].axis == parts[1].axis) return false;
+    return true;
+}
+
+// The store's own form of one `<position>` entry, what Chromium 158's store
+// keeps: the parts read horizontal first (`bottom 20px left 10px` is stored
+// `left 10px bottom 20px`, `center left 10px` is `left 10px center`) and each
+// part keeps its edge and its length as written (`right 10px` stays).
+bool position_parts_text(const std::vector<PositionPart>& parts, std::string& out) {
+    const PositionPart* horizontal = nullptr;
+    const PositionPart* vertical = nullptr;
+    for (const PositionPart& part : parts) {
+        if (part.axis == 1) horizontal = &part;
+        else if (part.axis == 2) vertical = &part;
+    }
+    if (!horizontal || !vertical) return false;
+    const auto text_of = [](const PositionPart& part) {
+        if (part.edge.empty()) return std::string("center");
+        return part.has_length ? part.edge + " " + part.length : part.edge;
+    };
+    out = text_of(*horizontal) + " " + text_of(*vertical);
+    return true;
+}
+
 std::string canonical_length(const std::string& text) {
     std::size_t digits = 0;
     while (digits < text.size() &&
@@ -3691,6 +3774,7 @@ bool normalize_value(const std::string& property, const std::string& text, std::
         };
         std::string normalized;
         bool changed = false;
+        bool edge_offsets = false;
         for (const auto& item : split_top_level_commas(value)) {
             const std::vector<std::string> words = split_components(trim(item));
             std::string one = trim(item);
@@ -3699,7 +3783,14 @@ bool normalize_value(const std::string& property, const std::string& text, std::
                 if (axis == 1) one = words[0] + " center";
                 else if (axis == 2) one = "center " + words[0];
                 else if (axis == 0) one = "center center";
-                else one = words[0];   // a length keeps its own text
+                else {
+                    // A lone length is the x offset and the y centres: `10px`
+                    // is stored `10px center`, a bare `0` is `0px` (Chromium
+                    // 158).
+                    std::string normalized;
+                    if (!normalize_length(words[0], normalized)) return false;
+                    one = normalized + " center";
+                }
             } else if (words.size() == 2) {
                 const int first_axis = axis_of(words[0]);
                 const int second_axis = axis_of(words[1]);
@@ -3707,12 +3798,24 @@ bool normalize_value(const std::string& property, const std::string& text, std::
                     ((first_axis == 2 && second_axis != 2) || (first_axis == 0 && second_axis == 1))) {
                     one = words[1] + " " + words[0];
                 }
+            } else if (words.size() == 3 || words.size() == 4) {
+                // The three- and four-word edge-offset forms are kept whole
+                // and stored horizontal first (Chromium 158: `center left
+                // 10px` is stored `left 10px center`, `bottom 20px left 10px`
+                // is `left 10px bottom 20px`); a walk that is no position
+                // refuses the declaration. The answer is this branch's own
+                // whether or not a word moved: the grammar after it keeps
+                // only the two-word forms.
+                std::vector<PositionPart> parts;
+                if (!position_parts_parse(words, parts)) return false;
+                if (!position_parts_text(parts, one)) return false;
+                edge_offsets = true;
             }
             if (one != trim(item)) changed = true;
             if (!normalized.empty()) normalized += ", ";
             normalized += one;
         }
-        if (changed) {
+        if (changed || edge_offsets) {
             out = normalized;
             return true;
         }
@@ -6202,11 +6305,21 @@ bool background_layer(const std::string& layer, bool allow_color,
             if (word == "center") return 0;
             return -1;
         };
-        const int first_axis = axis_of(pos_tokens[0]);
-        const int second_axis = axis_of(pos_tokens[1]);
-        const bool swap = first_axis >= 0 && second_axis >= 0 &&
-                          ((first_axis == 2 && second_axis != 2) || (first_axis == 0 && second_axis == 1));
-        pos = swap ? pos_tokens[1] + " " + pos_tokens[0] : pos_tokens[0] + " " + pos_tokens[1];
+        if (pos_tokens.size() >= 3 && pos_tokens.size() <= 4) {
+            // The three- and four-word edge-offset forms are kept whole, not
+            // cut to their first two words (`none left 10px top 20px` keeps
+            // the position `left 10px top 20px`, Chromium 158), horizontal
+            // part first; a walk that is no position refuses the layer.
+            std::vector<PositionPart> parts;
+            if (!position_parts_parse(pos_tokens, parts)) return false;
+            if (!position_parts_text(parts, pos)) return false;
+        } else {
+            const int first_axis = axis_of(pos_tokens[0]);
+            const int second_axis = axis_of(pos_tokens[1]);
+            const bool swap = first_axis >= 0 && second_axis >= 0 &&
+                              ((first_axis == 2 && second_axis != 2) || (first_axis == 0 && second_axis == 1));
+            pos = swap ? pos_tokens[1] + " " + pos_tokens[0] : pos_tokens[0] + " " + pos_tokens[1];
+        }
     }
     if (!size_tokens.empty()) {
         size = size_tokens[0];
@@ -8685,14 +8798,12 @@ private:
                     values = {color};
                     return true;
                 }
-                std::string color;
-                for (const auto& part : parts) {
-                    std::string normalized;
-                    if (normalize_color(part, normalized)) color = normalized;
-                }
-                if (parts.size() == 1 && !color.empty()) raw = color;
-                values = {color};
-                return true;
+                // The strict grammar's refusal is the declaration's refusal:
+                // the loose scan that took the last colour word of any text
+                // accepted what the browser refuses (`background: red blue`
+                // colours nothing, Chromium 158 -- both references drop the
+                // declaration and the computed colour is transparent).
+                return false;
             }
         }
         return false;
@@ -13992,6 +14103,16 @@ Found declared_in(const Block& block, const std::string& name, std::string& valu
         // A shorthand the table takes apart answers for its longhand, as the
         // inline style does. One it does not take apart is unknown, as before.
         if (expanded_longhand(entry, name, value)) return Found::Yes;
+        // A shorthand the table knows whose text does not expand is a
+        // declaration the grammar refused, and it declares no longhand: the
+        // longhand keeps its initial (or inherited) value, which is what the
+        // browser answers (`background: red, none right bottom` computes `0%
+        // 0%` and `background: red blue` a transparent colour, Chromium 158).
+        // A var() the table cannot look through, or a shorthand it does not
+        // take apart, stays unknown: its longhands are not known.
+        if (find_inline_shorthand(entry.name) &&
+            ascii_lower(entry.value).find("var(") == std::string::npos)
+            continue;
         return Found::Unknown;
     }
     return Found::No;
@@ -14119,6 +14240,72 @@ double query_container_width_px(Realm& realm, const Element& at, const Block& bl
     return -1.0;
 }
 
+// The block size a query container's `height` gives it, resolved as the
+// cascade's `fast_height_px` resolves it (task 876): the mirror of
+// `query_container_width_px` on the block axis -- a length as written, or a
+// percentage of its containing block's own block size, each read up the
+// tree, the initial containing block being the viewport. `auto` is not read
+// (the block size is then indefinite). What that leaves unresolved is -1.
+double query_container_height_px(Realm& realm, const Element& at, const Block& block, int depth) {
+    if (depth > 32) return -1.0;
+    std::string height;
+    const bool have = declared_in(block, "height", height) == Found::Yes;
+    std::shared_ptr<Node> keep;
+    const Element* parent = parent_element_of(at, keep);
+    const auto containing = [&]() -> double {
+        if (!parent) {
+            std::shared_ptr<Document> doc = at.owner_document();
+            return doc ? double(doc->viewport_height()) : 768.0;
+        }
+        Block up;
+        compute_block(realm, *parent, up, tree_root_of(*parent), {}, tree_host_of(*parent), true);
+        return query_container_height_px(realm, *parent, up, depth + 1);
+    };
+    // A block size is definite only when the box declares one; `height:
+    // auto` leaves it indefinite, and a size query against an indefinite size
+    // is one no query container is selected for (CSS Containment 3 §4.2,
+    // CSS Conditional 5 §5.4). This differs from `query_container_width_px`:
+    // an inline size `auto` is definite for a block box; a block size `auto`
+    // is not.
+    if (!have) return -1.0;
+    std::string value = ascii_lower(height);
+    while (!value.empty() && std::isspace(static_cast<unsigned char>(value.back()))) value.pop_back();
+    while (!value.empty() && std::isspace(static_cast<unsigned char>(value.front()))) value.erase(value.begin());
+    if (!value.empty() && value.back() == '%') {
+        try {
+            const double pct = std::stod(value.substr(0, value.size() - 1));
+            const double base = containing();
+            return (base >= 0.0) ? base * pct / 100.0 : -1.0;
+        } catch (...) { return -1.0; }
+    }
+    if (value.empty() || value == "auto" || value == "normal" || value == "none"
+        || value == "min-content" || value == "max-content" || value == "fit-content") {
+        return -1.0;
+    }
+    double px = 0;
+    if (length_px(realm, at, value, px)) return px;
+    return -1.0;
+}
+
+// Whether a query container supports block-size queries: `container-type:
+// size`. `inline-size` supports inline-size queries only (CSS Containment 3
+// §4.2), so a condition with a block feature does not select it (CSS
+// Conditional 5 §5.4).
+bool block_query_container(const Block& block) {
+    std::string value;
+    if (declared_in(block, "container-type", value) == Found::Yes) {
+        return ascii_lower(value) == "size";
+    }
+    if (declared_in(block, "container", value) != Found::Yes) return false;
+    const std::string lower = ascii_lower(value);
+    // A `size` type in the shorthand; `inline-size` is not one. The type is
+    // the part after the `/`, if the shorthand writes one.
+    const size_t slash = lower.find('/');
+    const std::string_view type = slash == std::string_view::npos ? std::string_view(lower)
+                                                                  : std::string_view(lower).substr(slash + 1);
+    return type.find("size") != std::string_view::npos && type.find("inline-size") == std::string_view::npos;
+}
+
 bool container_rule_evaluates(Realm& realm, const SheetRule& rule, const Element& element) {
     // The prelude is read by the same parser the cascade uses, so that the
     // two readers of a container query cannot answer differently: a name
@@ -14132,7 +14319,11 @@ bool container_rule_evaluates(Realm& realm, const SheetRule& rule, const Element
         // for every feature in it, and none is selected when a feature is
         // one this engine cannot evaluate: the condition is unknown, and an
         // `or` beside an operand that is true does not make it true.
-        if (q.has_condition && !container_condition_known(q.condition)) continue;
+        // Whether this condition asks for the block size decides which
+        // ancestors are valid query containers and what this reader has to
+        // read (CSS Conditional 5 §5.4, §6.1).
+        const bool needs_block = container_condition_has_block_axis(q.condition);
+        if (q.has_condition && !container_condition_known(q.condition, needs_block)) continue;
         const Node* walked_root = nullptr;
         const Element* walked_host = tree_host_of(element);
         for (const Element* at = parent_element_of(element, keep); at; at = parent_element_of(*at, keep)) {
@@ -14148,16 +14339,25 @@ bool container_rule_evaluates(Realm& realm, const SheetRule& rule, const Element
                 if (!q.name.empty() && query_container_has_name(block, q.name)) return true;
                 continue;
             }
-            if (!inline_query_container(block)) continue;
+            // The query container must be valid for every feature of the
+            // condition: a block-axis feature needs `container-type: size`
+            // (CSS Conditional 5 §5.4), and a size feature is answered by
+            // either (an inline-size feature by either too).
+            const bool container_ok = needs_block ? block_query_container(block)
+                                                  : inline_query_container(block);
+            if (!container_ok) continue;
             if (!q.name.empty() && !query_container_has_name(block, q.name)) continue;
             // The nearest query container of that name decides this condition;
             // a farther one is not tried, but the next condition of the list
             // may name another.
-            // The width the container's box has: a length, a percentage of
-            // its containing block, or `auto` (finding 1275).
+            // The two sizes the container's box has: a length, a percentage of
+            // its containing block, or `auto` (finding 1275, task 876).
             const double px = query_container_width_px(realm, *at, block, 0);
+            const double block_px = needs_block ? query_container_height_px(realm, *at, block, 0) : 0.0;
             if (px >= 0
-                && container_condition_result(q.condition, static_cast<float>(px)) == ContainerResult::True) {
+                && container_condition_result(q.condition, static_cast<float>(px),
+                                              /*block_known=*/needs_block,
+                                              static_cast<float>(block_px)) == ContainerResult::True) {
                 return true;
             }
             break;
@@ -14378,6 +14578,122 @@ std::string length_clamped_to_zero(const std::string& text) {
     if (at == text.size() || text.substr(at) != "px") return text;
     if (number >= 0.0) return text;
     return "0px";
+}
+
+// One part's component on its axis: a near edge keeps the length it
+// offsets by -- a calc among them evaluated where it holds no percentage
+// (`calc(10px + 1px)` is `11px`) -- and a far one is measured from the
+// other side (`right 10px` is `calc(100% - 10px)`, `right 0px` is `100%`,
+// `right 10%` is `90%`, `right 125%` is `-25%`); a bare edge is its own
+// percentage (`left` is `0%`) and a centre is `50%` (Chromium 158,
+// probed).
+std::string position_axis_component(Realm& realm, const Element& subject, const Element& from,
+                                   const Block& block, const PositionPart& part) {
+    if (part.edge.empty()) return "50%";  // a centre
+    const bool near_edge = part.edge == "left" || part.edge == "top";
+    if (!part.has_length) return near_edge ? "0%" : "100%";
+    std::string length = part.length;
+    std::string normalized;
+    if (normalize_length(length, normalized)) length = normalized;
+    const bool percent = !length.empty() && length.back() == '%';
+    const bool math = is_function_value(length, "calc") || is_function_value(length, "min") ||
+                      is_function_value(length, "max") || is_function_value(length, "clamp");
+    const bool has_percent = length.find('%') != std::string::npos;
+    // A calc that holds no percentage is one length: the browser answers
+    // its value (`calc(10px + 1px)` is `11px`).
+    const auto evaluate = [&]() -> std::string {
+        if (!math || has_percent) return std::string();
+        const double value = resolve_math_with_basis(length, 0.0, root_font_size(realm, from),
+                                                     font_size_px(realm, from, &block));
+        return std::isfinite(value) ? px_text(value) : std::string();
+    };
+    if (near_edge) {
+        if (!percent) {
+            const std::string evaluated = evaluate();
+            if (!evaluated.empty()) return evaluated;
+        }
+        return length;
+    }
+    // A far edge is measured from the other side. Zero of any kind is the
+    // edge itself (`right 0px` is `100%`, Chromium 158); a percentage is
+    // its own arithmetic (`right 10%` is `90%`, `right 125%` is `-25%`);
+    // a length is the calc the difference writes.
+    if (percent) {
+        std::size_t at = 0;
+        double number = 0;
+        if (!parse_css_number(length, at, number)) return std::string();
+        return format_number(100.0 - number) + "%";
+    }
+    const std::string evaluated = evaluate();
+    if (!evaluated.empty()) {
+        if (evaluated == "0px") return "100%";
+        return "calc(100% - " + evaluated + ")";
+    }
+    if (length == "0px" || length == "0") return "100%";
+    return "calc(100% - " + length + ")";
+}
+
+// One entry of a computed `<position>` list: the three- and four-word
+// edge-offset forms resolve to the two components the browser answers
+// (`left 10px top 20px` is `10px 20px`, `center left 10px` is `10px
+// 50%`). False for a walk that is no position, where the value is
+// refused and the initial stands.
+bool computed_position_entry(Realm& realm, const Element& subject, const Element& from,
+                            const Block& block, const std::string& item, int depth,
+                            std::string& out) {
+    const std::vector<std::string> words = split_components(ascii_lower(trim(item)));
+    if (words.size() < 3 || words.size() > 4) return false;
+    std::vector<PositionPart> parts;
+    if (!position_parts_parse(words, parts)) return false;
+    const PositionPart* horizontal = nullptr;
+    const PositionPart* vertical = nullptr;
+    for (const PositionPart& part : parts) {
+        if (part.axis == 1) horizontal = &part;
+        else if (part.axis == 2) vertical = &part;
+    }
+    if (!horizontal || !vertical) return false;
+    out = position_axis_component(realm, subject, from, block, *horizontal) + " " +
+          position_axis_component(realm, subject, from, block, *vertical);
+    return true;
+}
+
+// One axis of a computed position, what `background-position-x` and
+// `-y` answer: a bare edge is its own percentage, an edge with a length
+// offsets by it (`right 10px` is `calc(100% - 10px)`, Chromium 158), a
+// lone length keeps itself, and `center` is `50%`. An axis the walk does
+// not name keeps the text as it was written.
+std::string computed_position_axis(Realm& realm, const Element& subject, const Element& from,
+                                  const Block& block, const std::string& value, bool horizontal) {
+    const std::vector<std::string> words = split_components(ascii_lower(trim(value)));
+    const auto axis_of = [](const std::string& word) {
+        if (word == "left" || word == "right") return 1;
+        if (word == "top" || word == "bottom") return 2;
+        if (word == "center") return 0;
+        return -1;
+    };
+    if (words.size() == 1) {
+        const int axis = axis_of(words[0]);
+        if (axis == 1 || axis == 2) {
+            const bool near_edge = words[0] == "left" || words[0] == "top";
+            return near_edge ? "0%" : "100%";
+        }
+        if (axis == 0) return "50%";
+        std::string normalized;
+        if (normalize_length(words[0], normalized)) return normalized;
+        return words[0];
+    }
+    if (words.size() == 2 && axis_of(words[0]) >= 1 && axis_of(words[0]) <= 2 &&
+        axis_of(words[1]) < 0 && is_length_percentage(words[1])) {
+        const int axis = axis_of(words[0]);
+        if ((axis == 1) != horizontal) return value;  // an edge of the other axis
+        PositionPart part;
+        part.axis = axis;
+        part.edge = words[0];
+        part.has_length = true;
+        part.length = words[1];
+        return position_axis_component(realm, subject, from, block, part);
+    }
+    return value;
 }
 
 std::string resolved(Realm& realm, const Element& subject, const Element& from, const Block& block,
@@ -14810,26 +15126,27 @@ std::string resolved(Realm& realm, const Element& subject, const Element& from, 
                 continue;
             }
             if (name == "mask-position") {
-                // A four-part position is one offset per axis: a near edge
-                // keeps its length (`left 10px` is `10px`) and a far one is
-                // measured from the other side (`right 10px` is
-                // `calc(100% - 10px)`, `right 0px` is `100%`) -- which is what
-                // Chromium 158 answers, and what its `background-position`
-                // does too.
+                // A four-part position is one offset per axis, resolved the
+                // way `background-position` resolves its own: a near edge
+                // keeps its length (`left 10px` is `10px`), a far one is
+                // measured from the other side (`right 10px` is `calc(100% -
+                // 10px)`, a percentage its own arithmetic, `right 10%` is
+                // `90%` -- Chromium 158). The walk is the four-word form
+                // only: a three-word one is no mask position (the store
+                // refuses it).
                 const auto words = split_components(one);
-                if (words.size() == 4) {
-                    const auto offset = [](const std::string& edge, const std::string& length) {
-                        if (edge != "right" && edge != "bottom") return length;
-                        if (length == "0px" || length == "0%" || length == "0") return std::string("100%");
-                        return "calc(100% - " + length + ")";
-                    };
-                    std::string x, y;
-                    for (std::size_t k = 0; k + 1 < words.size(); k += 2) {
-                        if (words[k] == "left" || words[k] == "right") x = offset(words[k], words[k + 1]);
-                        else y = offset(words[k], words[k + 1]);
+                std::vector<PositionPart> parts;
+                if (words.size() == 4 && position_parts_parse(words, parts)) {
+                    const PositionPart* horizontal = nullptr;
+                    const PositionPart* vertical = nullptr;
+                    for (const PositionPart& part : parts) {
+                        if (part.axis == 1) horizontal = &part;
+                        else if (part.axis == 2) vertical = &part;
                     }
-                    if (!x.empty() && !y.empty()) {
-                        computed_entries.push_back(x + " " + y);
+                    if (horizontal && vertical) {
+                        computed_entries.push_back(
+                            position_axis_component(realm, subject, from, block, *horizontal) + " " +
+                            position_axis_component(realm, subject, from, block, *vertical));
                         continue;
                     }
                 }
@@ -14862,6 +15179,15 @@ std::string resolved(Realm& realm, const Element& subject, const Element& from, 
         }
         return join_strings(computed, ", ");
     }
+    if (name == "background-position-x" || name == "background-position-y") {
+        // One axis of the position, as its own longhand: the browser computes
+        // the edge offset (`background-position-x: right 10px` is `calc(100%
+        // - 10px)`, Chromium 158). A list is not this answer's; a value the
+        // axis grammar does not name keeps the text it was written in.
+        if (value.find(',') != std::string::npos) return value;
+        return computed_position_axis(realm, subject, from, block, value, name == "background-position-x");
+    }
+
     if (name == "object-position") {
         // Phase 1552: one `<position>`, computed as Chromium computes one --
         // `center` is `50% 50%`, `left 10px` is `0% 10px`, and a far edge is
@@ -14879,6 +15205,26 @@ std::string resolved(Realm& realm, const Element& subject, const Element& from, 
         }
     }
     if (name == "background-position") {
+        // A position the block holds as single axes composes from them: the
+        // x and the y the block declares, `0%` where an axis is missing
+        // (`background-position-x: right` computes the pair `100% 0%`,
+        // Chromium 158). A list on either axis is the layer machinery's, not
+        // this compose.
+        if (!background_list_done) {
+            const Entry* position_x = block.find("background-position-x");
+            const Entry* position_y = block.find("background-position-y");
+            if ((position_x || position_y) &&
+                (!position_x || position_x->value.find(',') == std::string::npos) &&
+                (!position_y || position_y->value.find(',') == std::string::npos)) {
+                const std::string x_text = position_x
+                    ? computed_position_axis(realm, subject, from, block, position_x->value, true)
+                    : std::string("0%");
+                const std::string y_text = position_y
+                    ? computed_position_axis(realm, subject, from, block, position_y->value, false)
+                    : std::string("0%");
+                return x_text + " " + y_text;
+            }
+        }
         // A background layer always has a position: the declaration may leave
         // it out (`background: none, none red`), and the computed value is then
         // the initial one on every layer, which is what Chromium 158 answers
@@ -14904,6 +15250,22 @@ std::string resolved(Realm& realm, const Element& subject, const Element& from, 
             if (word == "bottom") { axis = 2; percent = "100%"; return true; }
             return false;
         };
+        // A length the pair carries is the text the store keeps, but a calc
+        // that holds no percentage is one length: the browser answers its
+        // value unwrapped (`calc(10px + 1px) center` computes `11px 50%`,
+        // Chromium 158). One that holds a percentage waits for the box and
+        // keeps its calc (`calc(10% + 5px) center` computes `calc(10% + 5px)
+        // 50%`).
+        const auto position_length_word = [&](const std::string& word) -> std::string {
+            std::string normalized;
+            if (!normalize_length(word, normalized)) return word;
+            const bool math = is_function_value(normalized, "calc") || is_function_value(normalized, "min") ||
+                              is_function_value(normalized, "max") || is_function_value(normalized, "clamp");
+            if (!math || normalized.find('%') != std::string::npos) return normalized;
+            const double evaluated = resolve_math_with_basis(normalized, 0.0, root_font_size(realm, from),
+                                                             font_size_px(realm, from, &block));
+            return std::isfinite(evaluated) ? px_text(evaluated) : normalized;
+        };
         const std::vector<std::string> items = split_top_level_commas(lower);
         std::string joined;
         for (const auto& item : items) {
@@ -14912,8 +15274,15 @@ std::string resolved(Realm& realm, const Element& subject, const Element& from, 
             int axis = 0;
             std::string percent;
             if (words.size() == 1) {
-                // One keyword names its own axis and centres the other.
-                if (!axis_word(words[0], axis, percent)) return value;
+                // One keyword names its own axis and centres the other; one
+                // length is the x offset and the y centres (`10px` is `10px
+                // 50%`, Chromium 158).
+                if (!axis_word(words[0], axis, percent)) {
+                    if (!is_length_percentage(words[0])) return value;
+                    joined += joined.empty() ? "" : ", ";
+                    joined += position_length_word(words[0]) + " 50%";
+                    continue;
+                }
                 joined += joined.empty() ? "" : ", ";
                 joined += axis == 2 ? "50% " + percent : percent + " 50%";
                 continue;
@@ -14964,18 +15333,21 @@ std::string resolved(Realm& realm, const Element& subject, const Element& from, 
                         vertical = second_percent;
                     }
                 } else {
-                    horizontal = first_word ? first_percent : words[0];
-                    vertical = second_word ? second_percent : words[1];
+                    horizontal = first_word ? first_percent : position_length_word(words[0]);
+                    vertical = second_word ? second_percent : position_length_word(words[1]);
                 }
                 joined += joined.empty() ? "" : ", ";
                 joined += horizontal + " " + vertical;
                 continue;
             }
-            // Four parts keep the two-edge form they were written in.
+            // The three- and four-word edge-offset forms resolve to the two
+            // components the browser answers (`left 10px top 20px` is `10px
+            // 20px`, `right 10% bottom 20px` is `90% calc(100% - 20px)`); a
+            // walk that is no position is a declaration the browser refuses,
+            // and the entry answers the initial value.
             std::string one;
-            for (const auto& word : words) {
-                if (!one.empty()) one += " ";
-                one += axis_word(word, axis, percent) ? percent : word;
+            if (!computed_position_entry(realm, subject, from, block, item, depth, one)) {
+                one = "0% 0%";
             }
             joined += joined.empty() ? "" : ", ";
             joined += one;

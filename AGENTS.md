@@ -668,11 +668,6 @@ was when the last watch ended.
 | | | | |
 | ~~**Eleven rows of "Open tasks" are done, and the table still says open**~~ **Done in #1590** ([task](docs/tasks/1574-eleven-rows-of-open-tasks-are-done.md)) | | | |
 | | | | |
-| ~~**Four rows of "Open tasks" are done: a declaration, a walk, a style API and a RegExp**~~ **Done in #1732** ([task](docs/tasks/1732-four-rows-of-open-tasks-are-done.md)) | | | |
-| ~~**Four further rows of "Open tasks" are done, and the table still says open**~~ **Done in #1702** ([task](docs/tasks/1702-four-further-rows-of-open-tasks-are-done.md)) | | | |
-| | | | |
-| ~~**Seven more rows of "Open tasks" are done, and the table still says open**~~ **Done in #1719** ([task](docs/tasks/1719-seven-more-rows-of-open-tasks-are-done.md)) | | | |
-| | | | |
 | ~~**`ARCHITECTURE.md`'s Known gaps contradicts the tree in four clauses**~~ **Done in #1479** ([task](docs/tasks/1443-the-frozen-known-gaps-list-contradicts-the-tree.md)) | | | |
 | | | | |
 | **Two of three defects left; one was taken in Phase 1572** ([task](docs/tasks/1492-what-the-newer-tests-reveal.md)) | | | |
@@ -713,16 +708,10 @@ was when the last watch ended.
 | | | | |
 | **A stylesheet's rule list, inserted, deleted and read by three implementations** ([task](docs/tasks/853-a-stylesheet-s-rule-list-inserted-and-deleted.md)) | | | |
 | | | | |
-| ~~**A misplaced `@import` throws the wrong error**~~ **Done in Phase 928** ([phase](docs/phases/928-misplaced-css-import-errors.md)) ([task](docs/tasks/853-a-misplaced-import-throws-the-wrong-error.md)) | | [phase 1179](docs/phases/1179-an-import-is-a-stylesheet-the-page-can-read.md) | mended 35, LOST 0 |
-| | | | |
 | **A group rule is serialised on one line** ([task](docs/tasks/853-a-group-rule-is-serialised-on-one-line.md)) | | | |
-| | | | |
-| ~~**An attribute selector keeps its source quotes**~~ **Done in Phase 891** ([phase](docs/phases/891-attribute-value-serialization.md)) ([task](docs/tasks/853-an-attribute-selector-keeps-its-source-quotes.md)) | | | |
 | | | | |
 | **`::part()` styles a shadow tree's parts from the outer document** ([task](docs/tasks/1569-part-styles-a-shadow-tree-from-the-outer-document.md)) | | | |
 | | | | |
-| | | | |
-| ~~**A walk of a tree, two objects, by three implementations**~~ **Done in Phase 881** ([phase](docs/phases/881-a-walk-of-a-tree-two-objects.md)) ([task](docs/tasks/881-a-walk-of-a-tree-two-objects.md)) | | | |
 | | | | |
 | **A selection, its anchor and its focus, by three implementations** ([task](docs/tasks/894-a-selection-its-anchor-and-its-focus.md)) | | | |
 | | | | |
@@ -742,12 +731,8 @@ was when the last watch ended.
 | | | | |
 | **When a DOM call throws, and with what, by three implementations** ([task](docs/tasks/969-when-a-dom-call-throws.md)) | | | |
 | | | | |
-| ~~**One declaration, every door it can be written at, by three implementations**~~ **Done in Phases 973, 983, 996 and 998** ([phase](docs/phases/973-one-declaration-every-door.md), [phase](docs/phases/983-a-columns-shorthand-is-parsed-into-its-two-longhands.md), [phase](docs/phases/996-a-two-axis-border-radius-is-kept.md), [phase](docs/phases/998-recovering-length-calculations-at-eof.md)) ([task](docs/tasks/973-one-declaration-every-door.md)) | | | |
-| | | | |
 | | | | |
 | **A string is not serialised canonically** ([task](docs/tasks/847-a-string-is-not-serialised-canonically.md)) | | | |
-| | | | |
-| ~~**A style declaration's API, written and read back by three implementations**~~ **Done in Phases 814 and 1514** ([phase](docs/phases/814-a-style-declarations-api.md), [phase](docs/phases/1514-a-variables-semicolon-ends-the-value.md)) ([task](docs/tasks/814-a-style-declarations-api.md)) | | | |
 | | | | |
 | **`transition` is a list of layers, and reads back from them** ([task](docs/tasks/962-a-transition-sets-four-longhands-not-five.md)) | | | |
 | | | | |

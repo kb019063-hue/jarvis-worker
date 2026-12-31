@@ -115,12 +115,13 @@ PRELUDE = "if (typeof print === 'undefined') { var print = function () { console
 #   - `gc()` is the shell's own `gc`, a real collection and not a no-op.
 #
 # What is not given is what the engine has not.  `createRealm` needs a second
-# realm, `agent` needs `Atomics` and a second agent, `IsHTMLDDA` is a
-# host-defined object the engine does not have, and `SharedArrayBuffer` is
-# absent — so `$262.detachArrayBuffer(new SharedArrayBuffer(1))`, which the
+# realm, `agent` needs `Atomics` and a second agent, and `SharedArrayBuffer`
+# is absent — so `$262.detachArrayBuffer(new SharedArrayBuffer(1))`, which the
 # contract says throws a `TypeError`, has nothing to refuse here.  A test that
 # asks for one of those still fails, and it fails naming the member it asked
-# for, which is the honest reading.
+# for, which is the honest reading.  `IsHTMLDDA` used to be among the absent;
+# since Phase 1725 the engine has the exotic object and the hooks hand over
+# `document.all` itself.
 HOST_HOOKS = """\
 var $262 = {
     global: globalThis,
@@ -138,6 +139,9 @@ var $262 = {
         ArrayBuffer.prototype.transfer.call(buffer);
     },
     gc: function () { gc(); },
+    // The host's [[IsHTMLDDA]] object: the engine's own `document.all`
+    // exotic (Phase 1725), the object a browser host hands over.
+    IsHTMLDDA: document.all,
     createRealm: function () {
         var root = document.documentElement;
         if (!root) root = document.appendChild(document.createElement('html'));

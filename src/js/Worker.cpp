@@ -2324,7 +2324,7 @@ void ensure_atexit_registered() {
         // static table destructor runs.
         JsLexer warmup("var");
         (void)warmup.next_token();
-        (void)js_symbol_for_key("Symbol.iterator", "Symbol.iterator");
+        (void)js_symbol_for_key(kIteratorKey, "Symbol.iterator");
         (void)dom::find_interface("Event");
         std::atexit(&atexit_shutdown_workers);
     });

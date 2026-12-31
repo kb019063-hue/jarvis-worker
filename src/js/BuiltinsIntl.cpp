@@ -4575,7 +4575,7 @@ void install_intl_builtins(JsEnvironment& global) {
             {}, segment_iter_proto);
     });
     segments_iterator.mark_not_constructor();
-    js_define_hidden(segments_proto, "@@iterator", segments_iterator);
+    js_define_hidden(segments_proto, kIteratorKey, segments_iterator);
 
     js_define_method(segmenter_constructor, "supportedLocalesOf", 1, [](Args args) {
         JsValue locales_arg = args.empty() ? JsValue::make_undefined() : args[0];

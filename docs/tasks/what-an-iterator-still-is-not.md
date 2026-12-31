@@ -4,19 +4,7 @@
 
 **Phase 606** ([phase](docs/phases/606-typed-array-iterators.md), [finding](docs/findings/606-typed-array-iterators.md)) gives typed-array iterators the shared `%ArrayIteratorPrototype%`, inherited `next` and iterator helpers; borrowed array iterator methods also use the typed view's internal length and bounds.
 
-**Phase 618** ([phase](docs/phases/618-iterator-next-brands.md), [finding](docs/findings/618-iterator-next-brands.md)) gives Map, Set, String, RegExp String and the shared Web IDL iterator `next` distinct internal brands, preserving cross-realm borrowing. **Phase 630** ([phase](docs/phases/630-web-idl-iterator-brands.md), [finding](docs/findings/630-web-idl-iterator-brands.md)) separates the URLSearchParams and FormData iterator prototypes and brands. **Phase 665** ([phase](../phases/665-regexp-string-iterator-return.md), [finding](../findings/665-regexp-iterator-return-is-not-required.md)) audits the previously listed `return` on RegExp String Iterator: no built-in `return` is required; the standard and Node specify/observe its absence. IteratorClose still invokes a user-supplied method. **Done in Phase 1726** ([phase](../phases/1726-an-iterators-symbol-key-is-a-key-of-its-own.md),
-[finding](../findings/1726-the-iterator-key-was-the-string-that-spells-it.md)): a symbol's
-property key is no longer the string that spells it. `kIteratorKey` is `"@@\x01iterator"`
-and `kAsyncIteratorKey` `"@@\x01asyncIterator"`, the nine literal `"Symbol.iterator"` /
-`"@@iterator"` aliases are gone from the built-ins, the `arguments` object copies the symbol's
-key only, and the two key filters ask the symbol registry (`js_is_symbol_key`) instead of the
-first two bytes. `'@@iterator' in []` is false, `[]['@@iterator']` is undefined, and a script's
-own `@@anything` property enumerates again; `iteration.dat` is 1,203/1,203 and test262 is
-unchanged at 15,669 of 15,686. **Still open:** the other well-known symbols (`@@species`,
-`@@toStringTag` and the eleven beside them) are keyed exactly as their names still, so a
-script's own string key of one of those names is hidden from `Object.keys` — the same one
-byte, across `JsBuiltins.hpp` and the bindings, and a row of its own; and this row's strike in
-`AGENTS.md`, which that file's 80,000-byte budget does not have room for.
+**Phase 618** ([phase](docs/phases/618-iterator-next-brands.md), [finding](docs/findings/618-iterator-next-brands.md)) gives Map, Set, String, RegExp String and the shared Web IDL iterator `next` distinct internal brands, preserving cross-realm borrowing. **Phase 630** ([phase](docs/phases/630-web-idl-iterator-brands.md), [finding](docs/findings/630-web-idl-iterator-brands.md)) separates the URLSearchParams and FormData iterator prototypes and brands. **Phase 665** ([phase](../phases/665-regexp-string-iterator-return.md), [finding](../findings/665-regexp-iterator-return-is-not-required.md)) audits the previously listed `return` on RegExp String Iterator: no built-in `return` is required; the standard and Node specify/observe its absence. IteratorClose still invokes a user-supplied method. What remains open is the symbol-key representation above.
 
 ## Files
 
@@ -29,3 +17,19 @@ Phase 63, section 6; Phase 92, finding 98; Phase 531, finding 531; Phase 560, fi
 ## Note
 
 The one thing not to undo: `next` belongs to the prototype, and the fast path's permission to skip it is a question asked of the prototype, not an assumption made about the iterator
+
+## Phase 1726
+
+**Done** ([phase](../phases/1726-an-iterators-symbol-key-is-a-key-of-its-own.md), [finding](../findings/1726-the-iterator-key-was-the-string-that-spells-it.md)): a symbol's property key is no longer the string that spells it. `kIteratorKey` is
+"@@\x01iterator" and `kAsyncIteratorKey` "@@\x01asyncIterator", the nine literal
+"Symbol.iterator" / "@@iterator" aliases are gone from the built-ins, the `arguments`
+object copies the symbol's key only, and the two key filters ask the symbol registry
+(`js_is_symbol_key`) instead of a key's first two bytes. `'@@iterator' in []` is false,
+`[]['@@iterator']` is undefined, a script's own `@@anything` property enumerates again,
+`iteration.dat` is 1,203/1,203 and test262 is unchanged at 15,669 of 15,686.
+
+**Still open:** the other well-known symbols (`@@species`, `@@toStringTag` and the eleven
+beside them) are keyed exactly as their names still, so a script's own string key of one
+of those names is hidden from `Object.keys` — the same one byte, across `JsBuiltins.hpp`
+and the bindings, [a row of its own](1726-the-other-well-known-symbol-keys-still-spell-their-names.md).
+The row's strike in `AGENTS.md` is in this pull request beside it.

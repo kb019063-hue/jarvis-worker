@@ -3747,6 +3747,7 @@ bool normalize_value(const std::string& property, const std::string& text, std::
     // value invalidates every other property, so the custom branch comes
     // first and the empty check below applies to the rest.
     if (is_custom_property(property)) {
+        if (css_holds_bad_string_or_url(value)) return false;
         // A declaration's own leading and trailing whitespace is not part of
         // what it holds: both references read `--main-gap` back as `12px` after
         // `setProperty('--main-gap', ' 12px ')`. What a *substitution* leaves

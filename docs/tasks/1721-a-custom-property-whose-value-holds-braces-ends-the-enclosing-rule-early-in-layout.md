@@ -28,13 +28,9 @@ text) and an escaped character as text. `nested_rule_open_brace` and
 rule and a nested block holding `url(a{b)` is skipped whole as written.
 Suite 1721 asks layout and the script cascade the same pages.
 
-**Still open:** the readback of a bad-url value. `--x: url(a(b)` — the
-inner `(` ends the token at the first `)` in Chromium, the declarations
-after it live in both engines, but Chromium answers an empty
-`getComputedStyle(el).getPropertyValue("--x")` (a bad-url token
-serialises to nothing) where this engine answers the source text
-`url(a(b)`. Holding the token model that distinction needs is a
-serialiser's work, not a scanner's.
+**Done in Phase 1754** ([phase](../phases/1754-bad-url-token-in-custom-property-is-dropped.md), [finding](../findings/1754-bad-url-token-makes-custom-property-invalid.md)): the readback of a bad-url value is correctly answered empty because the property is invalid and dropped entirely.
+
+
 
 ## Files
 

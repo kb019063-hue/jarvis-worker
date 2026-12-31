@@ -355,7 +355,10 @@ true true
 
 #name stack overflow inside a promise callback rejects the promise
 #code
-function down() { return down(); }
+// The recursion is not in tail position on purpose: a proper tail call runs
+// to completion by design (Phase 1708), and only the ordinary evaluation's
+// overflow is what this case pins.
+function down() { var t = down(); return t; }
 Promise.resolve().then(down).catch(function (e) { console.log('rejected', e instanceof RangeError); });
 #expect
 rejected true

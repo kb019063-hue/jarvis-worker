@@ -1,4 +1,4 @@
-# Four more rows of "Open tasks" are done, and the table still says open
+# Four rows of "Open tasks" are done: a declaration, a walk, a style API and a RegExp
 
 Found on 31 December 2026, scanning the open rows after #1705 landed. Each
 row below was read whole and probed against the engine on `02d7671`
@@ -21,7 +21,7 @@ lot, and re-landing them is his split's.
 ## Files
 
 `AGENTS.md` (the four strikes and this file's row),
-`docs/tasks/1732-four-more-rows-of-open-tasks-are-done.md` (this file)
+`docs/tasks/1732-four-rows-of-open-tasks-are-done.md` (this file)
 
 ## Described in
 

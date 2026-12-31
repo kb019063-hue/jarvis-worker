@@ -621,7 +621,9 @@ struct SelectorParser {
             // A pseudo-element: valid to write, and nothing an element is.
             static const char* const known[] = {"before", "after", "first-line", "first-letter", "selection",
                                                  "placeholder", "marker", "backdrop", "file-selector-button",
-                                                 "slotted", "part", "cue"};
+                                                 "slotted", "part", "cue", "target-text", "column",
+                                                 "details-content", "grammar-error", "spelling-error",
+                                                 "view-transition", "scroll-marker", "highlight"};
             if (std::find(std::begin(known), std::end(known), name) == std::end(known)) return false;
             if (has_any_pseudo_element) *has_any_pseudo_element = true;
             // CSS Shadow Parts §3: `::part(<ident>)`, one identifier and
@@ -648,7 +650,46 @@ struct SelectorParser {
                 if (functional) return false;
                 if (pseudo_element) *pseudo_element = name;
             }
+            // The named pseudo-elements of CSS Pseudo-Elements 4 and the
+            // view-transition family: each is the subject of its selector
+            // (`p::first-line span` is no selector, Chromium 158), matches no
+            // element, and names the pseudo-element a computed style is asked
+            // for (Phase 1763). `::highlight()` takes the highlight name; a
+            // malformed argument is skipped balanced, like any functional
+            // form here.
+            if (name == "first-line" || name == "first-letter" || name == "selection" ||
+                name == "marker" || name == "placeholder" || name == "target-text" || name == "column" ||
+                name == "details-content" || name == "file-selector-button" ||
+                name == "grammar-error" || name == "spelling-error" || name == "cue" ||
+                name == "view-transition" || name == "scroll-marker") {
+                if (functional) return false;
+                if (pseudo_element) *pseudo_element = name;
+            }
             out.kind = Pseudo::Never;
+            // `::highlight(<ident>)` names the custom highlight the rules
+            // about it cascade for; the name is the pseudo-element the
+            // computed style is asked for, and two highlights are two
+            // pseudo-elements (Chromium 158: `::highlight(x)` and
+            // `::highlight(y)` answer their own rules, Phase 1763). The
+            // argument is an identifier -- `::highlight(1)` is no selector
+            // -- and `::highlight` without one is not a selector either.
+            if (name == "highlight") {
+                if (!functional) return false;
+                ++pos;  // '('
+                skip_space();
+                std::string highlight;
+                if (peek() == '*') {
+                    highlight = "*";
+                    ++pos;
+                } else if (!read_identifier(highlight)) {
+                    return false;
+                }
+                skip_space();
+                if (peek() != ')') return false;
+                ++pos;
+                if (pseudo_element) *pseudo_element = "highlight(" + ascii_lower(highlight) + ")";
+                return true;
+            }
             if (functional) return skip_balanced();
             return true;
         }
@@ -694,10 +735,13 @@ struct SelectorParser {
                 // `:before` and `:after` are the legacy spellings of the two
                 // generated pseudo-elements (Selectors 4 §3.6.1), as this
                 // engine's own style parser reads them; `:first-line` and
-                // `:first-letter` are also pseudo-elements.
+                // `:first-letter` are also pseudo-elements, and the only
+                // other names the single colon spells (Chromium 158 answers
+                // `getComputedStyle(el, ':first-line')` and refuses
+                // `:marker` and `:placeholder` as empty declarations).
                 if (name == "before" || name == "after" || name == "first-line" || name == "first-letter") {
                     if (has_any_pseudo_element) *has_any_pseudo_element = true;
-                    if (pseudo_element && (name == "before" || name == "after")) *pseudo_element = name;
+                    if (pseudo_element) *pseudo_element = name;
                 }
                 return true;
             }

@@ -101,6 +101,8 @@ private:
     JsValue read_upvalue(const JsValue& callee, uint8_t idx, bool checked, const std::string* name);
     void write_upvalue(const JsValue& callee, uint8_t idx, const JsValue& value,
                        bool checked, const std::string* name);
+    void init_upvalue_or_local(size_t frame_idx, uint8_t is_local, uint8_t idx, const JsValue& value);
+    void initialize_vm_fields(const JsValue& ctor, const JsValue& instance);
 
     struct ObjectPatternState {
         JsValue source;
@@ -109,6 +111,10 @@ private:
     };
 
     struct ForInState {
+        // The enumerated object, kept so each step can ask HasProperty
+        // afresh (§7.4.9): a key deleted before its turn is skipped
+        // (Phase 1757). Rooted with the object-pattern sources.
+        JsValue subject;
         std::vector<std::string> keys;
         size_t index{0};
     };
@@ -142,6 +148,7 @@ private:
     std::unordered_map<std::string, bool> m_prior_lexical_globals;
     std::unordered_set<std::string> m_nonconfigurable_globals;
     JsValue m_global_object;
+    uint64_t m_next_private_id{0};
     std::shared_ptr<Document> m_document;
 };
 

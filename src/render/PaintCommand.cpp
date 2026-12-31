@@ -439,6 +439,24 @@ bool box_clips(const LayoutBox& box) {
     return s.overflow != Overflow::Visible || s.contains_paint();
 }
 
+/// The translation a scroll container's contents are painted at (CSSOM View
+/// §7): its `scrollLeft`/`scrollTop` moves what it holds up and to the left,
+/// in layout pixels, the element's own zoom applied as `getBoundingClientRect`
+/// applies it. The box's own border and background stay where they are, and
+/// the clip that wraps the contents stays on the port. A box that does not
+/// clip is not a scroll container whatever offset was written to it, so it is
+/// the identity. Phase 1710.
+TransformMatrix2D scroll_translation(const LayoutBox& box) {
+    if (!box.node || !box.node->is_element() || !box_clips(box)) return TransformMatrix2D();
+    const auto& element = static_cast<const Element&>(*box.node);
+    const float zoom = element.effective_zoom();
+    const float x = element.scroll_left() * zoom;
+    const float y = element.scroll_top() * zoom;
+    if (x == 0.0f && y == 0.0f) return TransformMatrix2D();
+    return TransformMatrix2D::translation(-x, -y);
+}
+
+
 /// `transform-origin` as an offset from the border box's top-left corner
 /// (CSS Transforms 1 s6). Keywords are `left`/`center`/`right` and
 /// `top`/`center`/`bottom`, a percentage is of the box's width or height, and
@@ -494,6 +512,23 @@ bool box_has_transform(const LayoutBox& box) {
     return s.has_transform && !s.transform_matrix.is_identity();
 }
 
+/// Whether an out-of-flow descendant of a scroll container is positioned
+/// against something outside it, so that it does not move with the contents
+/// (CSS 2.1 §10.1, CSS Position 3 §3): an absolutely positioned box whose
+/// containing block is an ancestor of the container, and a fixed box, whose
+/// containing block is the viewport. A transform on the container makes it the
+/// containing block of both, and a positioned container is the containing block
+/// of an absolutely positioned descendant. Phase 1710.
+bool escapes_scroll_container(const LayoutBox& child, const LayoutBox& container) {
+    if (!child.style) return false;
+    const bool contained_by_transform = box_has_transform(container);
+    if (child.style->position == Position::Fixed) return !contained_by_transform;
+    if (child.style->position == Position::Absolute) {
+        return !container.style->is_positioned() && !contained_by_transform;
+    }
+    return false;
+}
+
 /// How a box takes part in its stacking context's paint order, in the terms of
 /// CSS 2.1 Appendix E. `AtomicBlock` is the compromise the flat display list
 /// forces: a box that clips must be painted in one piece, because its clip has
@@ -515,8 +550,28 @@ static std::vector<std::shared_ptr<LayoutBox>> paint_order_children(const Layout
     return out;
 }
 
+/// The box's group opacity from its `filter` list, 1.0f when it has none.
+/// CSS Filter Effects 1 section 1.1 composes the `opacity()` functions of a
+/// filter list into one group opacity over the element and all its
+/// descendants, multiplied by the `opacity` property; every other function in
+/// the list either keeps its input (blur, sepia, …) or is not painted yet and
+/// contributes nothing here. Only an `opacity()` function moves the group, so
+/// a box whose filter list holds none stays at full opacity (Phase 1756).
+float filter_opacity(const ComputedStyle& s) {
+    float amount = 1.0f;
+    for (const FilterFunction& f : s.filters) {
+        if (f.type == FilterType::Opacity) amount *= f.amount;
+    }
+    return amount;
+}
+
 PaintRole paint_role(const LayoutBox& box) {
     const ComputedStyle& s = *box.style;
+    // A filter that can change the group's opacity paints the box as a unit,
+    // the same way the `opacity` property does (CSS Filter Effects 1 section
+    // 1.1): the element and its descendants are composited at one alpha, so
+    // the box is a stacking context in Appendix E (Phase 1756).
+    const bool filter_has_opacity = filter_opacity(s) < 1.0f;
     // An inline generated box is a run of text in its host's line: it has no box of its own to
     // paint, and a box that is not atomic inline-level is not transformable (CSS Transforms 1
     // §3), so a transform on the run moves nothing (Phase 1224). A transform on it is no
@@ -524,7 +579,8 @@ PaintRole paint_role(const LayoutBox& box) {
     // the host's whole box -- a text box of an inline formatting context carries its host's
     // size -- and its text a second time.
     const bool generated_run = !box.node && box.box_type == BoxType::TextNode;
-    if ((box_has_transform(box) && !generated_run) || s.is_positioned() || s.opacity < 1.0f) {
+    if ((box_has_transform(box) && !generated_run) || s.is_positioned() || s.opacity < 1.0f ||
+        filter_has_opacity) {
         return PaintRole::OutOfFlow;
     }
     if (s.is_floated()) return PaintRole::Float;
@@ -728,6 +784,7 @@ DrawTextCommand fragment_text_command(const InlineFragment& frag) {
     text_cmd.word_spacing = fs.word_spacing_px;
     text_cmd.is_rtl_visual = frag.is_rtl_visual;
     text_cmd.script_context = frag.script_context;
+    text_cmd.script_context_danda = frag.script_context_danda;
     return text_cmd;
 }
 
@@ -794,6 +851,7 @@ void collect_text_clip_runs(const std::shared_ptr<LayoutBox>& box, std::vector<D
                 cmd.font_caps = fs.caps_flags();
                 cmd.is_rtl_visual = frag.is_rtl_visual;
                 cmd.script_context = frag.script_context;
+                cmd.script_context_danda = frag.script_context_danda;
                 out.push_back(std::move(cmd));
             }
         }
@@ -2269,7 +2327,17 @@ void paint_stacking_contexts(const std::shared_ptr<LayoutBox>& box, DisplayList&
     std::stable_sort(indices.begin(), indices.end(), [&](size_t a, size_t b) {
         return order[a].first < order[b].first;
     });
-    for (const size_t i : indices) paint_atom(pending[i], list, top);
+    // The offset of a scroll container moves its in-flow descendants and the
+    // out-of-flow ones positioned within it, and not those positioned against
+    // an ancestor (Phase 1710): those are painted at the offset cancelled.
+    const TransformMatrix2D scroll = scroll_translation(*box);
+    const bool scrolled = !scroll.is_identity();
+    for (const size_t i : indices) {
+        const bool escapes = scrolled && escapes_scroll_container(*pending[i], *box);
+        if (escapes) list.add(PushTransformCommand{TransformMatrix2D::translation(-scroll.e, -scroll.f)});
+        paint_atom(pending[i], list, top);
+        if (escapes) list.add(PopTransformCommand{});
+    }
 }
 
 void paint_phases(const std::shared_ptr<LayoutBox>& box, DisplayList& list, TopLayer& top) {
@@ -2374,6 +2442,152 @@ std::optional<Rect> clip_property_rect(const ComputedStyle& s, const Rect& b) {
     return Rect(b.x + left, b.y + top, std::max(0.0f, right - left), std::max(0.0f, bottom - top));
 }
 
+std::string clip_lower(std::string text) {
+    for (char& ch : text)
+        ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    return text;
+}
+
+// The centre a `circle(<r> at <position>)` names, on the border box `b`
+// (CSS Shapes 1 section 3.2): position percentages are of the box, a side
+// keyword followed by a length in a form that has another part to place is
+// that far from the side, and an axis no token places is centred. The
+// one- and two-token forms (`at left`, `at 50% 50%`, `at top left`) are the
+// keywords and lengths in their plain places.
+bool clip_centre(const std::vector<std::string>& tokens, const Rect& b, float& cx, float& cy) {
+    cx = b.x + b.width / 2.0f;
+    cy = b.y + b.height / 2.0f;
+    bool have_x = false;
+    bool have_y = false;
+    const auto placed = [&](bool x_axis, float v) {
+        if (x_axis) {
+            cx = v;
+            have_x = true;
+        } else {
+            cy = v;
+            have_y = true;
+        }
+    };
+    for (std::size_t i = 0; i < tokens.size();) {
+        const std::string tok = clip_lower(tokens[i]);
+        const bool side_x = tok == "left" || tok == "right";
+        const bool side_y = tok == "top" || tok == "bottom";
+        if (side_x || side_y) {
+            const float base = tok == "left" ? b.x
+                               : tok == "right" ? b.x + b.width
+                               : tok == "top" ? b.y
+                                              : b.y + b.height;
+            const float span = side_x ? b.width : b.height;
+            float v = base;
+            std::size_t advance = 1;
+            if (tokens.size() >= 3 && i + 1 < tokens.size()) {
+                float off = 0.0f;
+                if (clip_length(tokens[i + 1], span, off)) {
+                    v = (tok == "left" || tok == "top") ? base + off : base - off;
+                    advance = 2;
+                }
+            }
+            placed(side_x, v);
+            i += advance;
+        } else if (tok == "center") {
+            if (!have_x) placed(true, b.x + b.width / 2.0f);
+            else if (!have_y) placed(false, b.y + b.height / 2.0f);
+            else return false;
+            ++i;
+        } else {
+            float along = 0.0f;
+            if (!have_x && clip_length(tokens[i], b.width, along)) placed(true, b.x + along);
+            else if (!have_y && clip_length(tokens[i], b.height, along)) placed(false, b.y + along);
+            else return false;
+            ++i;
+        }
+    }
+    return true;
+}
+
+// One `<shape-radius>` (CSS Shapes 1 sections 3.2-3.3): `closest-side` and
+// `farthest-side` measure from the centre to the box's sides along this
+// axis, and a percentage is of `ref` -- the box's width or height for an
+// ellipse radius, sqrt((w^2 + h^2) / 2) for a circle's.
+bool clip_shape_radius(const std::string& token, float ref, float closest, float farthest, float& out) {
+    const std::string tok = clip_lower(token);
+    if (tok == "closest-side") {
+        out = closest;
+        return true;
+    }
+    if (tok == "farthest-side") {
+        out = farthest;
+        return true;
+    }
+    return clip_length(token, ref, out);
+}
+
+// `clip-path: circle(...)` and `clip-path: ellipse(...)` as the ellipse's
+// bounding box on the border box `b` (Phase 1684; Phase 1500 took `inset()`).
+// A geometry-box keyword before the shape (`padding-box circle(...)`) is not
+// read, as a rounded `inset()` is not: those keep painting the box whole.
+std::optional<Rect> clip_path_ellipse_rect(const ComputedStyle& s, const Rect& b) {
+    if (s.clip_path_str.empty()) return std::nullopt;
+    const std::string value = clip_lower(s.clip_path_str);
+    std::vector<std::string> args;
+    const bool is_ellipse = clip_arguments(value, "ellipse", args) ||
+                            clip_arguments(value, "circle", args);
+    if (!is_ellipse && args.empty()) return std::nullopt;
+    const bool ellipse = value.rfind("ellipse(", 0) == 0;
+    if (!ellipse && value.rfind("circle(", 0) != 0) return std::nullopt;
+
+    std::size_t at = args.size();
+    for (std::size_t i = 0; i < args.size(); ++i) {
+        if (clip_lower(args[i]) == "at") {
+            at = i;
+            break;
+        }
+    }
+    std::vector<std::string> position;
+    if (at < args.size()) position.assign(args.begin() + static_cast<long>(at) + 1, args.end());
+    if (at < args.size() && position.empty()) return std::nullopt;
+
+    float cx = 0.0f;
+    float cy = 0.0f;
+    if (!clip_centre(position, b, cx, cy)) return std::nullopt;
+
+    const float to_left = cx - b.x;
+    const float to_right = b.x + b.width - cx;
+    const float to_top = cy - b.y;
+    const float to_bottom = b.y + b.height - cy;
+    float rx = 0.0f;
+    float ry = 0.0f;
+    if (!ellipse) {
+        const float ref = std::sqrt((b.width * b.width + b.height * b.height) / 2.0f);
+        const float closest = std::min(std::min(to_left, to_right), std::min(to_top, to_bottom));
+        const float farthest = std::max(std::max(to_left, to_right), std::max(to_top, to_bottom));
+        if (args.size() - position.size() == 0 || at == 0) {
+            rx = ry = closest;
+        } else if (at == 1) {
+            if (!clip_shape_radius(args[0], ref, closest, farthest, rx)) return std::nullopt;
+            ry = rx;
+        } else {
+            return std::nullopt;
+        }
+    } else {
+        if (at == 0) {
+            rx = std::min(to_left, to_right);
+            ry = std::min(to_top, to_bottom);
+        } else if (at == 2) {
+            if (!clip_shape_radius(args[0], b.width, std::min(to_left, to_right),
+                                   std::max(to_left, to_right), rx) ||
+                !clip_shape_radius(args[1], b.height, std::min(to_top, to_bottom),
+                                   std::max(to_top, to_bottom), ry)) {
+                return std::nullopt;
+            }
+        } else {
+            return std::nullopt;
+        }
+    }
+    if (rx < 0.0f || ry < 0.0f) return std::nullopt;
+    return Rect(cx - rx, cy - ry, 2.0f * rx, 2.0f * ry);
+}
+
 // One box painted as a unit: its own chrome and ink, then its children in
 // Appendix E order, all of it inside the box's transform and clip.
 void paint_atom(const std::shared_ptr<LayoutBox>& box, DisplayList& list, TopLayer& top) {
@@ -2386,17 +2600,29 @@ void paint_atom(const std::shared_ptr<LayoutBox>& box, DisplayList& list, TopLay
     if (stack_is_exhausted()) return;
 
     const ComputedStyle& s = *box->style;
-    const bool has_opacity = s.opacity < 1.0f;
-    if (has_opacity) list.add(PushOpacityCommand{s.opacity});
+    // `filter: opacity()` composes into the same group opacity as the
+    // `opacity` property (CSS Filter Effects 1 section 1.1): the element and
+    // its descendants are composited at the product of the two, and both
+    // stack the box as a unit (Phase 1756).
+    const float group_opacity = std::min(1.0f, s.opacity * filter_opacity(s));
+    const bool has_opacity = group_opacity < 1.0f;
+    if (has_opacity) list.add(PushOpacityCommand{group_opacity});
     const bool has_t = box_has_transform(*box);
     if (has_t) list.add(PushTransformCommand{box_transform_matrix(*box)});
     // A clip-path or a `clip` rectangle clips the whole box, its chrome too,
     // in the box's own transformed space (CSS Masking 1 section 6, CSS 2.1 11.1.2).
     const Rect border = box->dimensions.border_box();
     const std::optional<Rect> path_clip = clip_path_rect(s, border);
+    const std::optional<Rect> ellipse_clip = clip_path_ellipse_rect(s, border);
     const std::optional<Rect> prop_clip = clip_property_rect(s, border);
     if (path_clip) list.add(PushClipCommand{*path_clip, 0.0f});
     if (prop_clip) list.add(PushClipCommand{*prop_clip, 0.0f});
+    if (ellipse_clip) {
+        PushClipCommand clip;
+        clip.rect = *ellipse_clip;
+        clip.ellipse = true;
+        list.add(clip);
+    }
 
     // The box's own border and background are not inside its overflow clip:
     // CSS 2.1 11.1.1 clips a box's *contents*, not its chrome. This used to
@@ -2413,6 +2639,14 @@ void paint_atom(const std::shared_ptr<LayoutBox>& box, DisplayList& list, TopLay
         clip.border_radius = s.border_radius;
         list.add(clip);
     }
+    // A scroll container's contents are painted at its scroll offset (Phase
+    // 1710). The clip above is pushed in the box's own space, so it stays on
+    // the port while what it holds moves under it. Out-of-flow descendants
+    // positioned against something outside the box are handed back their
+    // offset where they are painted (`paint_stacking_contexts`).
+    const TransformMatrix2D scroll = scroll_translation(*box);
+    const bool scrolled = !scroll.is_identity();
+    if (scrolled) list.add(PushTransformCommand{scroll});
     emit_contents(box, list, top);
     // A box that established an inline formatting context painted all of its
     // in-flow children into its lines; there is nothing left to walk of them.
@@ -2426,7 +2660,9 @@ void paint_atom(const std::shared_ptr<LayoutBox>& box, DisplayList& list, TopLay
         paint_stacking_contexts(box, list, /*negative=*/false, top);  // steps 8 and 9
     }
 
+    if (scrolled) list.add(PopTransformCommand{});
     if (clips) list.add(PopClipCommand{});
+    if (ellipse_clip) list.add(PopClipCommand{});
     if (prop_clip) list.add(PopClipCommand{});
     if (path_clip) list.add(PopClipCommand{});
     if (has_t) list.add(PopTransformCommand{});

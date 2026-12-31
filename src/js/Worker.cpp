@@ -2324,7 +2324,7 @@ void ensure_atexit_registered() {
         // static table destructor runs.
         JsLexer warmup("var");
         (void)warmup.next_token();
-        (void)js_symbol_for_key("Symbol.iterator", "Symbol.iterator");
+        (void)js_symbol_for_key(kIteratorKey, "Symbol.iterator");
         (void)dom::find_interface("Event");
         std::atexit(&atexit_shutdown_workers);
     });
@@ -2988,6 +2988,7 @@ void WorkerObject::worker_thread_main(std::string script_source) {
     self_obj.set_property("ErrorEvent", env->get("ErrorEvent"));
     self_obj.set_property("CloseEvent", env->get("CloseEvent"));
     self_obj.set_property("PromiseRejectionEvent", env->get("PromiseRejectionEvent"));
+    self_obj.set_property("RTCDataChannel", env->get("RTCDataChannel"));
     self_obj.set_property("onmessage", JsValue::make_null());
     self_obj.set_property("onerror", JsValue::make_null());
 

@@ -734,7 +734,8 @@ static void apply_bidi_to_line_impl(LineBox& line, const ComputedStyle& para_sty
                 style.font_size, style.font_weight, style.font_family,
                 style.font_style != FontStyle::Normal, style.kerning_enabled(),
                 style.font_width_class(), true, piece.is_rtl_visual, style.ligature_flags(),
-                piece.script_context, style.letter_spacing_px, style.word_spacing_px,
+                piece.script_context, piece.script_context_danda,
+                style.letter_spacing_px, style.word_spacing_px,
                 style.caps_flags(), style.lang);
         }
         if (keep_fragment_width) {
@@ -919,7 +920,8 @@ static float measure_text_word_for_bidi(const std::string& word,
                                         const SharedComputedStyle& style,
                                         const ComputedStyle& para_style,
                                         bool kerning,
-                                        uint32_t script_context = 0u) {
+                                        uint32_t script_context = 0u,
+                                        uint32_t script_context_danda = 0u) {
     FontRenderer& font_renderer = FontRenderer::instance();
     const ComputedStyle& es = *style;
     const bool italic = es.font_style != FontStyle::Normal;
@@ -928,7 +930,8 @@ static float measure_text_word_for_bidi(const std::string& word,
     const float whole_w = font_renderer.measure_text(word, es.font_size, es.font_weight,
                                                      es.font_family, italic, kerning,
                                                      es.font_width_class(), true, false, ligs,
-                                                     script_context, es.letter_spacing_px,
+                                                     script_context, script_context_danda,
+                                                     es.letter_spacing_px,
                                                      es.word_spacing_px, caps, es.lang);
     bool has_non_ascii = false;
     for (unsigned char c : word) {
@@ -952,6 +955,7 @@ static float measure_text_word_for_bidi(const std::string& word,
     frag.style = style;
     frag.is_text = true;
     frag.script_context = script_context;
+    frag.script_context_danda = script_context_danda;
     frag.rect.width = whole_w;
     probe.fragments.push_back(std::move(frag));
     apply_bidi_to_line_impl(probe, para_style, false);
@@ -1623,6 +1627,7 @@ namespace {
 // fit-content (CSS Grid 1 §6.6, CSS Flexbox 1 §9.4): the shrink answers
 // against the area, which is what Chromium 158 gives them.
 static bool item_lays_out_at_its_area(const LayoutBox& box);
+static bool grid_item_fits_content_width(const LayoutBox& box);
 }  // namespace
 
 namespace {
@@ -1883,7 +1888,8 @@ void LayoutBox::layout_block(float containing_width, bool cb_intrinsic,
     bool width_from_measure = false;
     if (!ignore_own_width &&
         (s.width_fit_content || s.width_keyword != SizeKeyword::None ||
-         (s.is_inline_block() && s.width < 0.0f && !is_flex_or_grid_item))) {
+         (s.is_inline_block() && s.width < 0.0f && !is_flex_or_grid_item) ||
+         grid_item_fits_content_width(*this))) {
         width_from_measure = true;
         const float min_content = std::max(
             0.0f, min_content_width(*this, 0.0f) - h_padding_border);
@@ -2638,6 +2644,54 @@ AlignItems resolve_item_align(AlignSelf self, AlignItems container_default) {
     }
 }
 
+// A grid item whose `width` is `auto` and whose alignment in its track is not
+// `stretch` is as wide as its content, not as wide as the track: the
+// alignment then places that box in the track (CSS Box Alignment 3 §6; CSS
+// Grid 1 §6.6). A replaced element and an iframe keep their own sizing,
+// which `item_lays_out_at_its_area` already leaves alone.
+// The first line box in flow under `box`, with the relative offsets of
+// the boxes between them accumulated -- the walk
+// `layout_inline_formatting_context` makes for an inline-block's own
+// baseline, needed here where no line layout is running.
+static std::optional<std::pair<const LineBox*, float>>
+grid_first_line_in_flow(const LayoutBox& box) {
+    if (!box.line_boxes.empty()) return std::pair<const LineBox*, float>{&box.line_boxes.front(), 0.0f};
+    for (const auto& ch : box.children) {
+        if (!ch || !ch->style) continue;
+        if (ch->style->is_out_of_flow() || ch->style->is_floated()) continue;
+        if (auto found = grid_first_line_in_flow(*ch)) {
+            found->second += ch->relative_offset_y;
+            return found;
+        }
+    }
+    return std::nullopt;
+}
+
+// A grid item's first baseline, as an offset from its top margin edge:
+// the first line's baseline when it has a line, and for a box with
+// none (an empty block, a replaced element) its bottom margin edge,
+// the synthesized baseline (CSS Align 3 §8.1). Read after the item's
+// pass-1 layout, so the line boxes are where that layout put them.
+static float grid_item_baseline_offset(const LayoutBox& box) {
+    const auto& d = box.dimensions;
+    if (const auto found = grid_first_line_in_flow(box)) {
+        const float within =
+            (found->first->rect.y - d.content.y - found->second) + found->first->baseline;
+        return d.margin.top + d.border.top + d.padding.top + within;
+    }
+    return d.margin_box().height;
+}
+
+static bool grid_item_fits_content_width(const LayoutBox& box) {
+    auto p = box.parent.lock();
+    if (!p || !p->style || !box.style || p->box_type != BoxType::GridNode) return false;
+    const ComputedStyle& s = *box.style;
+    if (s.is_out_of_flow() || s.is_floated()) return false;
+    if (box.box_type == BoxType::ImageNode || box.is_iframe_node()) return false;
+    if (s.width >= 0.0f || s.width_percent >= 0.0f || s.width_keyword != SizeKeyword::None) return false;
+    return resolve_item_align(s.justify_self, p->style->justify_items) != AlignItems::Stretch;
+}
+
 static bool item_lays_out_at_its_area(const LayoutBox& box) {
     auto p = box.parent.lock();
     if (!p || !box.style || !p->style) return false;
@@ -2698,6 +2752,7 @@ AxisDistribution distribute_justify(JustifyContent mode, float remaining,
             break;
         }
         case JustifyContent::FlexStart:
+        case JustifyContent::Normal:
         default:
             break;
     }
@@ -2726,7 +2781,7 @@ AxisDistribution distribute_align_content(AlignContent mode, float remaining,
 }
 
 JustifyContent flip_justify_for_reverse(JustifyContent mode) {
-    if (mode == JustifyContent::FlexStart) return JustifyContent::FlexEnd;
+    if (mode == JustifyContent::FlexStart || mode == JustifyContent::Normal) return JustifyContent::FlexEnd;
     if (mode == JustifyContent::FlexEnd) return JustifyContent::FlexStart;
     return mode;
 }
@@ -4163,15 +4218,15 @@ void LayoutBox::layout_grid(float containing_width) {
     }
 
     // CSS Grid §12.6: stretch auto maxima using the free space left after
-    // flexible tracks. The style currently maps normal and start to the same
-    // value, so the engine cannot yet distinguish those two cases.
+    // flexible tracks -- under justify-content: normal only (Align 3 §10:
+    // start leaves auto tracks at their content width).
     float used = 0.0f;
     size_t auto_count = 0;
     for (size_t c = 0; c < num_cols; ++c) {
         used += col_widths[c];
         if (tracks[c].max_px < 0.0f && tracks[c].max_fr <= 0.0f) ++auto_count;
     }
-    if (auto_count && s.justify_content == JustifyContent::FlexStart) {
+    if (auto_count && s.justify_content == JustifyContent::Normal) {
         const float extra = std::max(0.0f, available - used) / static_cast<float>(auto_count);
         for (size_t c = 0; c < num_cols; ++c)
             if (tracks[c].max_px < 0.0f && tracks[c].max_fr <= 0.0f) col_widths[c] += extra;
@@ -4259,6 +4314,32 @@ void LayoutBox::layout_grid(float containing_width) {
         float h = std::max(row_heights[r], track.min_px);
         if (track.max_px >= 0.0f) h = std::min(h, std::max(track.max_px, track.min_px));
         row_heights[r] = h;
+    }
+
+    // Items aligned by their baseline (`align-self: baseline`, the
+    // flag Phase 1546 keeps for it) share the row's baseline: the
+    // largest above-baseline extent sets where that baseline sits,
+    // and the row grows until the largest below-baseline extent fits
+    // under it (CSS Align 3 §8.1, Grid §11.5). Only single-row items
+    // take part; a baseline item spanning rows falls back to the
+    // start edge. Offsets are read from the pass-1 layout above.
+    std::vector<float> row_baseline(num_rows, 0.0f);
+    std::vector<float> row_below_baseline(num_rows, 0.0f);
+    std::vector<char> row_has_baseline(num_rows, 0);
+    for (size_t i = 0; i < in_flow.size(); ++i) {
+        if (!in_flow[i]->style || !in_flow[i]->style->align_self_baseline) continue;
+        const size_t rs = std::min(placements[i].r_start, num_rows - 1);
+        const size_t re = std::min(placements[i].r_end, num_rows);
+        if (re - rs != 1) continue;
+        const float above = grid_item_baseline_offset(*in_flow[i]);
+        const float below = in_flow[i]->dimensions.margin_box().height - above;
+        row_baseline[rs] = std::max(row_baseline[rs], above);
+        row_below_baseline[rs] = std::max(row_below_baseline[rs], below);
+        row_has_baseline[rs] = 1;
+    }
+    for (size_t r = 0; r < num_rows; ++r) {
+        if (row_has_baseline[r])
+            row_heights[r] = std::max(row_heights[r], row_baseline[r] + row_below_baseline[r]);
     }
 
     float container_inner_h = -1.0f;
@@ -4382,9 +4463,14 @@ void LayoutBox::layout_grid(float containing_width) {
         }
 
         // Block-axis alignment: `align-self` overrides `align-items`.
+        // A baseline item keeps its content height (the stretch case
+        // below must not take it) and sits on the row's shared
+        // baseline, computed in the row-sizing pass above.
         AlignItems eff_v = resolve_item_align(item_cs.align_self, s.align_items);
         float y_offset = 0.0f;
-        switch (eff_v) {
+        if (item_cs.align_self_baseline && re - rs == 1 && row_has_baseline[rs]) {
+            y_offset = row_baseline[rs] - grid_item_baseline_offset(*child);
+        } else switch (eff_v) {
             case AlignItems::Stretch: {
                 // A replaced element whose **width** the page declared is not
                 // stretched on the block axis either: the ratio has already
@@ -4479,7 +4565,7 @@ void LayoutBox::layout_text(float containing_width) {
     // gets and the word spacing a space gets on top of it.
     const float space_advance = font_renderer.measure_text(
         " ", s.font_size, s.font_weight, s.font_family, italic, kerning,
-        s.font_width_class(), true, false, ligs, 0u,
+        s.font_width_class(), true, false, ligs, 0u, /*script_context_danda=*/0u,
         s.letter_spacing_px, s.word_spacing_px, caps);
     float line_h = s.effective_line_height();
 
@@ -4495,7 +4581,7 @@ void LayoutBox::layout_text(float containing_width) {
     while (ss >> word) {
         const float word_w = font_renderer.measure_text(
             word, s.font_size, s.font_weight, s.font_family, italic, kerning,
-            s.font_width_class(), true, false, ligs, 0u,
+            s.font_width_class(), true, false, ligs, 0u, /*script_context_danda=*/0u,
             s.letter_spacing_px, s.word_spacing_px, caps);
         const float space_w = current_line.empty() ? 0.0f : space_advance;
 
@@ -4523,7 +4609,7 @@ void LayoutBox::layout_text(float containing_width) {
         lines.push_back(text);
         max_w = font_renderer.measure_text(
             text, s.font_size, s.font_weight, s.font_family, italic, kerning,
-            s.font_width_class(), true, false, ligs, 0u,
+            s.font_width_class(), true, false, ligs, 0u, /*script_context_danda=*/0u,
             s.letter_spacing_px, s.word_spacing_px, caps);
     }
 
@@ -4554,6 +4640,11 @@ struct InlineItem {
     /// like a word of its own and is no unbroken run.
     bool emergency_breakable{false};
     uint32_t script_context{0};
+    /// The danda context plan of the paragraph around this word (Phase 1650):
+    /// the plan an unbounded danda takes when this word is shaped on its own.
+    /// Resolved from the paragraph's strong script endpoints in step 2a; `0`
+    /// only for items that are not text.
+    uint32_t script_context_danda{0};
     SharedComputedStyle style;
     std::shared_ptr<LayoutBox> source_box;
     // The enclosing inline box whose background this item's (merged) style
@@ -4604,7 +4695,8 @@ static void split_text_at_code_points(std::vector<InlineItem>& out, const Inline
             seen = measured.emplace(piece.text,
                                     measure_text_word_for_bidi(piece.text, piece.style,
                                                                para_style, es.kerning_enabled(),
-                                                               piece.script_context))
+                                                               piece.script_context,
+                                                               piece.script_context_danda))
                        .first;
         }
         piece.width = seen->second;
@@ -4688,7 +4780,8 @@ static void collect_items(
             " ", es.font_size, es.font_weight, es.font_family,
             es.font_style != FontStyle::Normal, kerning, es.font_width_class(),
             true, false, es.ligature_flags(),
-            0u, es.letter_spacing_px, es.word_spacing_px, es.caps_flags());
+            0u, /*script_context_danda=*/0u, es.letter_spacing_px, es.word_spacing_px,
+            es.caps_flags());
         const float line_h = es.effective_line_height();
         const WhiteSpace ws = es.white_space;
         const bool preserve_newlines = (ws == WhiteSpace::Pre || ws == WhiteSpace::PreWrap ||
@@ -5035,6 +5128,19 @@ void LayoutBox::layout_inline_formatting_context(float containing_width,
     line_boxes.clear();
     const ComputedStyle& s = *style;
 
+    // The two modes whose inline axis is the page's vertical one (CSS Writing
+    // Modes 3 §2.1): a line in them runs down the page and each glyph a quarter
+    // turn clockwise, so the lines are columns and a run's advance along its
+    // line is the page's height (Phase 1733). The `sideways-` modes and the SVG
+    // spelling leave this false, as they do the block cursor.
+    const bool vertical_lines =
+        s.writing_mode == "vertical-rl" || s.writing_mode == "vertical-lr";
+    const bool line_start_is_right = s.writing_mode == "vertical-rl";
+    // The length the lines are broken at when the box's inline size is `auto`:
+    // longer than any page, so the walk below never wraps and the box takes the
+    // extent the runs ask for.
+    constexpr float kUnboundedInlineSize = 1.0e6f;
+
     // 1. Calculate Content Width
     float h_padding_border = dimensions.border.left + dimensions.border.right +
                             dimensions.padding.left + dimensions.padding.right;
@@ -5127,6 +5233,16 @@ void LayoutBox::layout_inline_formatting_context(float containing_width,
         dimensions.content.width = (s.box_sizing == BoxSizing::BorderBox)
                                        ? std::max(0.0f, s.width - h_padding_border)
                                        : s.width;
+    } else if (!ignore_own_width && grid_item_fits_content_width(*this)) {
+        // The same measure `layout_block` makes for a grid item that fits its
+        // content: this box's inline content is laid out here, so it is
+        // measured here, and the alignment places the box in its track.
+        const float min_content = std::max(
+            0.0f, min_content_width(*this, 0.0f) - h_padding_border);
+        const float max_content = std::max(
+            min_content, max_content_width(*this, 0.0f) - h_padding_border);
+        const float available = std::max(0.0f, containing_width - total_horizontal_spacing);
+        dimensions.content.width = std::min(max_content, std::max(min_content, available));
     } else if (s.is_inline_block() && !ignore_own_width && needs_measure_before_children() &&
                !is_flex_or_grid_item) {
         // §10.3.9: an `inline-block` with `width: auto` is shrink-to-fit, and
@@ -5252,6 +5368,21 @@ void LayoutBox::layout_inline_formatting_context(float containing_width,
 
     float available_width = dimensions.content.width;
     if (available_width <= 0.0f) available_width = 800.0f;
+    // In a vertical writing mode the lines break along the page's vertical
+    // axis, so the room they are broken at is the box's inline size and not its
+    // width (CSS Writing Modes 3 §5.1). An `auto` one is unbounded: the text
+    // runs as far down the page as it needs and the box takes that length,
+    // which is what Chromium 158.0.8127.0 does with `abc` in
+    // `vertical-rl` — no wrap, a 20 by 28.91 box. A stated `height` is the
+    // length, and the text wraps into further columns inside it.
+    if (vertical_lines) {
+        available_width =
+            (s.height >= 0.0f)
+                ? std::max(0.0f, (s.box_sizing == BoxSizing::BorderBox)
+                                      ? std::max(0.0f, s.height - v_padding_border)
+                                      : s.height)
+                : kUnboundedInlineSize;
+    }
 
     // 2. Collect Inline Items
     //
@@ -5363,10 +5494,16 @@ void LayoutBox::layout_inline_formatting_context(float containing_width,
                     ctx = next_strong[i] != 0u ? next_strong[i] : FontRenderer::kDfltScriptTag;
                 }
                 item.script_context = ctx;
+                // The danda plan of the paragraph around this word: the plan an
+                // unbounded danda takes when the word is shaped on its own,
+                // resolved from the paragraph's strong endpoints on either side
+                // (Phase 1650).
+                item.script_context_danda = FontRenderer::danda_context_plan(prev_strong, next_strong[i]);
                 if (item_strong[i].second != 0u) prev_strong = item_strong[i].second;
                 const ComputedStyle& es = *item.style;
                 item.width = measure_text_word_for_bidi(
-                    item.text, item.style, s, es.kerning_enabled(), item.script_context);
+                    item.text, item.style, s, es.kerning_enabled(), item.script_context,
+                    item.script_context_danda);
             }
         }
     }
@@ -6351,6 +6488,7 @@ void LayoutBox::layout_inline_formatting_context(float containing_width,
             frag.is_space = (item.type == InlineItem::Type::Space);
             frag.preserve_space = item.preserve_space;
             frag.script_context = item.script_context;
+            frag.script_context_danda = item.script_context_danda;
 
             current_line.fragments.push_back(std::move(frag));
             current_line.left_intrusion = line_left;
@@ -6658,7 +6796,84 @@ void LayoutBox::layout_inline_formatting_context(float containing_width,
     }
     float y_cursor = 0.0f;
     std::size_t line_index = 0;
+    // In a vertical writing mode every line is a column: it meets the
+    // block-start edge — the right in `vertical-rl`, the left in `vertical-lr` —
+    // each later one stands beside it, and the runs inside it advance down the
+    // page. A fragment's advance along its line is therefore its height here
+    // and the line's own thickness its width, and the box's two sizes come from
+    // the columns: its inline size (height) is the longest of them and its
+    // block size (width) the thickness of all of them (CSS Writing Modes 3
+    // §5.1, §2.1, §7.3). Chromium 158.0.8127.0 makes `abc` in
+    // `font: 16px/20px monospace` 20 by 28.91 and a long string under
+    // `height: 60px` 160 by 60, eight columns of one line's thickness; this
+    // engine laid both out across the page, 800 wide.
+    const bool lines_are_columns = vertical_lines;
+    if (lines_are_columns) {
+        float thickness = 0.0f;
+        float longest = 0.0f;
+        for (const auto& line : line_boxes) {
+            thickness = std::max(thickness, line.rect.height);
+            longest = std::max(longest, line.rect.width);
+        }
+        if (s.width < 0.0f && !ignore_own_width) {
+            dimensions.content.width = thickness * static_cast<float>(line_boxes.size());
+            // The pair of clamps the fill path applies, in the same order: a
+            // column the content asked for answers to `min-width` and
+            // `max-width` like any other size (CSS 2.1 §10.4).
+            if (s.max_width >= 0.0f) {
+                const float max_w = (s.box_sizing == BoxSizing::BorderBox)
+                                        ? std::max(0.0f, s.max_width - h_padding_border)
+                                        : s.max_width;
+                dimensions.content.width = std::min(dimensions.content.width, max_w);
+            }
+            if (s.min_width >= 0.0f) {
+                const float min_w = (s.box_sizing == BoxSizing::BorderBox)
+                                        ? std::max(0.0f, s.min_width - h_padding_border)
+                                        : s.min_width;
+                dimensions.content.width = std::max(dimensions.content.width, min_w);
+            }
+        }
+        float column_cursor = 0.0f;
+        for (auto& line : line_boxes) {
+            const float line_thickness = line.rect.height;
+            const float advance = line.rect.width;
+            const float x = line_start_is_right
+                                ? dimensions.content.x + dimensions.content.width -
+                                      column_cursor - line_thickness
+                                : dimensions.content.x + column_cursor;
+            // The clock runs down the column: a fragment's old x is how far
+            // along the line it starts, and its old width how much of the line
+            // it takes.
+            for (auto& frag : line.fragments) {
+                const float along = frag.rect.x;
+                const float reach = frag.rect.width;
+                if (frag.box) {
+                    // An atomic inline-level box keeps its own size and its own
+                    // place across the column: only where it stands along the
+                    // line is new. Its own inline size in the mode, and the
+                    // line thickness it asks for, are a phase of their own.
+                    frag.rect.x = x;
+                    frag.rect.y = dimensions.content.y + along;
+                    continue;
+                }
+                frag.rect.x = x;
+                frag.rect.y = dimensions.content.y + along;
+                frag.rect.width = line_thickness;
+                frag.rect.height = reach;
+            }
+            line.rect.x = x;
+            line.rect.y = dimensions.content.y;
+            line.rect.width = line_thickness;
+            line.rect.height = advance;
+            column_cursor += line_thickness;
+        }
+        // The inline size the lines ask for: the walk below reads `y_cursor`
+        // as the box's own extent down the page, so it is the longest column
+        // and not the sum of the lines.
+        y_cursor = longest;
+    }
     for (auto& line : line_boxes) {
+        if (lines_are_columns) break;
         const std::size_t current_line = line_index;
         y_cursor += line.push_down;
         y_cursor = std::max(y_cursor, line_starts[line_index++]);
@@ -7245,7 +7460,8 @@ void LayoutBox::resolve_list_markers(const std::shared_ptr<LayoutBox>& root) {
                 shown, ms.font_size, ms.font_weight, ms.font_family,
                 ms.font_style != FontStyle::Normal, ms.kerning_enabled(),
                 ms.font_width_class(), true, false, ms.ligature_flags(), 0u,
-                ms.letter_spacing_px, ms.word_spacing_px, ms.caps_flags());
+                /*script_context_danda=*/0u, ms.letter_spacing_px, ms.word_spacing_px,
+                ms.caps_flags());
             // The first line box of the principal box: its own, or the first
             // in-flow line of its first block descendants (an `li` whose
             // content is a `<p>` puts the marker on that paragraph's first

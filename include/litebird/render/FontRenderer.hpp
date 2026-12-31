@@ -281,6 +281,14 @@ private:
     /// variable fonts can carry their CharStrings without the 16-bit cap.
     bool read_cff_index2(uint32_t pos, uint32_t limit, CffIndex& out) const;
     bool parse_cff(uint32_t offset, uint32_t length);
+    /// Read a name-keyed CFF 1 charset as SIDs for seac lookup. A bad or
+    /// unsupported charset leaves seac unavailable; it does not invalidate
+    /// the ordinary outlines, which did not need the charset before this.
+    void parse_cff_charset(uint32_t table_offset, uint32_t table_length,
+                           uint32_t charset_offset);
+    /// StandardEncoding code -> the glyph named by that code in this font's
+    /// charset. The operands of endchar's seac form are codes, not glyph IDs.
+    bool cff_standard_glyph(uint8_t code, uint16_t& glyph_id) const;
     /// A CFF2 table (Phase 1097): 5-byte header, one Top DICT of whitelisted
     /// operators, the Global Subr INDEX right after it, FDSelect/FDArray
     /// per-glyph state, and an ItemVariationStore whose region counts give
@@ -294,9 +302,9 @@ private:
     struct CffState;
     bool cff_exec(uint32_t start, uint32_t end, CffState& state, int depth) const;
     /// Load-time validation: every glyph's charstring must run to its end
-    /// (endchar, a return, or seac's by-design draw-nothing), or the face
-    /// refuses -- what the browser's webfont sanitizer does before a face
-    /// is usable at all.
+    /// (endchar, a return, or an unsupported seac's draw-nothing), or the
+    /// face refuses -- what the browser's webfont sanitizer does before a
+    /// face is usable at all.
     bool cff_charstrings_run_to_end() const;
     void append_cff_glyph_edges(
         uint16_t glyph_id,
@@ -318,6 +326,13 @@ private:
     /// coordinate maps straight into the same font units `glyf` uses.
     /// The default (no operator) is 0.001 with a 1000-upem head: identity.
     float m_cff_matrix[6]{1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f};
+
+    /// Name-keyed CFF 1 charset as SIDs, indexed by glyph ID. The StandardEncoding
+    /// code -> SID table is independent of this font; this vector supplies the
+    /// font-specific SID -> glyph-ID half of a seac lookup. Empty/invalid means
+    /// that no seac component can be resolved, not that the face is invalid.
+    std::vector<uint16_t> m_cff_charset_sids;
+    bool m_cff_charset_valid{false};
 
     /// One Font DICT of a CID-keyed face's FDArray: the Private DICT state
     /// that lives per FD rather than in the Top DICT -- local subroutines,
@@ -1026,6 +1041,16 @@ public:
     static constexpr uint32_t kDfltScriptTag =
         (static_cast<uint32_t>('D') << 24) | (static_cast<uint32_t>('F') << 16) |
         (static_cast<uint32_t>('L') << 8) | static_cast<uint32_t>('T');
+    /// The two script plans the danda context contract names (Phase 1650):
+    /// `latn`, the default plan a context-free run answers with, and `dev2`,
+    /// the Devanagari plan a Devanagari edge gives a danda. The tags the
+    /// itemizer's own tables use are the same four-letter OpenType tags.
+    static constexpr uint32_t kTagLatn =
+        (static_cast<uint32_t>('l') << 24) | (static_cast<uint32_t>('a') << 16) |
+        (static_cast<uint32_t>('t') << 8) | static_cast<uint32_t>('n');
+    static constexpr uint32_t kTagDev2 =
+        (static_cast<uint32_t>('d') << 24) | (static_cast<uint32_t>('e') << 16) |
+        (static_cast<uint32_t>('v') << 8) | static_cast<uint32_t>('2');
     static constexpr uint32_t kZzzzScriptTag =
         (static_cast<uint32_t>('Z') << 24) | (static_cast<uint32_t>('z') << 16) |
         (static_cast<uint32_t>('z') << 8) | static_cast<uint32_t>('z');
@@ -1043,6 +1068,16 @@ public:
     /// script tags present in `utf8_text`, or `{0, 0}` when none exist.
     static std::pair<uint32_t, uint32_t> strong_script_endpoints(std::string_view utf8_text);
 
+    /// The script plan a danda (U+0964/U+0965) takes when the shaping run that
+    /// holds it has no strong script on either side of it: the paragraph
+    /// context contract of Phase 1650. Devanagari wins when either neighbouring
+    /// strong script is Devanagari (the browser's own itemization keeps the
+    /// supported Devanagari ScriptExtensions plan at a Devanagari edge);
+    /// otherwise the shared neighbour script answers, and a paragraph with no
+    /// strong script at all answers the default plan. `0` for either argument
+    /// means "no strong script on that side".
+    static uint32_t danda_context_plan(uint32_t prev_strong, uint32_t next_strong);
+
     /// `letter_spacing` and `word_spacing` are the element's CSS Text 3 §3.1
     /// word separations, in px (`normal` is 0). They are part of the answer,
     /// so they are part of the cache key: two boxes that differ only in
@@ -1053,6 +1088,7 @@ public:
                        bool visual_rtl = true, bool pre_reversed = false,
                        uint8_t ligature_flags = TrueTypeFont::kLigNormal,
                        uint32_t script_context = 0u,
+                       uint32_t script_context_danda = 0u,
                        float letter_spacing = 0.0f, float word_spacing = 0.0f,
                        uint8_t caps_flags = TrueTypeFont::kCapsNone,
                        std::string_view language = {});
@@ -1170,6 +1206,7 @@ public:
                                         bool pre_reversed = false, int width_class = 5,
                                         uint8_t ligature_flags = TrueTypeFont::kLigNormal,
                                         uint32_t script_context = 0u,
+                                        uint32_t script_context_danda = 0u,
                                         float oblique_skew = kSyntheticObliqueSkew,
                                         uint8_t caps_flags = TrueTypeFont::kCapsNone,
                                         std::string_view language = {}) const;
@@ -1182,6 +1219,7 @@ public:
                                         bool pre_reversed = false, int width_class = 5,
                                         uint8_t ligature_flags = TrueTypeFont::kLigNormal,
                                         uint32_t script_context = 0u,
+                                        uint32_t script_context_danda = 0u,
                                         float oblique_skew = kSyntheticObliqueSkew,
                                         uint8_t caps_flags = TrueTypeFont::kCapsNone,
                                         std::string_view language = {}) const;
@@ -1220,6 +1258,7 @@ public:
         uint8_t ligature_flags = TrueTypeFont::kLigNormal,
         float baseline_offset = -1.0f,
         uint32_t script_context = 0u,
+        uint32_t script_context_danda = 0u,
         float oblique_skew = kSyntheticObliqueSkew,
         float letter_spacing = 0.0f,
         float word_spacing = 0.0f,
@@ -1287,6 +1326,11 @@ private:
         float size;
         int family, weight, width_class;
         uint32_t script;
+        /// The danda context plan of the run (Phase 1650): two words of the
+        /// same text and context can measure differently when their paragraph
+        /// neighbours give their danda a different plan, so it is part of the
+        /// key like every other shaping option.
+        uint32_t danda_script;
         uint8_t ligatures;
         uint8_t caps;
         bool italic, kerning, visual_rtl, pre_reversed;
@@ -1302,7 +1346,8 @@ private:
             std::size_t h = std::hash<std::string>{}(key.text);
             const auto mix = [&h](std::size_t v) { h ^= v + 0x9e3779b9u + (h << 6) + (h >> 2); };
             mix(std::hash<float>{}(key.size)); mix(static_cast<uint32_t>(key.family));
-            mix(key.weight); mix(key.width_class); mix(key.script); mix(key.ligatures);
+            mix(key.weight); mix(key.width_class); mix(key.script); mix(key.danda_script);
+            mix(key.ligatures);
             mix(key.caps);
             mix(key.italic); mix(key.kerning); mix(key.visual_rtl); mix(key.pre_reversed);
             mix(std::hash<float>{}(key.letter_spacing)); mix(std::hash<float>{}(key.word_spacing));

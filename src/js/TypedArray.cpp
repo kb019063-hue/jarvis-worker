@@ -778,7 +778,7 @@ std::shared_ptr<TypedArrayData> make_view_data(std::shared_ptr<ArrayBufferData> 
 }
 
 ElementType registered_type(const JsValue& constructor, ElementType fallback) {
-    JsValue marker = constructor.get_property("@@typedarray-kind");
+    JsValue marker = constructor.get_property("__typedarray_kind__");
     if (marker.type != JsType::Number) return fallback;
     const int kind = static_cast<int>(marker.number_val);
     if (kind < 0 || kind >= kElementTypeCount) return fallback;
@@ -1896,7 +1896,7 @@ void install_typed_array_prototype(JsIntrinsics& intrinsics, JsEnvironment& glob
     // constructors are ordinary objects whose prototype is this function. The
     // name `TypedArray` is not a global, so it is installed under an internal
     // key the interpreter's realm knows.
-    constructor.set_property("@@typedarray-base", JsValue::make_boolean(true));
+    constructor.set_property("__typedarray_base__", JsValue::make_boolean(true));
     constructor.define_property("prototype", proto_value, 0);
     js_define_hidden(proto, "constructor", constructor);
 
@@ -1925,7 +1925,7 @@ void install_typed_array_prototype(JsIntrinsics& intrinsics, JsEnvironment& glob
     // every concrete constructor inherits them, which is what makes
     // `Int8Array.from === Uint8Array.from` true and `TypedArray.from` exist at
     // all. Their receiver is the constructor, and the receiver's
-    // `@@typedarray-kind` is what decides the view — see typed_array_from_impl.
+    // `__typedarray_kind__` is what decides the view — see typed_array_from_impl.
     // `define_property` is the interface that works on a native function with
     // no heap cell yet: the cell is made at the end of this function, and a
     // `js_define_hidden` here would write through a null `object_val`.
@@ -2753,7 +2753,7 @@ void install_typed_array_prototype(JsIntrinsics& intrinsics, JsEnvironment& glob
         return make_iterator(view, 1);
     });
     js_define_hidden(proto, "values", values_iterator);
-    js_define_hidden(proto, "@@iterator", values_iterator);
+    js_define_hidden(proto, kIteratorKey, values_iterator);
     js_define_method(proto, "entries", 0, [](Args) {
         JsValue view = JsValue::current_this();
         require_view(view, "TypedArray.prototype.entries");
@@ -3009,9 +3009,9 @@ void install_one(JsEnvironment& global, ElementType type) {
             cell->prototype = realm().typed_array_ctor_cell;
     }
     realm().ctor_cells[index] = constructor.as_prototype();
-    // `@@typedarray-kind` is how a subclass's `new.target` finds its element
+    // `__typedarray_kind__` is how a subclass's `new.target` finds its element
     // type: `class L extends Int16Array {}` makes an Int16Array view.
-    constructor.define_property("@@typedarray-kind", JsValue::make_number(index), 0);
+    constructor.define_property("__typedarray_kind__", JsValue::make_number(index), 0);
     constructor.define_property("prototype", proto_value, 0);
     constructor.define_property("BYTES_PER_ELEMENT", JsValue::make_number(element_size(type)), 0);
     js_define_hidden(proto, "constructor", constructor);

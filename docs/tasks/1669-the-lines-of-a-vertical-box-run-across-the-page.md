@@ -53,6 +53,23 @@ and `text-orientation: upright` stacks each glyph in its own em box instead
    floats inside the line, `line-height`'s leading split, `::first-line`, bidi
    reordering across columns, and the paint order of a line's fragments.
 
+**The column is mended in Phase 1733**
+([phase](../phases/1733-a-vertical-boxs-lines-are-columns.md),
+[finding](../findings/1733-a-vertical-boxs-text-ran-across-the-page.md)): the
+first of the four steps above. The room the lines break at is the box's inline
+size — a stated `height`, unbounded when `auto` — and each line is placed as a
+column at the block-start edge, the runs inside it advancing down the page, so
+the box's inline size is the longest column and its block size the thickness of
+all of them. Thirteen hosts agree with Chromium 158.0.8127.0: `abc` is `20x28.9`
+against `20x28.91` (the face's advance, 0.004 a glyph), a long string under
+`height: 60px` is `160x60` with its columns at 140, 120 and 100 from the right
+edge, `vertical-lr` at 0, 20 and 40, and the breaks fall in Chromium's places.
+What that leaves is the rest of the four: **the turn** of the glyphs — the text
+of these columns is still painted across them, which is why the suite asserts
+frames and column edges and no pixels — then `text-orientation: upright` and
+`text-combine-upright`, wrapping's finer rules, an atomic inline box's own
+inline size in a column, the selection's rects, and `vertical-align`.
+
 ## Files
 
 `src/layout/LayoutBox.cpp` (`layout_inline_formatting_context`, and the line

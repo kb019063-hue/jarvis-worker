@@ -8,7 +8,7 @@ differential — a `<style>` sheet's `cssRules`, each rule's `cssText`, `selecto
 index and parent, one write through `insertRule`/`deleteRule` and what it returned, and nine rules a
 sheet cannot take and the error each threw — asked of this engine, jsdom 31.0.0 and Chromium 158.0.0
 and graded only where the two references agree. They agreed on all 6,370 answers and this is one of
-the six causes behind the 1,119 that disagree. Nothing is fixed yet.
+the six causes behind the 1,119 that disagree. **Done in Phase 928**: checked on main at ffb8c8f1, a misplaced `@import` throws `HierarchyRequestError`, as both references do (`insertRule` at the end of a sheet with rules is refused; `insertRule` at index 0 is accepted). Phase 1716 is that check, written down: the row was still open in the table.
 
 `insertRule('@import "x.css";', sheet.cssRules.length)` — an `@import` after other rules — throws
 in all three implementations, and all three are right to refuse it. But refusing it is not a syntax

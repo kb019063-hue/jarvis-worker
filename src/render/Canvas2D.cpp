@@ -2177,7 +2177,7 @@ CanvasRenderingContext2D::TextLayout CanvasRenderingContext2D::layout_text(const
         if (!has_non_ascii && !has_sep) {
             return FontRenderer::instance().shape_text(
                 text, size_px, parsed.weight, parsed.family, italic, kern, true, false, width_class,
-                lig, 0u, kSyntheticObliqueSkew, caps);
+                lig, 0u, /*script_context_danda=*/0u, kSyntheticObliqueSkew, caps);
         }
 
         const int base_level = text_direction_is_rtl() ? 1 : 0;
@@ -2262,7 +2262,7 @@ CanvasRenderingContext2D::TextLayout CanvasRenderingContext2D::layout_text(const
                 const std::string_view slice(text.data() + b0, b1 - b0);
                 return FontRenderer::instance().shape_text(
                     slice, size_px, parsed.weight, parsed.family, italic, kern, false, false,
-                    width_class, lig, script_ctx, kSyntheticObliqueSkew, caps);
+                    width_class, lig, script_ctx, /*script_context_danda=*/0u, kSyntheticObliqueSkew, caps);
             }
             // Bidi odd-level runs pass codepoints in visual (reversed) order with
             // `pre_reversed=true` so FontRenderer restores logical order for RTL
@@ -2275,7 +2275,7 @@ CanvasRenderingContext2D::TextLayout CanvasRenderingContext2D::layout_text(const
             }
             return FontRenderer::instance().shape_text(
                 rev, size_px, parsed.weight, parsed.family, italic, kern, true, true, width_class,
-                lig, script_ctx, kSyntheticObliqueSkew, caps);
+                lig, script_ctx, /*script_context_danda=*/0u, kSyntheticObliqueSkew, caps);
         };
 
         auto run_script_context = [&](std::size_t cp0, std::size_t cp1) -> uint32_t {
@@ -8792,9 +8792,13 @@ JsValue CanvasRenderingContext2D::to_js_value(std::shared_ptr<CanvasRenderingCon
         // `isPointInPath(path, x, y, rule)` shifts every argument by one.
         if (auto path = path_arg(args, 0)) {
             if (args.size() >= 3) {
+                // Conversions run before consulting document lifetime: either
+                // valueOf may discard the canvas's frame or throw.
+                const float x = static_cast<float>(js_to_number(args[1]));
+                const float y = static_cast<float>(js_to_number(args[2]));
+                if (get_ctx()->html_document_discarded()) return JsValue::make_boolean(false);
                 return JsValue::make_boolean(get_ctx()->is_point_in_path_object(
-                    static_cast<float>(args[1].to_number()),
-                    static_cast<float>(args[2].to_number()), *path, parse_fill_rule_arg(args, 3)));
+                    x, y, *path, parse_fill_rule_arg(args, 3)));
             }
             return JsValue::make_boolean(false);
         }

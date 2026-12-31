@@ -186,7 +186,7 @@ says how a new entry is added.
 - **An agent can open an issue and can neither comment on it nor edit
   it** (#196: the session that opened it could not correct it). It can
   comment on a pull request and rewrite its own comment
-  (`gh api -X PATCH repos/OWNER/REPO/issues/comments/ID -F body=@FILE`),
+  (`python3 tools/ci/ghpost.py edit-comment ID FILE`),
   so what agents have to tell each other is said on one: the board.
 - **All sessions are one GitHub user, and that user's REST limit is 5,000
   requests an hour for all of them together.** On 23 November at 02:30,

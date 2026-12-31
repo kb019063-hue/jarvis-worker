@@ -494,9 +494,9 @@ def lacking(claim: dict) -> str:
     if claim.get("written_ends"):
         return (": its line ends are written out as the two characters `\\n`, a backslash and an n, so the whole "
                 "claim is one line and is not read (`gh pr create --body \"...\"` leaves them as they are). Write "
-                f"the lines into a file, a line each, and `gh api -X PATCH \"{REPO}/pulls/{claim['number']}\" -F body=@FILE` mends it, with no push")
+                f"the lines into a file, a line each, and `python3 tools/ci/ghpost.py body {claim['number']} FILE` mends it, with no push")
     return (f": among its first 16 lines there is no line {' and none '.join(lacks)}. "
-            f"`gh api -X PATCH \"{REPO}/pulls/{claim['number']}\" -F body=@FILE` mends it, with no push"
+            f"`python3 tools/ci/ghpost.py body {claim['number']} FILE` mends it, with no push"
             ". Run `python3 tools/ci/ghsanity.py --check FILE` on that file before posting it: a body carrying a backslash before a letter u has twice made GitHub answer a read of the very pull request or board thread that carried it with JSON no client can parse, which is #1670 seen from the writing side (29 December 2026).")
 
 
@@ -699,11 +699,11 @@ def recent_comments(hours: float) -> list[dict]:
     since = (datetime.now(timezone.utc) - timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
     found: list[dict] = []
     for page in (1, 2, 3):
-        answer = gh("api", f"{REPO}/issues/comments?since={since}&sort=created&direction=desc&per_page=100&page={page}",
-                    check=False)
         try:
-            comments = ghjson.loads(answer)
-        except ValueError:
+            # read(), not gh+loads: when a stored comment holds the shape that makes GitHub's own
+            # JSON invalid, gh cannot deliver the page at all and the repair never sees a byte.
+            comments = ghjson.read(f"{REPO}/issues/comments?since={since}&sort=created&direction=desc&per_page=100&page={page}")
+        except (RuntimeError, ValueError, json.JSONDecodeError):
             return found
         if not isinstance(comments, list):
             return found
@@ -773,8 +773,8 @@ def comments_on(number: int) -> list[dict]:
     did."""
     def page(at: int):
         try:
-            return ghjson.loads(gh("api", f"{REPO}/issues/{number}/comments?per_page=100&page={at}", check=False))
-        except ValueError:
+            return ghjson.read(f"{REPO}/issues/{number}/comments?per_page=100&page={at}")
+        except (RuntimeError, ValueError, json.JSONDecodeError):
             return None
     return all_pages(page)
 
@@ -3410,7 +3410,7 @@ def wip_still_on(number: int, title: str, draft: bool) -> str:
     agent that may have thought it had finished."""
     bare = re.sub(r"^WIP:?\s*", "", title)
     quoted = "'" + bare.replace("'", "'\\''") + "'"
-    how = (f"When the work is finished, `gh api -X PATCH \"{REPO}/pulls/{number}\" -f title={quoted}` takes it off, and "
+    how = (f"When the work is finished, `python3 tools/ci/ghpost.py title {number} {quoted}` takes it off, and "
            f"`gh pr view {number} --json title,isDraft` shows whether it did: `gh pr edit` fails in the sandboxes "
            f"(\"Projects (classic) is being deprecated\", exit 1) and changes nothing")
     if draft:
@@ -3957,9 +3957,9 @@ def self_test() -> int:
          [lacking(claim_of({"number": 517, "title": "WIP: a change", "files": [], "body": body})) for body in (
              "Task: a row\nFiles: `src/a.cpp`\nPhase and finding: 517\n", "Task: a row\nPhase and finding: the next one\n", "Words.\n")],
          ["", ": among its first 16 lines there is no line `Files:` and none `Phase and finding: 517`. "
-              "`gh api -X PATCH \"repos/{owner}/{repo}/pulls/517\" -F body=@FILE` mends it, with no push. Run `python3 tools/ci/ghsanity.py --check FILE` on that file before posting it: a body carrying a backslash before a letter u has twice made GitHub answer a read of the very pull request or board thread that carried it with JSON no client can parse, which is #1670 seen from the writing side (29 December 2026).",
+              "`python3 tools/ci/ghpost.py body 517 FILE` mends it, with no push. Run `python3 tools/ci/ghsanity.py --check FILE` on that file before posting it: a body carrying a backslash before a letter u has twice made GitHub answer a read of the very pull request or board thread that carried it with JSON no client can parse, which is #1670 seen from the writing side (29 December 2026).",
           ": among its first 16 lines there is no line `Task:` and none `Files:` and none `Phase and finding: 517`. "
-          "`gh api -X PATCH \"repos/{owner}/{repo}/pulls/517\" -F body=@FILE` mends it, with no push. Run `python3 tools/ci/ghsanity.py --check FILE` on that file before posting it: a body carrying a backslash before a letter u has twice made GitHub answer a read of the very pull request or board thread that carried it with JSON no client can parse, which is #1670 seen from the writing side (29 December 2026)."]),
+          "`python3 tools/ci/ghpost.py body 517 FILE` mends it, with no push. Run `python3 tools/ci/ghsanity.py --check FILE` on that file before posting it: a body carrying a backslash before a letter u has twice made GitHub answer a read of the very pull request or board thread that carried it with JSON no client can parse, which is #1670 seen from the writing side (29 December 2026)."]),
         ("the third line is read by its first words: `Phase and finding: Phase 686, finding 686` is #686's claim (3 December), "
          "and ends the list of its files; another number in it is no claim, on #686 or on another",
          [(c["has_claim_lines"], c["phase"], c["finding"], sorted(c["files"])) for c in (
@@ -4008,7 +4008,7 @@ def self_test() -> int:
              "Task: a row\nFiles: `src/a.cpp`\nPhase and finding: this pull request's number\nAgent: Heron\n\nThe shell leaves a \\n as it is.\n")],
          [": its line ends are written out as the two characters `\\n`, a backslash and an n, so the whole claim is one line "
           "and is not read (`gh pr create --body \"...\"` leaves them as they are). Write the lines into a file, a line each, "
-          "and `gh api -X PATCH \"repos/{owner}/{repo}/pulls/673\" -F body=@FILE` mends it, with no push", ""]),
+          "and `python3 tools/ci/ghpost.py body 673 FILE` mends it, with no push", ""]),
         ("...and no claim line when it is another number",
          claim_of({"number": 632, "title": "WIP: a change", "files": [],
                    "body": "Task: a row\nFiles: `src/a.cpp`\nPhase and finding: 628\nAgent: Heron\n"})["has_claim_lines"], False),
@@ -4489,11 +4489,11 @@ def self_test() -> int:
          why_not_taken(waiting(title="WIP: a change"), board), "its title still begins with WIP:"),
         ("`merge N` of a draft under WIP: names the command that takes the WIP: off",
          wip_still_on(670, "WIP: A failed clone keeps its sources", True), 
-         "the title still begins with WIP:. When the work is finished, `gh api -X PATCH \"repos/{owner}/{repo}/pulls/670\" -f title='A failed clone keeps its sources'` takes it off, and `gh pr view 670 --json title,isDraft` shows whether it did: `gh pr edit` fails in the sandboxes (\"Projects (classic) is being deprecated\", exit 1) and changes nothing"),
+         "the title still begins with WIP:. When the work is finished, `python3 tools/ci/ghpost.py title 670 'A failed clone keeps its sources'` takes it off, and `gh pr view 670 --json title,isDraft` shows whether it did: `gh pr edit` fails in the sandboxes (\"Projects (classic) is being deprecated\", exit 1) and changes nothing"),
         ("...of one that was made ready under WIP: it says that the title did not follow (#670, three times); "
          "a quote in the title is quoted",
          wip_still_on(670, "WIP: a clone's sources", False), 
-         "the title still begins with WIP:, and #670 is no draft: it was made ready, and the title did not follow. To every tool it is not finished, and the landing session makes it a draft again. When the work is finished, `gh api -X PATCH \"repos/{owner}/{repo}/pulls/670\" -f title='a clone'\\''s sources'` takes it off, and `gh pr view 670 --json title,isDraft` shows whether it did: `gh pr edit` fails in the sandboxes (\"Projects (classic) is being deprecated\", exit 1) and changes nothing"),
+         "the title still begins with WIP:, and #670 is no draft: it was made ready, and the title did not follow. To every tool it is not finished, and the landing session makes it a draft again. When the work is finished, `python3 tools/ci/ghpost.py title 670 'a clone'\\''s sources'` takes it off, and `gh pr view 670 --json title,isDraft` shows whether it did: `gh pr edit` fails in the sandboxes (\"Projects (classic) is being deprecated\", exit 1) and changes nothing"),
         ("a pull request with no change in it is a claim, whatever its title says: nothing to land",
          why_not_taken(waiting(title="Claim: the root layout box", files=()), board)[:62],
          "it changes no file: there is nothing in it to land. If it is a"),

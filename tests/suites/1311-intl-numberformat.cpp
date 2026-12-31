@@ -75,8 +75,12 @@ TEST(intl_numberformat_answers_the_four_locale_patterns) {
             eq('fr -0.5', new Intl.NumberFormat('fr-FR').format(-0.5), '-0,5');
             eq('de 1234567.891', new Intl.NumberFormat('de-DE').format(1234567.891), '1.234.567,891');
             eq('en-GB 1234.5', new Intl.NumberFormat('en-GB').format(1234.5), '1,234.5');
-            eq('fr language default', new Intl.NumberFormat('fr').resolvedOptions().locale, 'fr-FR');
-            eq('de language default', new Intl.NumberFormat('de').resolvedOptions().locale, 'de-DE');
+            // Phase 1677: a language is a tag of its own, as Node answers it.
+            eq('fr language default', new Intl.NumberFormat('fr').resolvedOptions().locale, 'fr');
+            eq('fr-CA keeps its tag', new Intl.NumberFormat('fr-CA').resolvedOptions().locale, 'fr-CA');
+            eq('de language default', new Intl.NumberFormat('de').resolvedOptions().locale, 'de');
+            eq('en language default', new Intl.NumberFormat('en').resolvedOptions().locale, 'en');
+            eq('en-ZZ truncates', new Intl.NumberFormat('en-ZZ').resolvedOptions().locale, 'en');
             eq('unknown falls back', new Intl.NumberFormat('xx-YY').resolvedOptions().locale, 'en-US');
             eq('no locale', new Intl.NumberFormat().resolvedOptions().locale, 'en-US');
 

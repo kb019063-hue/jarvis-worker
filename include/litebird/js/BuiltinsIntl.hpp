@@ -12,7 +12,7 @@ enum class DateLocaleMode {
 };
 
 /// `Intl`, a deliberately bounded subset (Phase 1311, extended by 1321, 1354,
-/// 1360, 1364, 1384, 1391, 1400, 1427, 1486, 1507, 1568, 1600 and 1628).
+/// 1360, 1364, 1384, 1391, 1400, 1427, 1486, 1507, 1568, 1600, 1628 and 1730).
 ///
 /// Here: `Intl.getCanonicalLocales`, `Intl.NumberFormat` (`decimal`, `percent`,
 /// `currency`, all five `signDisplay` modes, Number and BigInt),
@@ -28,7 +28,8 @@ enum class DateLocaleMode {
 /// 1551) and `sentence` (Phase 1578, over Unicode's own `Sentence_Break` table
 /// and graded by `make sentence-conformance`). `Intl.RelativeTimeFormat` has
 /// three styles, `auto` and `formatToParts` for `en`, `en-US`, `en-GB`, `de`,
-/// `de-DE`, `fr` and `fr-FR`; its `supportedLocalesOf` remains absent. Not
+/// `de-DE`, `fr`, `fr-FR`, `ja` and `ja-JP`; its `supportedLocalesOf` remains
+/// absent. Not
 /// here, and named as open in `docs/tasks/1311-the-rest-of-intl.md`:
 /// `DurationFormat`, `formatRange` for dates, notation, significant digits,
 /// `unit` and `currencySign`, locale negotiation beyond an exact language

@@ -247,7 +247,6 @@ css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridAut
 css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridMaxContentAndMaxContentFixedAndMaxContent' grid-template-columns value computes to '70px 20px 50px'	grid-resolved-tracks
 css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridAutoAndMinContentFixedAndMinContent' grid-template-columns value computes to '55px 30px 65px'	grid-resolved-tracks
 dom/abort/abort-signal-any.any.js	Abort events for AbortSignal.any() signals fire in the right order (using AbortController)	abort-any-not-flattened
-dom/abort/abort-signal-timeout.html	Signal returned by AbortSignal.timeout() is not aborted after frame detach	detached-frame-timer-runs
 dom/events/Event-dispatch-click.html	(harness)	form-activation-on-dispatched-click
 dom/events/Event-dispatch-click.html	disabled checkbox should be checked from dispatchEvent(new MouseEvent("click"))	form-activation-on-dispatched-click
 dom/events/Event-dispatch-click.html	disabled checkbox should get legacy-canceled-activation behavior	form-activation-on-dispatched-click

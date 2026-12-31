@@ -80,3 +80,21 @@ three pages of the trial (`bg`, the neighbour page, `bx`) 22,054 lines,
 11,348 wrong on `main`, 6,134 with it). The generators of the two large
 pages are in Junco's notes in #1000 (7665958971, 7667055667), `bx` is
 in Lander's note 7760632374 in #1059.
+
+**Resolved in Phase 1556**
+([phase](../phases/1556-a-background-position-keeps-its-four-values.md),
+[finding](../findings/1556-the-position-grammar-was-two-words-wide.md)):
+both pieces of this row verify against Chromium 158 line for line on the
+main that pull request branched from — the row-172 mends landed after this
+file's tables were taken at `253661e`, and the suite pins them. The
+verification probe found the row's neighbouring ground still open and mended
+it in the same pull request: the three- and four-word edge-offset forms of
+`background-position` are now kept whole in the store (the shorthand layer
+store cut the tail), resolved to the two components the browser answers
+(`right 10%` is `90%`, a far length is `calc(100% - <length>)`, a
+near-edge calc is evaluated), the single `background-position-x`/`-y`
+compute their own offsets and compose the pair, and a `background` the
+grammar refuses — a colour above the bottom layer, a second colour —
+declares no longhand, where the six list-valued computed reads answered
+`''` and the cascade table took the last colour word it could find
+(`background: red blue` coloured blue).

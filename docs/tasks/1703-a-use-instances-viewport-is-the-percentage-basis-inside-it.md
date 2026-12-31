@@ -42,25 +42,38 @@ text collector. The suite paints a symbol instance, a resized `<svg>` instance
 and an inherited `50%` on a `<g>`, all three from a stylesheet, and matches
 the attribute path pixel for pixel.
 
+**Done in Phase 1734**
+([phase](../phases/1734-a-symbol-with-no-viewbox-takes-the-instance-viewport.md),
+[finding](../findings/1734-the-no-viewbox-symbol-was-unwritten.md)): the
+remaining no-`viewBox` arrangement is written and measured. In the `"use"`
+branch of `render_element`, `sym_ref_w`/`sym_ref_h` start from the instance's
+`width`/`height` (resolved in the enclosing viewport, or `ref_w`/`ref_h`) and
+a symbol's `viewBox` replaces them only when present and valid, so a
+`<symbol>` with no `viewBox` already takes the instance's user space. Five
+cases now hold that to pixels: 20×20 and 40×40 instances, an inherited `50%`,
+percentage `width`/`height` on the `<use>`, and the attribute path as a
+pixel-for-pixel control. No engine change was needed; the suite fails if the
+no-`viewBox` branch ever falls back to the root's dimensions.
+
 ## Files
 
 `src/render/SvgRenderer.cpp` (`SvgFontCascade::resolve`, `resolve_element`,
 `resolve_paints`, `resolve_element_style`, `apply_svg_font_cascade`,
 `render_element`, `TextCollector`),
-`tests/suites/1703-a-use-instances-viewport-is-the-percentage-basis-inside-it.cpp`
+`tests/suites/1703-a-use-instances-viewport-is-the-percentage-basis-inside-it.cpp`,
+`tests/suites/1734-a-symbol-with-no-viewbox-takes-the-instance-viewport.cpp`
 
 ## Described in
 
 [Phase 1703](../phases/1703-a-use-instances-viewport-is-the-percentage-basis-inside-it.md),
 [finding 1703](../findings/1703-the-instance-viewport-was-nobody-s-ancestor.md);
+[phase 1734](../phases/1734-a-symbol-with-no-viewbox-takes-the-instance-viewport.md),
+[finding 1734](../findings/1734-the-no-viewbox-symbol-was-unwritten.md);
 [phase 1700](../phases/1700-a-nested-svgs-own-diagonal-is-the-percentage-basis-inside-it.md)
 for the nested `<svg>` half of the same rule. SVG 2 §7.10 (the normalised
 diagonal), §5.5 and §9 (`<use>`, `<symbol>` and the instance's viewport).
 
 ## Note
 
-**Still open:** a `<use>` instance whose viewport is a **`<symbol>` with no
-`viewBox`**, which takes the instance's `width`/`height` as its user space —
-the painter treats it the same way and the suite's symbol case has a viewBox,
-so this is unwritten rather than unknown. And `getComputedStyle` still answers
-a percentage as written, so nothing script-visible is graded here.
+`getComputedStyle` still answers a percentage as written, so nothing
+script-visible is graded here.

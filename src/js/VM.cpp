@@ -1761,9 +1761,19 @@ JsValue VM::run(size_t stop_depth) {
             case OpCode::OpLessEqual: {
                 JsValue a = peek(1);
                 JsValue b = peek(0);
-                int cmp = (op == OpCode::OpLess || op == OpCode::OpGreaterEqual)
-                              ? js_less_than(a, b)
-                              : js_less_than(b, a);
+                int cmp;
+                if (op == OpCode::OpGreater || op == OpCode::OpLessEqual) {
+                    // Phase 1738, as in the tree-walker: §13.5.2 converts
+                    // left-to-right even where it compares right-to-left;
+                    // swapping into js_less_than first would convert b
+                    // before a. Convert both, a first — the swapped
+                    // comparison then converts primitives (identity).
+                    JsValue pa = js_to_primitive(a, JsPrimitiveHint::Number);
+                    JsValue pb = js_to_primitive(b, JsPrimitiveHint::Number);
+                    cmp = js_less_than(pb, pa);
+                } else {
+                    cmp = js_less_than(a, b);
+                }
                 bool result = (op == OpCode::OpLess || op == OpCode::OpGreater) ? (cmp == 1) : (cmp == 0);
                 pop();
                 pop();

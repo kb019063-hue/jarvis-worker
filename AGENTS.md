@@ -668,12 +668,7 @@ was when the last watch ended.
 | | | | |
 | ~~**Eleven rows of "Open tasks" are done, and the table still says open**~~ **Done in #1590** ([task](docs/tasks/1574-eleven-rows-of-open-tasks-are-done.md)) | | | |
 | | | | |
-| ~~**Four rows of "Open tasks" are done: a declaration, a walk, a style API and a RegExp**~~ **Done in #1732** ([task](docs/tasks/1732-four-rows-of-open-tasks-are-done.md)) | | | |
 | ~~**Four rows of "Open tasks" are done: a dispatch, a form, a refusal and an inline background**~~ **Done in #1743** ([task](docs/tasks/1743-four-rows-of-open-tasks-are-done-dispatch-forms-refusals-inline.md)) | | | |
-| ~~**Four further rows of "Open tasks" are done, and the table still says open**~~ **Done in #1702** ([task](docs/tasks/1702-four-further-rows-of-open-tasks-are-done.md)) | | | |
-| | | | |
-| ~~**Seven more rows of "Open tasks" are done, and the table still says open**~~ **Done in #1719** ([task](docs/tasks/1719-seven-more-rows-of-open-tasks-are-done.md)) | | | |
-| | | | |
 | ~~**`ARCHITECTURE.md`'s Known gaps contradicts the tree in four clauses**~~ **Done in #1479** ([task](docs/tasks/1443-the-frozen-known-gaps-list-contradicts-the-tree.md)) | | | |
 | | | | |
 | **Two of three defects left; one was taken in Phase 1572** ([task](docs/tasks/1492-what-the-newer-tests-reveal.md)) | | | |
@@ -698,7 +693,7 @@ was when the last watch ended.
 | | | | |
 | **The sanitizer lane's floor quotes a corpus that no longer exists** ([task](docs/tasks/1671-the-sanitizer-lane-s-floor-quotes-a-corpus-that-no-longer-exists.md)) | | | |
 | | | | |
-| **The `dom/abort` family lists two defects now that it is vendored** — the `AbortSignal.timeout()` half is [done in Phase 1688](docs/phases/1688-a-detached-frames-timeout-does-not-abort.md) ([finding](docs/findings/1688-a-detached-frames-timeout-still-aborted.md)), and the family is 36 of 37 ([task](docs/tasks/1616-what-the-dom-abort-family-reveals.md)) | | | |
+| ~~**The `dom/abort` family lists two defects now that it is vendored**~~ **Done in Phases 1688 and 1681** ([phase 1688](docs/phases/1688-a-detached-frames-timeout-does-not-abort.md), [phase 1681](docs/phases/1681-a-composite-signal-is-linked-to-the-signals-that-abort-on-their-own.md)) ([task](docs/tasks/1616-what-the-dom-abort-family-reveals.md)) | | | |
 | | | | |
 | ~~**The reftest copy (tests/wpt-reftests) has no date, so no run says how old it is**~~ **Done in #1563** ([pull request](https://github.com/kb019063-hue/jarvis-worker/pull/1563), no phase: a check in the runner and a document) ([task](docs/tasks/1563-the-reftest-copy-has-no-date.md)) | | | |
 | | | | |
@@ -714,16 +709,10 @@ was when the last watch ended.
 | | | | |
 | **A stylesheet's rule list, inserted, deleted and read by three implementations** ([task](docs/tasks/853-a-stylesheet-s-rule-list-inserted-and-deleted.md)) | | | |
 | | | | |
-| ~~**A misplaced `@import` throws the wrong error**~~ **Done in Phase 928** ([phase](docs/phases/928-misplaced-css-import-errors.md)) ([task](docs/tasks/853-a-misplaced-import-throws-the-wrong-error.md)) | | [phase 1179](docs/phases/1179-an-import-is-a-stylesheet-the-page-can-read.md) | mended 35, LOST 0 |
-| | | | |
 | **A group rule is serialised on one line** ([task](docs/tasks/853-a-group-rule-is-serialised-on-one-line.md)) | | | |
-| | | | |
-| ~~**An attribute selector keeps its source quotes**~~ **Done in Phase 891** ([phase](docs/phases/891-attribute-value-serialization.md)) ([task](docs/tasks/853-an-attribute-selector-keeps-its-source-quotes.md)) | | | |
 | | | | |
 | **`::part()` styles a shadow tree's parts from the outer document** ([task](docs/tasks/1569-part-styles-a-shadow-tree-from-the-outer-document.md)) | | | |
 | | | | |
-| | | | |
-| ~~**A walk of a tree, two objects, by three implementations**~~ **Done in Phase 881** ([phase](docs/phases/881-a-walk-of-a-tree-two-objects.md)) ([task](docs/tasks/881-a-walk-of-a-tree-two-objects.md)) | | | |
 | | | | |
 | **A selection, its anchor and its focus, by three implementations** ([task](docs/tasks/894-a-selection-its-anchor-and-its-focus.md)) | | | |
 | | | | |
@@ -743,12 +732,8 @@ was when the last watch ended.
 | | | | |
 | ~~**When a DOM call throws, and with what, by three implementations**~~ **Done in Phase 969** ([phase](docs/phases/969-when-a-dom-call-throws.md)) ([task](docs/tasks/969-when-a-dom-call-throws.md)) | | | |
 | | | | |
-| ~~**One declaration, every door it can be written at, by three implementations**~~ **Done in Phases 973, 983, 996 and 998** ([phase](docs/phases/973-one-declaration-every-door.md), [phase](docs/phases/983-a-columns-shorthand-is-parsed-into-its-two-longhands.md), [phase](docs/phases/996-a-two-axis-border-radius-is-kept.md), [phase](docs/phases/998-recovering-length-calculations-at-eof.md)) ([task](docs/tasks/973-one-declaration-every-door.md)) | | | |
-| | | | |
 | | | | |
 | **A string is not serialised canonically** ([task](docs/tasks/847-a-string-is-not-serialised-canonically.md)) | | | |
-| | | | |
-| ~~**A style declaration's API, written and read back by three implementations**~~ **Done in Phases 814 and 1514** ([phase](docs/phases/814-a-style-declarations-api.md), [phase](docs/phases/1514-a-variables-semicolon-ends-the-value.md)) ([task](docs/tasks/814-a-style-declarations-api.md)) | | | |
 | | | | |
 | **`transition` is a list of layers, and reads back from them** ([task](docs/tasks/962-a-transition-sets-four-longhands-not-five.md)) | | | |
 | | | | |
@@ -933,7 +918,7 @@ was when the last watch ended.
 | | | | |
 | ~~**A table cell's 1px padding is answered by `getComputedStyle` and not laid out**~~ **Done in Phase 1112** ([phase](docs/phases/1112-table-cell-padding.md), [finding](docs/findings/1112-table-cell-padding.md)) ([task](docs/tasks/990-a-table-cells-1px-padding-is-answered-and-not-laid-out.md)) | | | |
 | | | | |
-| **A feature of the block size in a container query is not evaluated, even on a `size` container** ([task](docs/tasks/876-a-block-size-feature-in-a-container-query.md)) | | | |
+| ~~**A feature of the block size in a container query is not evaluated, even on a `size` container**~~ **Done in Phase 1741** ([phase](docs/phases/1741-a-block-size-feature-in-a-container-query-is-evaluated.md), [finding](docs/findings/1741-the-block-size-was-not-in-either-reader.md)) ([task](docs/tasks/876-a-block-size-feature-in-a-container-query.md)) | | | |
 | | | | |
 | **`matchMedia` and a sheet's `media` attribute honour `not` and `only` since Phase 949, an unknown media type matches nothing (`not bogus` matches) and an unknown or malformed feature cannot match — the landing session's keep-true tables kept, a query that ends inside a parenthesis closed where the text ends, and the window the evaluator asks is the page's own viewport.** ([task](docs/tasks/868-matchmedia-and-a-sheets-media-drop-not.md)) | | | |
 | | | | |
@@ -975,7 +960,7 @@ was when the last watch ended.
 | | | | |
 | ~~**SVG presentation properties do not see the cascade: a `<style>` rule for `letter-spacing`, `font-size` or `fill` reaches no SVG element**~~ **Done in Phase 1700** ([phase](docs/phases/1700-a-nested-svgs-own-diagonal-is-the-percentage-basis-inside-it.md), [finding](docs/findings/1700-the-percentage-basis-was-the-roots-diagonal.md)) ([task](docs/tasks/1352-svg-presentation-properties-do-not-see-the-cascade.md)) | | | |
 | | | | |
-| **A `<use>` instance's viewport is the percentage basis inside it** ([task](docs/tasks/1703-a-use-instances-viewport-is-the-percentage-basis-inside-it.md)) | | | |
+| ~~**A `<use>` instance's viewport is the percentage basis inside it**~~ **Done in Phases 1703 and 1734** ([phase 1703](docs/phases/1703-a-use-instances-viewport-is-the-percentage-basis-inside-it.md), [finding 1703](docs/findings/1703-the-instance-viewport-was-nobody-s-ancestor.md), [phase 1734](docs/phases/1734-a-symbol-with-no-viewbox-takes-the-instance-viewport.md), [finding 1734](docs/findings/1734-the-no-viewbox-symbol-was-unwritten.md)) ([task](docs/tasks/1703-a-use-instances-viewport-is-the-percentage-basis-inside-it.md)) | | | |
 | | | | |
 | | | | |
 | **scrollIntoView: transformed geometry and asynchronous boundaries** ([task](docs/tasks/1373-scroll-into-view-boundaries.md)) | | | |
@@ -987,3 +972,5 @@ was when the last watch ended.
 | **A native called from another realm runs in the caller's realm** ([task](docs/tasks/1530-a-native-called-from-another-realm-runs-in-the-callers.md)) | src/js/JsValue.cpp | | the page's `JSON.parse` and `Object.assign` throw the frame's error when a frame calls them, found and not fixed by Phase 1530; the other direction is fixed and measured |
 | | | | |
 | **Decorators did not parse at all** ([task](docs/tasks/1571-decorators-did-not-parse.md)) | src/js/JsParser.cpp, src/js/JsLexer.cpp, include/litebird/js/JsParser.hpp, include/litebird/js/JsLexer.hpp | [phase 1571](docs/phases/1571-decorator-syntax-parses.md), [finding 1571](docs/findings/1571-every-at-sign-was-an-invalid-token.md) | 20 test262 decorator syntax tests gained (15,645 → 15,665); the DecoratorList grammar parses and is retained on class/member nodes — evaluating the decorators is the class evaluator's follow-up |
+| | | | |
+| ~~**`document.all` was undefined**~~ **Done in Phase 1725** — [[IsHTMLDDA]] exotic: callable returning null, typeof undefined, falsy, `==` only null/undefined/itself ([phase](docs/phases/1725-document-all-is-the-html-dda-exotic-object.md), [finding](docs/findings/1725-the-masquerades-live-at-the-operations.md)) ([task](docs/tasks/1725-document-all-was-undefined.md)) | src/js/JsOps.cpp, src/js/DomDocumentBindings.cpp | [phase 1725](docs/phases/1725-document-all-is-the-html-dda-exotic-object.md), [finding 1725](docs/findings/1725-the-masquerades-live-at-the-operations.md) | 25 annexB tests gained (35 → 10 fails); graded unchanged |

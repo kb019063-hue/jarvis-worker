@@ -98,9 +98,22 @@ ffmpeg-muxed TS, and four refusals) in its own manifest
 gains an independent TS parser and grows to 286/286
 ([`docs/phases/1624-ts-demux.md`](docs/phases/1624-ts-demux.md),
 [finding 1624](docs/findings/1624-a-crc-that-verified-itself.md)).
-MPEG-PS landed in #1591 (whose media_check/oracle wiring stays open, as
-do Layer III, the low-sampling-frequency extension's tables, and the
-HTMLMediaElement wiring).
+**#1699** (30 December 2026) grades the program stream the same way —
+#1591's finding recorded that no oracle manifest or `media_check`
+probe graded it yet: the probe answers a PS file's packs, system
+bounds, map, tracks and PES samples with the decode refused by name,
+the generator gains the ps family (a hand-built MPEG-2-dialect PS, a
+hand-built MPEG-1-dialect PS, an ffmpeg-muxed PS, and four refusals)
+in its own manifest `tests/conformance/media_demux_ps.json`, and the
+oracle's demux half gains an independent PS parser and grows to
+471/471 ([`docs/phases/1699-ps-demux.md`](docs/phases/1699-ps-demux.md),
+[finding 1699](docs/findings/1699-the-merged-tree-is-not-the-tree.md)).
+One absence is recorded there: #1636's unbounded-PES spanning merged
+in the morning lot and was taken back when the watch reverted that
+lot at midday, so main refuses an unbounded PES again today and the
+oracle records that refusal; the spanning grading joins the manifest
+when #1636 re-lands. Layer III, the low-sampling-frequency
+extension's tables, and the HTMLMediaElement wiring stay open.
 
 ## Files
 

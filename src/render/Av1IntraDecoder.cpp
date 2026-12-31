@@ -61,9 +61,9 @@ constexpr int MAX_TX_SIZE_RECT[22] = {
     TX_32X16, TX_32X32, TX_32X64, TX_64X32, TX_64X64, TX_64X64, TX_64X64,
     TX_64X64, TX_4X16, TX_16X4, TX_8X32, TX_32X8, TX_16X64, TX_64X16};
 constexpr int SPLIT_TX_SIZE[19] = {
-    TX_4X4, TX_4X4, TX_4X4, TX_4X4, TX_8X8, TX_4X4, TX_4X4, TX_8X8, TX_8X8,
-    TX_16X16, TX_16X16, TX_32X32, TX_32X32, TX_4X4, TX_4X4, TX_8X8, TX_8X8,
-    TX_16X16, TX_16X16};
+    TX_4X4, TX_4X4, TX_8X8, TX_16X16, TX_32X32, TX_4X4, TX_4X4, TX_8X8, TX_8X8,
+    TX_16X16, TX_16X16, TX_32X32, TX_32X32, TX_4X8, TX_8X4, TX_8X16, TX_16X8,
+    TX_16X32, TX_32X16};
 
 // intra modes
 constexpr int DC_PRED = 0, V_PRED = 1, H_PRED = 2, D45_PRED = 3, D67_PRED = 4,
@@ -439,6 +439,12 @@ int64_t round2s(int64_t v, int n) {
     return (v + (int64_t(1) << (n - 1))) >> n;
 }
 
+// Spec Round2Signed (04 conventions): sign-magnitude rounding,
+// unlike round2s whose floor form differs for negative v.
+int64_t round2s_signed(int64_t v, int n) {
+    return v >= 0 ? round2s(v, n) : -round2s(-v, n);
+}
+
 void butterfly(int64_t* T, int a, int b, int angle, int flip, int r) {
     (void)r;
     int64_t x = T[a] * cos128(angle) - T[b] * sin128(angle);
@@ -724,6 +730,20 @@ int get_tx_class(int txType) {
     return TX_CLASS_2D;
 }
 
+
+// 1D transforms have no default-scan table (spec 5.11.38): a vertical
+// transform's coefficients are read across each row in turn (raster
+// order), a horizontal one's down each column in turn. (dav1d's
+// transposed internal coordinates for the H class confirm this:
+// its cf[raster] placement is column-major for TX_CLASS_H.)
+int scan_at_tx(int txSz, int txType, int idx) {
+    int txClass = get_tx_class(txType);
+    int w = TX_W[txSz], hgt = TX_H[txSz];
+    if (txClass == TX_CLASS_VERT) return idx;
+    if (txClass == TX_CLASS_HORIZ) return (idx / hgt) + (idx % hgt) * w;
+    return scan_at(txSz, idx);
+}
+
 int get_coeff_base_ctx(int txSz, int plane, int blockX, int blockY, int pos,
                        int c, int isEob, const int32_t* Quant, int txType) {
     static const int kAdjTxSize[19] = {0, 1, 2, 3, 3, 5, 6, 7, 8, 9, 10,
@@ -746,8 +766,9 @@ int get_coeff_base_ctx(int txSz, int plane, int blockX, int blockY, int pos,
     int mag = 0;
     const uint16_t* sigOff = av1spec::t_sig_ref_off.data;
     for (int idx = 0; idx < 5; ++idx) {
-        int rr = row + (int)sigOff[txClass * 5 * 2 + idx * 2 + 0];
-        int cc = col + (int)sigOff[txClass * 5 * 2 + idx * 2 + 1];
+        // SigRefOff pairs are (dx, dy): column then row offsets.
+        int cc = col + (int)sigOff[txClass * 5 * 2 + idx * 2 + 0];
+        int rr = row + (int)sigOff[txClass * 5 * 2 + idx * 2 + 1];
         if (rr >= 0 && rr < height && cc >= 0 && cc < width) {
             mag += std::min(std::abs(Quant[(rr << bwl) + cc]), 3);
         }
@@ -778,9 +799,10 @@ int get_br_ctx(int txSz, int plane, int x4, int y4, int pos,
     int col = pos - (row << bwl);
     int mag = 0;
     int txClass = get_tx_class(txType);
+    // (drow, dcol) neighbour offsets per class (spec MagRefOff)
     static const int kMagRefOff[3][3][2] = {
-        {{0, 1}, {1, 0}, {1, 1}}, {{0, 1}, {0, 2}, {0, 3}},
-        {{1, 0}, {2, 0}, {3, 0}}};
+        {{0, 1}, {1, 0}, {1, 1}}, {{1, 0}, {0, 1}, {2, 0}},
+        {{0, 1}, {1, 0}, {0, 2}}};
     for (int idx = 0; idx < 3; ++idx) {
         int rr = row + kMagRefOff[txClass][idx][0];
         int cc = col + kMagRefOff[txClass][idx][1];
@@ -838,7 +860,7 @@ int compute_tx_type(int plane, int txSz, const int* tx_types_row, int uv_mode) {
 
 int row_tx_type(int txType) {
     if (txType == DCT_DCT || txType == ADST_DCT || txType == FLIPADST_DCT ||
-        txType == V_DCT) return 0;
+        txType == H_DCT) return 0;
     if (txType == DCT_ADST || txType == ADST_ADST || txType == DCT_FLIPADST ||
         txType == FLIPADST_FLIPADST || txType == ADST_FLIPADST ||
         txType == FLIPADST_ADST || txType == H_ADST || txType == H_FLIPADST)
@@ -888,7 +910,12 @@ void reconstruct(const int32_t* Quant, int txSz, int txType, int bd,
     int64_t M[64][64];
     for (int i = 0; i < h; ++i)
         for (int j = 0; j < w; ++j) M[i][j] = deq[i][j];
+    // Both passes always run (spec 7.11.3): a 1D transform type makes
+    // one pass the identity via RowTxType/ColTxType below, but its
+    // rounding (rowShift/colShift) and clamp still apply, and the
+    // rectangular pre-scale sits in the row pass only.
     bool tw2 = std::abs(TX_WL[txSz] - TX_HL[txSz]) == 1;
+
     for (int i = 0; i < h; ++i) {
         int64_t T[64];
         for (int j = 0; j < w; ++j) T[j] = (i < 32 && j < 32) ? M[i][j] : 0;
@@ -918,8 +945,6 @@ void reconstruct(const int32_t* Quant, int txSz, int txType, int bd,
     for (int j = 0; j < w; ++j) {
         int64_t T[64];
         for (int i = 0; i < h; ++i) T[i] = M[i][j];
-        if (tw2)
-            for (int i = 0; i < h; ++i) T[i] = round2s(T[i] * 2896, 12);
         if (lossless) {
             inv_wht1d_spec(T, 0, colClampRange);
         } else {
@@ -1410,6 +1435,51 @@ std::span<uint16_t> pal_color_row(std::vector<uint16_t>& flat, int size_minus_2,
 
 int pyround(double x) { return (int)std::nearbyint(x); }
 
+// Intra-edge availability flags (dav1d src/intra_edge.h): one bit per
+// chroma layout for "samples above-right exist" (TR) and "samples
+// below-left exist" (BL). The flag word for a coding block is built
+// by propagating these bits down the partition tree from the
+// superblock root (dav1d src/intra_edge.c init_edges/init_mode_node,
+// src/decode.c decode_sb); per transform block they decide whether
+// the prediction reference extensions reach past the block edges
+// (spec 7.11.2.1 haveAboveRight/haveBelowLeft).
+constexpr int EF_I444_TR = 1 << 0, EF_I422_TR = 1 << 1, EF_I420_TR = 1 << 2;
+constexpr int EF_I444_BL = 1 << 3, EF_I422_BL = 1 << 4, EF_I420_BL = 1 << 5;
+constexpr int EF_ALL_TR = EF_I444_TR | EF_I422_TR | EF_I420_TR;
+constexpr int EF_ALL_BL = EF_I444_BL | EF_I422_BL | EF_I420_BL;
+constexpr int EF_ALL = EF_ALL_TR | EF_ALL_BL;
+
+struct EdgeNodeInfo {
+    int h0, h1, v0, v1, h4, v4, split[3];
+};
+
+// Child flag words for one partition node with flag word f whose
+// block size is bSize (dav1d init_edges).
+EdgeNodeInfo edge_node_info(int f, int bSize) {
+    EdgeNodeInfo n;
+    bool is8 = bSize == BLOCK_8X8, is16 = bSize == BLOCK_16X16;
+    n.h0 = f | EF_ALL_BL;
+    n.h1 = is8 ? (f & (EF_ALL_BL | EF_I420_TR)) : (f & EF_ALL_BL);
+    n.v0 = f | EF_ALL_TR;
+    n.v1 = is8 ? (f & (EF_ALL_TR | EF_I420_BL | EF_I422_BL))
+               : (f & EF_ALL_TR);
+    n.h4 = EF_ALL_BL | (is16 ? (f & EF_I420_TR) : 0);
+    n.v4 = EF_ALL_TR | (is16 ? (f & (EF_I420_BL | EF_I422_BL)) : 0);
+    n.split[0] = (f & EF_ALL_TR) | EF_I422_BL;
+    n.split[1] = f | EF_I444_TR;
+    n.split[2] = f & (EF_I420_TR | EF_I420_BL | EF_I422_BL);
+    return n;
+}
+
+// Flag word for SPLIT quadrant q (0=TL, 1=TR, 2=BL, 3=BR) of a node
+// with flag word f (dav1d init_mode_node).
+int edge_split_child(int f, int q) {
+    bool tr = (f & EF_ALL_TR) != 0, bl = (f & EF_ALL_BL) != 0;
+    bool trq = !(q == 3 || (q == 1 && !tr));
+    bool blq = (q == 0 || (q == 2 && bl));
+    return (trq ? EF_ALL_TR : 0) | (blq ? EF_ALL_BL : 0);
+}
+
 struct FrameDec {
     const Seq& s;
     const FH& h;
@@ -1458,7 +1528,7 @@ struct FrameDec {
         skips.assign(mi_rows, std::vector<int>(mi_cols, 0));
         y_modes.assign(mi_rows, std::vector<uint8_t>(mi_cols, DC_PRED));
         uv_modes.assign(mi_rows, std::vector<uint8_t>(mi_cols, 0));
-        InterTx.assign(Yh, std::vector<int>(Yw, TX_4X4));
+        InterTx.assign(mi_rows, std::vector<int>(mi_cols, TX_4X4));
         std::memset(pal_sizes, 0, sizeof(pal_sizes));
 
         // Load default CDFs (10) into mutable tile-local copies.
@@ -1533,23 +1603,33 @@ struct FrameDec {
     }
 
     int skip_ctx_luma(int x4, int y4, int w4, int h4, int bw4, int bh4) {
+        // Spec get_skip_ctx, luma: a block equal to its transform block
+        // reads context 0. Otherwise the OR of the neighbour residual
+        // contexts (masked to 6 bits, so the 0x40 "unavailable/skipped"
+        // marker reads as 0 in our 0-based channels) is capped at 4 and
+        // mapped through the spec's skip-context table [above][left].
         if (bw4 == w4 && bh4 == h4) return 0;
+        static const int kSkipCtx[5][5] = {
+            {1, 2, 2, 2, 3}, {2, 4, 4, 4, 5}, {2, 4, 4, 4, 5},
+            {2, 4, 4, 4, 5}, {3, 5, 5, 5, 6}};
         int top = 0, left = 0;
         for (int k = 0; k < w4; ++k)
             if (x4 + k < (int)above_level[0].size())
-                top = std::max(top, std::min(above_level[0][x4 + k], 255));
+                top |= above_level[0][x4 + k];
         for (int k = 0; k < h4; ++k)
             if (y4 + k < (int)left_level[0].size())
-                left = std::max(left, std::min(left_level[0][y4 + k], 255));
-        if (top == 0 && left == 0) return 1;
-        if (top == 0 || left == 0) return 2 + (std::max(top, left) > 3 ? 1 : 0);
-        if (std::max(top, left) <= 3) return 4;
-        if (std::min(top, left) <= 3) return 5;
-        return 6;
+                left |= left_level[0][y4 + k];
+        int a = std::min(top & 63, 4), l = std::min(left & 63, 4);
+        return kSkipCtx[a][l];
     }
 
     int skip_ctx_chroma(int plane, int x4, int y4, int w4, int h4, int bw4,
                         int bh4) {
+        // Spec get_skip_ctx, chroma: 7 + 3*not_one_blk + above + left,
+        // where a direction counts when any neighbour residual context
+        // differs from the unavailable/skipped marker (in our channels:
+        // level or DC category nonzero), and not_one_blk compares the
+        // subsampled block log-size against the transform log-size.
         int above = 0, left = 0;
         for (int k = 0; k < w4; ++k)
             if (x4 + k < (int)above_level[plane].size())
@@ -1557,10 +1637,17 @@ struct FrameDec {
         for (int k = 0; k < h4; ++k)
             if (y4 + k < (int)left_level[plane].size())
                 left |= left_level[plane][y4 + k] | left_dc[plane][y4 + k];
-        int ctx = (above ? 1 : 0) + (left ? 1 : 0);
-        ctx += 7;
-        if (bw4 * bh4 > w4 * h4) ctx += 3;
-        return ctx;
+        auto log2i = [](int v) {
+            int r = 0;
+            while (v > 1) { v >>= 1; ++r; }
+            return r;
+        };
+        int ss_hor = s.sub_x ? 1 : 0, ss_ver = s.sub_y ? 1 : 0;
+        int blw = log2i(bw4), blh = log2i(bh4);
+        int not_one_blk =
+            (blw - (blw > 0 && ss_hor ? 1 : 0) > log2i(w4)) ||
+            (blh - (blh > 0 && ss_ver ? 1 : 0) > log2i(h4));
+        return 7 + not_one_blk * 3 + (above ? 1 : 0) + (left ? 1 : 0);
     }
 
     void update_txb_ctx(int plane, int x4, int y4, int tw4, int th4, int cul,
@@ -1605,17 +1692,16 @@ struct FrameDec {
                 txType = DCT_DCT;
             }
         }
-        if (get_tx_class(txType) != TX_CLASS_2D) {
-            failed = true;  // 1D tx-class scans are out of scope
-            return;
-        }
         int ems = std::min(TX_WL[txSz], 5) + std::min(TX_HL[txSz], 5) - 4;
         const char* eob_tabs[7] = {"eob_pt_16", "eob_pt_32", "eob_pt_64",
                                    "eob_pt_128", "eob_pt_256", "eob_pt_512",
                                    "eob_pt_1024"};
         int eobPt;
         if (ems <= 4) {
-            eobPt = read(row(eob_tabs[ems], qctx, ptype, 0)) + 1;
+            // The 16..256 eob tables carry a 1D/2D set dimension: a 1D
+            // transform reads its eob category from the 1D set.
+            int is_1d = get_tx_class(txType) != TX_CLASS_2D ? 1 : 0;
+            eobPt = read(row(eob_tabs[ems], qctx, ptype, is_1d)) + 1;
         } else {
             eobPt = read(row(eob_tabs[ems], qctx, ptype)) + 1;
         }
@@ -1630,7 +1716,7 @@ struct FrameDec {
             }
         }
         for (int c = eob - 1; c >= 0; --c) {
-            int pos = scan_at(txSz, c);
+            int pos = scan_at_tx(txSz, txType, c);
             int level;
             if (c == eob - 1) {
                 int bctx = get_coeff_base_ctx(txSz, plane, x4, y4, pos, c, 1,
@@ -1652,7 +1738,7 @@ struct FrameDec {
             Quant[pos] = level;
         }
         for (int c = 0; c < eob; ++c) {
-            int pos = scan_at(txSz, c);
+            int pos = scan_at_tx(txSz, txType, c);
             int sign = 0;
             if (Quant[pos] != 0) {
                 if (c == 0) {
@@ -1688,7 +1774,7 @@ struct FrameDec {
                     }
                 }
                 int x = 1;
-                for (int i = length - 2; i >= 0; --i) {
+                for (int k = length - 2; k >= 0; --k) {
                     int bit = (int)read_lit(1);
                     x = (x << 1) | bit;
                 }
@@ -1861,11 +1947,62 @@ struct FrameDec {
 
     // ---- prediction (08 7.11.2) ----------------------------------------
 
+    // Per-transform-block edge availability (dav1d recon_b_intra):
+    // may the reference arrays extend past the block's right/top or
+    // bottom/left edges? cbx4l/cby4l/bw4l/bh4l describe the coding
+    // block in luma 4px units; txoffx/txoffy/txw4/txh4 the transform
+    // block within it, in this plane's 4px units.
+    void tx_edge_flags(int plane, int eflags, int cbx4l, int cby4l,
+                       int bw4l, int bh4l, int txoffx, int txoffy,
+                       int txw4, int txh4, bool& haveAR, bool& haveBL) {
+        int w4l = std::min(bw4l, mi_cols - cbx4l);
+        int h4l = std::min(bh4l, mi_rows - cby4l);
+        if (plane == 0) {
+            int initx = (txoffx / 16) * 16, inity = (txoffy / 16) * 16;
+            int subw4 = std::min(w4l, initx + 16);
+            int subh4 = std::min(h4l, inity + 16);
+            int sbtr = (initx + 16 < w4l)
+                           ? 1
+                           : (inity ? 0 : ((eflags & EF_I444_TR) != 0));
+            int sbbl = initx
+                           ? 0
+                           : ((inity + 16 < h4l)
+                                  ? 1
+                                  : ((eflags & EF_I444_BL) != 0));
+            haveAR = !((txoffy > inity || !sbtr) && (txoffx + txw4 >= subw4));
+            haveBL = !((txoffx > initx) || (!sbbl && txoffy + txh4 >= subh4));
+        } else {
+            int ss_hor = s.sub_x, ss_ver = s.sub_y;
+            int cw4 = (w4l + ss_hor) >> ss_hor;
+            int ch4 = (h4l + ss_ver) >> ss_ver;
+            int initx = ((txoffx << ss_hor) / 16) * 16;
+            int inity = ((txoffy << ss_ver) / 16) * 16;
+            int layout = (ss_hor && ss_ver) ? 3 : (ss_hor ? 2 : 1);
+            int sbtr = (((initx + 16) >> ss_hor) < cw4)
+                           ? 1
+                           : (inity ? 0
+                                     : ((eflags & (EF_I420_TR >> (layout - 1))) != 0));
+            int sbbl = initx
+                           ? 0
+                           : ((((inity + 16) >> ss_ver) < ch4)
+                                  ? 1
+                                  : ((eflags & (EF_I420_BL >> (layout - 1))) != 0));
+            int subcw4 = std::min(cw4, (initx + 16) >> ss_hor);
+            int subch4 = std::min(ch4, (inity + 16) >> ss_ver);
+            haveAR = !((txoffy > (inity >> ss_ver) || !sbtr) &&
+                       (txoffx + txw4 >= subcw4));
+            haveBL = !((txoffx > (initx >> ss_hor)) ||
+                       (!sbbl && txoffy + txh4 >= subch4));
+        }
+    }
+
     std::vector<std::vector<int>> predict_block(int plane, int x4, int y4,
                                                 int bw4, int bh4,
                                                 std::vector<std::vector<int>>& rec,
                                                 int mode, int use_fi, int fi_mode,
-                                                int ady) {
+                                                int ady, bool haveAboveRight,
+                                                bool haveBelowLeft,
+                                                int cbCol, int cbRow) {
         int bd = s.bit_depth;
         int w = bw4 * 4, hgt = bh4 * 4;
         int x = x4 * 4, y = y4 * 4;
@@ -1874,12 +2011,10 @@ struct FrameDec {
         int frameW = fw4 * 4, frameH = fh4 * 4;
         bool have_top = y4 > 0;
         bool have_left = x4 > 0;
-        bool have_topright = have_top && (x4 + bw4 < fw4);
-        bool have_bottomleft = have_left && (y4 + bh4 < fh4);
         int above[2 * 64 + 64], left[2 * 64 + 64];
         if (have_top) {
-            int limit = x + (have_topright ? 2 * w : w) - 1;
-            limit = std::min(limit, fw4 * 4 - 1);
+            int limit = std::min(fw4 * 4 - 1,
+                                 x + (haveAboveRight ? 2 * w : w) - 1);
             for (int i = 0; i < 2 * w + hgt; ++i)
                 above[i] = rec[y - 1][std::min(limit, x + i)];
         } else if (have_left) {
@@ -1889,8 +2024,8 @@ struct FrameDec {
             for (int i = 0; i < 2 * w + hgt; ++i) above[i] = v;
         }
         if (have_left) {
-            int limit = y + (have_bottomleft ? 2 * hgt : hgt) - 1;
-            limit = std::min(limit, fh4 * 4 - 1);
+            int limit = std::min(fh4 * 4 - 1,
+                                 y + (haveBelowLeft ? 2 * hgt : hgt) - 1);
             for (int i = 0; i < 2 * hgt + w; ++i)
                 left[i] = rec[std::min(limit, y + i)][x - 1];
         } else if (have_top) {
@@ -1912,16 +2047,10 @@ struct FrameDec {
             return pred_dc(have_left, have_top, w, hgt, left, above, bd);
         }
         std::vector<std::vector<int>> pred(hgt, std::vector<int>(w));
-        if (mode == V_PRED) {
-            for (int i = 0; i < hgt; ++i)
-                for (int j = 0; j < w; ++j) pred[i][j] = above[j];
-            return pred;
-        }
-        if (mode == H_PRED) {
-            for (int i = 0; i < hgt; ++i)
-                for (int j = 0; j < w; ++j) pred[i][j] = left[i];
-            return pred;
-        }
+        // V_PRED/H_PRED go through the directional process below: with
+        // a nonzero angle delta they are not plain copies (spec
+        // 7.11.2), and pred_directional reduces to the copy at
+        // exactly 90/180 degrees.
         if (mode == PAETH_PRED) {
             for (int i = 0; i < hgt; ++i) {
                 for (int j = 0; j < w; ++j) {
@@ -1945,7 +2074,7 @@ struct FrameDec {
             L.init(left, w + hgt, w + hgt);
             A.set(-1, corner);
             L.set(-1, corner);
-            int ftype = get_filter_type(plane, x4, y4, s.sub_x, s.sub_y,
+            int ftype = get_filter_type(plane, cbCol, cbRow, s.sub_x, s.sub_y,
                                         y_modes, uv_modes);
             return pred_directional(mode, ady, plane, A, L, w, hgt, x4, y4,
                                     s.enable_intra_edge, ftype, frameW, frameH);
@@ -1959,7 +2088,8 @@ struct FrameDec {
 
     void do_txb(int plane, int txSz, int x4, int y4, int bw4, int bh4,
                 int mode, int use_fi, int fi_mode, int uv_mode, int ady,
-                int cflU, int cflV) {
+                int cflU, int cflV, bool haveAboveRight,
+                bool haveBelowLeft, int cbCol, int cbRow) {
         if (failed) return;
         int subX = plane ? s.sub_x : 0;
         int subY = plane ? s.sub_y : 0;
@@ -2005,7 +2135,8 @@ struct FrameDec {
         bool have_pal = pal_pred(plane, x4, y4, pred_w4, pred_h4, pred);
         if (!have_pal) {
             pred = predict_block(plane, x4, y4, pred_w4, pred_h4, rec, mode,
-                                 use_fi, fi_mode, ady);
+                                 use_fi, fi_mode, ady, haveAboveRight,
+                                 haveBelowLeft, cbCol, cbRow);
         }
         if (plane > 0 && mode == UV_CFL_PRED) {
             int alpha = plane == 1 ? cflU : cflV;
@@ -2014,10 +2145,12 @@ struct FrameDec {
             int64_t lumaAvg = 0;
             for (int i = 0; i < hgt; ++i) {
                 int lumaY = (y4 * 4 + i) << s.sub_y;
-                lumaY = std::min(lumaY, Yh - (1 << s.sub_y));
+                lumaY = std::min(lumaY, (((y4 + pred_h4) * 4) << s.sub_y) -
+                                        (1 << s.sub_y));
                 for (int j = 0; j < w; ++j) {
                     int lumaX = (x4 * 4 + j) << s.sub_x;
-                    lumaX = std::min(lumaX, Yw - (1 << s.sub_x));
+                    lumaX = std::min(lumaX, (((x4 + pred_w4) * 4) << s.sub_x) -
+                                            (1 << s.sub_x));
                     int t = 0;
                     for (int dy = 0; dy < s.sub_y + 1; ++dy)
                         for (int dx = 0; dx < s.sub_x + 1; ++dx)
@@ -2031,7 +2164,7 @@ struct FrameDec {
             for (int i = 0; i < hgt; ++i)
                 for (int j = 0; j < w; ++j)
                     pred[i][j] = clip1(pred[i][j] +
-                                           round2s(int64_t(alpha) *
+                                           round2s_signed(int64_t(alpha) *
                                                        (L[i][j] - lumaAvg),
                                                    6),
                                        s.bit_depth);
@@ -2060,7 +2193,7 @@ struct FrameDec {
 
     void residual(int r, int c, int subSize, int TxSize, int mode, int uv_mode,
                   int use_fi, int fi_mode, int ady, int ady2, int cflU,
-                  int cflV) {
+                  int cflV, int eflags) {
         for (int plane = 0; plane < 1 + 2 * (!s.mono); ++plane) {
             int txSz = h.lossless ? TX_4X4
                                   : get_tx_size_uv(plane, TxSize, subSize,
@@ -2080,8 +2213,13 @@ struct FrameDec {
                 for (int x = 0; x < num4x4W; x += stepX) {
                     int startX = (baseXBlock >> 2) + x;
                     int startY = (baseYBlock >> 2) + y;
+                    bool haveAR, haveBL;
+                    tx_edge_flags(plane, eflags, c, r, NUM4_W[subSize],
+                                  NUM4_H[subSize], x, y, stepX, stepY, haveAR,
+                                  haveBL);
                     do_txb(plane, txSz, startX, startY, num4x4W, num4x4H,
-                           mode_p, use_fi, fi_mode, uv_mode, ady_p, cflU, cflV);
+                           mode_p, use_fi, fi_mode, uv_mode, ady_p, cflU, cflV,
+                           haveAR, haveBL, c, r);
                 }
             }
         }
@@ -2089,19 +2227,22 @@ struct FrameDec {
 
     int get_above_tx_width(int row, int col) {
         if (row == 0) return 64;
-        return TX_W[InterTx[(row - 1) * 4][col * 4]];
+        return TX_W[InterTx[row - 1][col]];
     }
     int get_left_tx_height(int row, int col) {
         if (col == 0) return 64;
-        return TX_H[InterTx[row * 4][(col - 1) * 4]];
+        return TX_H[InterTx[row][col - 1]];
     }
 
-    int read_tx_size(int subSize, bool AvailU, bool AvailL, int r, int c) {
+    int read_tx_size(int subSize, bool AvailU, bool AvailL, int r, int c,
+                     bool skip) {
         int maxRect = MAX_TX_SIZE_RECT[subSize];
         int TxSize;
         if (h.tx_mode == 0) {
-            return TX_4X4;
-        } else if (h.tx_mode == 1) {
+            TxSize = TX_4X4;
+        } else if (h.tx_mode == 1 || skip) {
+            // TX_MODE_LARGEST, or a skipped block (the spec reads no
+            // tx_size symbol for skipped blocks): largest transform.
             TxSize = maxRect;
         } else {
             if (subSize > BLOCK_4X4) {
@@ -2122,11 +2263,14 @@ struct FrameDec {
                 TxSize = TX_4X4;
             }
         }
-        for (int yy = 0; yy < (TX_H[TxSize] >> 2); ++yy)
-            for (int xx = 0; xx < (TX_W[TxSize] >> 2); ++xx)
-                if (r * 4 + yy < (int)InterTx.size() &&
-                    c * 4 + xx < (int)InterTx[0].size())
-                    InterTx[r * 4 + yy][c * 4 + xx] = TxSize;
+        // Neighbour contexts read the transform size covering each MI,
+        // and an intra block's transform size is uniform, so record it
+        // over the whole block (not just one transform footprint).
+        for (int yy = 0; yy < NUM4_H[subSize]; ++yy)
+            for (int xx = 0; xx < NUM4_W[subSize]; ++xx)
+                if (r + yy < (int)InterTx.size() &&
+                    c + xx < (int)InterTx[0].size())
+                    InterTx[r + yy][c + xx] = TxSize;
         return TxSize;
     }
 
@@ -2151,7 +2295,7 @@ struct FrameDec {
 
     // ---- block / partition tree (06) ------------------------------------
 
-    void decode_block(int r, int c, int subSize) {
+    void decode_block(int r, int c, int subSize, int eflags) {
         if (failed) return;
         int bw4 = NUM4_W[subSize], bh4 = NUM4_H[subSize];
         bool has_chroma;
@@ -2248,7 +2392,7 @@ struct FrameDec {
                 }
             }
         }
-        int TxSize = read_tx_size(subSize, AvailU, AvailL, r, c);
+        int TxSize = read_tx_size(subSize, AvailU, AvailL, r, c, skip);
         if (skip) {
             for (int plane = 0; plane < 1 + 2 * has_chroma; ++plane) {
                 int subX = plane ? s.sub_x : 0;
@@ -2279,7 +2423,7 @@ struct FrameDec {
         }
         if (!skip) {
             residual(r, c, subSize, TxSize, y_mode, uv_mode, use_fi, fi_mode,
-                     ady, ady2, cflU, cflV);
+                     ady, ady2, cflU, cflV, eflags);
         } else {
             for (int plane = 0; plane < 1 + 2 * has_chroma; ++plane) {
                 int subX = plane ? s.sub_x : 0;
@@ -2294,8 +2438,12 @@ struct FrameDec {
                 std::vector<std::vector<int>> pred;
                 bool have_pal = pal_pred(plane, x4, y4, w4, h4, pred);
                 if (!have_pal) {
+                    bool haveAR, haveBL;
+                    tx_edge_flags(plane, eflags, c, r, bw4, bh4, 0, 0, w4, h4,
+                                  haveAR, haveBL);
                     pred = predict_block(plane, x4, y4, w4, h4, rec, mode,
-                                         use_fi, fi_mode, ady_p);
+                                         use_fi, fi_mode, ady_p, haveAR, haveBL,
+                                         c, r);
                 }
                 if (plane > 0 && mode == UV_CFL_PRED) {
                     int alpha = plane == 1 ? cflU : cflV;
@@ -2304,10 +2452,10 @@ struct FrameDec {
                     int64_t total = 0;
                     for (int i = 0; i < h4 * 4; ++i) {
                         int lumaY = std::min((y4 * 4 + i) << s.sub_y,
-                                             Yh - (1 << s.sub_y));
+                                             (((y4 + h4) * 4) << s.sub_y) - (1 << s.sub_y));
                         for (int j = 0; j < w4 * 4; ++j) {
                             int lumaX = std::min((x4 * 4 + j) << s.sub_x,
-                                                 Yw - (1 << s.sub_x));
+                                                 (((x4 + w4) * 4) << s.sub_x) - (1 << s.sub_x));
                             int t = 0;
                             for (int dy = 0; dy < s.sub_y + 1; ++dy)
                                 for (int dx = 0; dx < s.sub_x + 1; ++dx)
@@ -2324,7 +2472,7 @@ struct FrameDec {
                     for (int i = 0; i < h4 * 4; ++i)
                         for (int j = 0; j < w4 * 4; ++j)
                             pred[i][j] =
-                                clip1(pred[i][j] + round2s(int64_t(alpha) *
+                                clip1(pred[i][j] + round2s_signed(int64_t(alpha) *
                                                                (L[i][j] - lumaAvg),
                                                            6),
                                       s.bit_depth);
@@ -2367,7 +2515,41 @@ struct FrameDec {
         return {split_or_cdf_buf.data(), 3};
     }
 
-    void decode_partition(int r, int c, int bSize) {
+    // Superblock-relative partition gating (dav1d decode_sb): the
+    // split tests compare the 64x64 (or 128x128) superblock origin
+    // against the frame size in 8x8 units, never the frame's MI grid.
+    // When neither split fits at this level the walk descends one
+    // level without reading a symbol; when only one fits, a single
+    // gathered bool chooses SPLIT vs the corresponding half.
+    // Walk one superblock (dav1d decode_sb): sr/sc is its origin in
+    // 4px cells; have_h/have_v are recomputed per level from the
+    // frame size, and carried into the partition step for its level.
+    void decode_partition_sb(int r, int c, int bSize, int sr, int sc,
+                             int eflags) {
+        if (failed) return;
+        // dav1d counts in 4px cells from the superblock origin:
+        // hsz = (sb size in 4px cells) >> (level + 1), bw = ceil(w/4).
+        // The origin is the 64x64 (128x128) superblock containing the
+        // block, so a block on the frame's right/bottom edge still
+        // descends silently instead of reading a gathered bool.
+        int hsz = NUM4_W[bSize] >> 1;  // half size in 4px units
+        bool have_h = mi_cols > c + hsz;
+        bool have_v = mi_rows > r + hsz;
+        if (!have_h && !have_v) {
+            int sub = partition_subsize(PARTITION_SPLIT, bSize);
+            if (bSize == BLOCK_8X8) {
+                decode_block(r, c, sub, EF_ALL);
+            } else {
+                decode_partition_sb(r, c, sub, sr, sc,
+                                    edge_split_child(eflags, 0));
+            }
+            return;
+        }
+        decode_partition(r, c, bSize, have_h, have_v, sr, sc, eflags);
+    }
+
+    void decode_partition(int r, int c, int bSize, bool sb_have_h,
+                          bool sb_have_v, int sr, int sc, int eflags) {
         if (failed) return;
         if (r >= mi_rows || c >= mi_cols) return;
         bool AvailU = is_inside(r - 1, c);
@@ -2375,8 +2557,8 @@ struct FrameDec {
         int num4x4 = NUM4_W[bSize];
         int half = num4x4 >> 1;
         int quarter = half >> 1;
-        bool hasRows = (r + half) < mi_rows;
-        bool hasCols = (c + half) < mi_cols;
+        bool hasRows = sb_have_v;
+        bool hasCols = sb_have_h;
         int part;
         if (bSize < BLOCK_8X8) {
             part = PARTITION_NONE;
@@ -2411,60 +2593,99 @@ struct FrameDec {
         }
         int subSize = partition_subsize(part, bSize);
         int splitSize = partition_subsize(PARTITION_SPLIT, bSize);
+        EdgeNodeInfo en = edge_node_info(eflags, bSize);
         switch (part) {
             case PARTITION_NONE:
-                decode_block(r, c, subSize);
+                decode_block(r, c, subSize, eflags);
                 break;
             case PARTITION_HORZ:
-                decode_block(r, c, subSize);
-                if (hasRows) decode_block(r + half, c, subSize);
+                decode_block(r, c, subSize, en.h0);
+                if (hasRows) decode_block(r + half, c, subSize, en.h1);
                 break;
             case PARTITION_VERT:
-                decode_block(r, c, subSize);
-                if (hasCols) decode_block(r, c + half, subSize);
+                decode_block(r, c, subSize, en.v0);
+                if (hasCols) decode_block(r, c + half, subSize, en.v1);
                 break;
             case PARTITION_SPLIT:
-                decode_partition(r, c, subSize);
-                decode_partition(r, c + half, subSize);
-                decode_partition(r + half, c, subSize);
-                decode_partition(r + half, c + half, subSize);
+                if (bSize == BLOCK_8X8) {
+                    decode_block(r, c, subSize, EF_ALL);
+                    decode_block(r, c + half, subSize, en.split[0]);
+                    decode_block(r + half, c, subSize, en.split[1]);
+                    decode_block(r + half, c + half, subSize, en.split[2]);
+                } else {
+                    // hasRows/hasCols say which children exist inside
+                    // the superblock; a missing child is off-frame.
+                    if (hasRows && hasCols) {
+                        decode_partition_sb(r, c, subSize, sr, sc,
+                                            edge_split_child(eflags, 0));
+                        decode_partition_sb(r, c + half, subSize, sr, sc,
+                                            edge_split_child(eflags, 1));
+                        decode_partition_sb(r + half, c, subSize, sr, sc,
+                                            edge_split_child(eflags, 2));
+                        decode_partition_sb(r + half, c + half, subSize, sr, sc,
+                                            edge_split_child(eflags, 3));
+                    } else if (hasCols) {
+                        decode_partition_sb(r, c, subSize, sr, sc,
+                                            edge_split_child(eflags, 0));
+                        decode_partition_sb(r, c + half, subSize, sr, sc,
+                                            edge_split_child(eflags, 1));
+                    } else {
+                        decode_partition_sb(r, c, subSize, sr, sc,
+                                            edge_split_child(eflags, 0));
+                        decode_partition_sb(r + half, c, subSize, sr, sc,
+                                            edge_split_child(eflags, 2));
+                    }
+                }
                 break;
             case PARTITION_HORZ_A:
-                decode_block(r, c, splitSize);
-                decode_block(r, c + half, splitSize);
-                decode_block(r + half, c, subSize);
+                decode_block(r, c, splitSize, EF_ALL);
+                decode_block(r, c + half, splitSize, en.v1);
+                decode_block(r + half, c, subSize, en.h1);
                 break;
             case PARTITION_HORZ_B:
-                decode_block(r, c, subSize);
-                decode_block(r + half, c, splitSize);
-                decode_block(r + half, c + half, splitSize);
+                decode_block(r, c, subSize, en.h0);
+                decode_block(r + half, c, splitSize, en.v0);
+                decode_block(r + half, c + half, splitSize, 0);
                 break;
             case PARTITION_VERT_A:
-                decode_block(r, c, splitSize);
-                decode_block(r + half, c, splitSize);
-                decode_block(r, c + half, subSize);
+                decode_block(r, c, splitSize, EF_ALL);
+                decode_block(r + half, c, splitSize, en.h1);
+                decode_block(r, c + half, subSize, en.v1);
                 break;
             case PARTITION_VERT_B:
-                decode_block(r, c, subSize);
-                decode_block(r, c + half, splitSize);
-                decode_block(r + half, c + half, splitSize);
+                decode_block(r, c, subSize, en.v0);
+                decode_block(r, c + half, splitSize, en.h0);
+                decode_block(r + half, c + half, splitSize, 0);
                 break;
-            case PARTITION_HORZ_4:
+            case PARTITION_HORZ_4: {
+                int fl[4] = {en.h0, en.h4, EF_ALL_BL, en.h1};
                 for (int i = 0; i < 4; ++i)
                     if (r + quarter * i < mi_rows)
-                        decode_block(r + quarter * i, c, subSize);
+                        decode_block(r + quarter * i, c, subSize, fl[i]);
                 break;
-            default:
+            }
+            default: {
+                int fl[4] = {en.v0, en.v4, EF_ALL_TR, en.v1};
                 for (int i = 0; i < 4; ++i)
                     if (c + quarter * i < mi_cols)
-                        decode_block(r, c + quarter * i, subSize);
+                        decode_block(r, c + quarter * i, subSize, fl[i]);
                 break;
+            }
         }
     }
 
     // Run the partition tree and return the RGBA picture.
     bool run(std::vector<uint8_t>& rgba, std::string& error) {
-        decode_partition(0, 0, s.use_128 ? BLOCK_128X128 : BLOCK_64X64);
+        // Walk superblocks left-to-right, top-to-bottom (dav1d tile_sbrow).
+        {
+            int sb4 = s.use_128 ? 32 : 16;
+            for (int sr2 = 0; sr2 < mi_rows; sr2 += sb4)
+                for (int sc2 = 0; sc2 < mi_cols; sc2 += sb4)
+                    decode_partition_sb(sr2, sc2,
+                                        s.use_128 ? BLOCK_128X128
+                                                  : BLOCK_64X64,
+                                        sr2, sc2, EF_ALL_TR);
+        }
         if (failed || !msac.valid()) {
             error = "malformed AV1 tile data";
             return false;

@@ -1365,6 +1365,16 @@ void JsInterpreter::init_builtins() {
             if (!document->csp().empty()) {
                 context.csp = std::make_shared<ContentSecurityPolicy>(document->csp());
             }
+            // Whether this document is still one the window's tree holds is
+            // asked again by `fetch()` before its answer is handed over: a
+            // frame can leave the tree while a request is in flight, and the
+            // browser refuses that request's answer (Phase 1759).
+            context.document_still_active = [alive, realm, document]() -> bool {
+                if (!alive->load(std::memory_order_relaxed)) return false;
+                if (!realm) return false;
+                if (!dom::realm_of(*realm).alive) return false;
+                return !dom::document_is_detached_frame(*document);
+            };
         }
         return context;
     };

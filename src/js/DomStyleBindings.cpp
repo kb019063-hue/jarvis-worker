@@ -4535,20 +4535,62 @@ std::string position_far(const std::string& text) {
 //   calc(10% + 5px)        calc(10% + 5px) both terms stay, percentage first
 //   calc(0% + 0px)         0%              a zero of a percentage-typed calc()
 //   2em / 1rem / 1cm / 1in -32px / 16px / 37.7953px / 96px   a length is px
-//   1vw / 1ch / 1lh        1vw / 1ch / 1lh  units the engine cannot resolve
+//   1vw / 1vh              8px / 6px       a share of the 800 by 600 viewport
+//                                          (Phase 1769, finding 1769)
+//   1ch / 1ex / 1lh        1ch / 1ex / 1lh  a face's own metrics, not known here
 //
-// A unit the engine has no number for -- a viewport's, a font's own metrics --
-// keeps its text, as it does for every other computed length in the engine.
+// `CalcContext` knows a font size and a query container but no viewport, and
+// `length_px` knows `em`, `rem` and the absolute units; the viewport units are
+// a share of the document's own viewport (CSS Values 4 §5), so they are made
+// into px here, before either is asked. A unit the engine still has no number
+// for -- a face's own metrics -- keeps its text, as it does for every other
+// computed length in the engine.
 std::string position_resolved(const std::string& text, Realm& realm, const Element& from, const Block& block,
                               const litebird::CalcContext& context) {
     const std::string lower = ascii_lower(text);
+    // The px one unit of the viewport is worth. The dynamic (`d*`), small
+    // (`s*`) and large (`l*`) prefixes name the same viewport in this engine,
+    // which has one window and no dynamic toolbar: Chromium 158 at 800 by 600
+    // answers 8px for each of `1vw`, `1dvw`, `1svw` and `1lvw`. No document
+    // means no viewport to be a share of, so the unit keeps its text.
+    const auto viewport_unit_px = [&](const std::string& unit, double& px) -> bool {
+        const auto doc = from.owner_document();
+        if (!doc) return false;
+        const double width = doc->viewport_width();
+        const double height = doc->viewport_height();
+        if (unit == "vw" || unit == "svw" || unit == "lvw" || unit == "dvw") px = width / 100.0;
+        else if (unit == "vh" || unit == "svh" || unit == "lvh" || unit == "dvh") px = height / 100.0;
+        else if (unit == "vmin" || unit == "svmin" || unit == "lvmin" || unit == "dvmin")
+            px = std::min(width, height) / 100.0;
+        else if (unit == "vmax" || unit == "svmax" || unit == "lvmax" || unit == "dvmax")
+            px = std::max(width, height) / 100.0;
+        else return false;
+        return true;
+    };
     bool math = false;
     for (const char* fn : {"calc", "min", "max", "clamp", "abs", "sign"}) {
         if (is_function_value(lower, fn)) { math = true; break; }
     }
     if (math) {
+        // `calc_eval_text` is exactly this parse and eval. Keep the tree for a
+        // moment so a dimension in a viewport unit can be turned into its px
+        // before the evaluator sees it; a percentage stays a percentage, so a
+        // mixed `calc(5% + 1vw)` still computes `calc(5% + 8px)`.
+        litebird::CalcNode root;
+        if (!litebird::calc_parse(lower, root)) return text;
+        const auto replace = [&](auto& self, litebird::CalcNode& node) -> void {
+            if (node.kind == litebird::CalcNode::Dimension) {
+                double factor = 0.0;
+                if (viewport_unit_px(node.unit, factor)) {
+                    node.number *= factor;
+                    node.unit = "px";
+                }
+            }
+            for (auto& child : node.children) self(self, child);
+        };
+        replace(replace, root);
         litebird::CalcTriple triple;
-        if (!litebird::calc_eval_text(lower, context, triple) || !triple.dimension) return text;
+        if (!litebird::calc_eval(root, context, triple) || !triple.dimension) return text;
         const bool typed_percentage = lower.find('%') != std::string::npos;
         if (triple.percent == 0.0 && triple.px == 0.0) return typed_percentage ? "0%" : "0px";
         if (triple.px == 0.0) return format_number(triple.percent) + "%";
@@ -4557,7 +4599,10 @@ std::string position_resolved(const std::string& text, Realm& realm, const Eleme
                px_text(std::fabs(triple.px)) + ")";
     }
     if (!lower.empty() && lower.back() == '%') return text;
-    double px = 0;
+    std::size_t at = 0;
+    double number = 0.0, factor = 0.0, px = 0.0;
+    if (parse_css_number(lower, at, number) && viewport_unit_px(lower.substr(at), factor))
+        return px_text(number * factor);
     if (length_px(realm, from, lower, px, &block)) return px_text(px);
     return text;
 }
@@ -7185,6 +7230,12 @@ public:
     /// The layout keeps what each of the two boxes holds apart, and a used
     /// size is read for one of them (Phase 1249).
     bool generated_after{false};
+    /// The block of a named pseudo-element that is not a generated box --
+    /// `::first-line`, `::selection`, `::marker` and the rest of Phase 1763's
+    /// set. It inherits from its originating element exactly as a generated
+    /// box does (CSS Pseudo-Elements 4 §1.1), but no box is generated for it
+    /// and `content` keeps its initial value.
+    bool origin_inherited{false};
 
     void clear() {
         entries.clear();
@@ -7193,6 +7244,7 @@ public:
         orphan = false;
         generated = false;
         generated_after = false;
+        origin_inherited = false;
     }
 
     const Entry* find(const std::string& name) const {
@@ -9208,9 +9260,15 @@ std::vector<RawDeclaration> parse_declarations(const std::string& text, bool che
             // which is what jsdom 31.0.0 and Chromium 158.0.0 both do at the
             // attribute, at a `cssText` write and in a sheet alike
             // (CSS Variables 1 §3; finding N).
+            // A `<bad-url-token>` is no part of a value either: `url(var(--y))`
+            // leaves a stray closer behind when §4.3.7 consumes its remnants, so
+            // the declaration is none (§4.3.6, §5.4.1; #1656, where both
+            // references refuse it at the attribute, at a `cssText` write, in a
+            // sheet and through `setProperty` alike).
             if (valid_declaration_name(declaration.name) &&
                 (!declaration.value.empty() || is_custom_property(declaration.name)) &&
-                !unmatched && !variable_call_invalid(declaration.value)) {
+                !unmatched && !variable_call_invalid(declaration.value) &&
+                !css_holds_bad_url_token(declaration.value)) {
                 out.push_back(std::move(declaration));
             }
         }
@@ -9222,12 +9280,11 @@ std::vector<RawDeclaration> parse_declarations(const std::string& text, bool che
     // Whether `current` ends in the function name `url`, an ident of its own:
     // a comment inside that function's parentheses is the url token's text.
     int url_depth = 0;
-    const auto current_ends_with_url = [&current] {
-        const std::size_t size = current.size();
-        if (size < 3) return false;
-        if (ascii_lower(current.substr(size - 3)) != "url") return false;
-        return size == 3 || !css_is_ident_char(current[size - 4]);
-    };
+    // A `<bad-url-token>` opens no frame of its own and its remnant ends at the next
+    // `)`, which is then reconsumed as the closer of the frame the url stood in
+    // (§4.3.6, §4.3.7; #1656, measured at `--x: var(--nope, url(a(b)); margin-top: …`).)
+    bool url_bad = false;
+    const auto current_ends_with_url = [&current] { return css_ends_in_url_function(current); };
     for (std::size_t i = 0; i < text.size(); ++i) {
         const char c = text[i];
         if (quote) {
@@ -9253,6 +9310,7 @@ std::vector<RawDeclaration> parse_declarations(const std::string& text, bool che
                 if (c == '\r' && i + 1 < text.size() && text[i + 1] == '\n') ++i;
                 current.clear();
                 url_depth = 0;
+                url_bad = false;
                 quote = 0;   // the newline closed the string, as a bad string
                 unmatched = false;
                 stray_brace = false;
@@ -9332,16 +9390,26 @@ std::vector<RawDeclaration> parse_declarations(const std::string& text, bool che
             // Inside an unquoted url( token a `(` is text, not a nest: the
             // first `)` closes the token, braces and brackets inside it
             // included (`--x: url(a(b); width: 40px` keeps its width in
-            // Chromium 158, Phase 1721).
-            if (url_depth == 0) {
+            // Chromium 158, Phase 1721). It is also the first character
+            // §4.3.6 gives a bad url token, which is why this scan marks the
+            // value with it and closes the outer frame at the remnant (1752).
+            if (url_depth > 0) {
+                url_bad = true;   // the address holds a `(`: the token is bad, no frame
+            } else {
                 open.push_back('(');
                 if (current_ends_with_url()) ++url_depth;
             }
             current += c;
         } else if (c == ')') {
+            const bool closes_url = url_depth > 0;
             if (!open.empty() && open.back() == '(') open.pop_back();
             else if (shield) unmatched = true;
-            if (url_depth > 0) --url_depth;
+            if (closes_url) --url_depth;
+            if (closes_url && url_bad) {
+                url_bad = false;
+                if (!open.empty() && open.back() == '(') open.pop_back();
+                else if (shield) unmatched = true;
+            }
             current += c;
         } else if (shield && c == '[' && url_depth == 0) {
             open.push_back('[');
@@ -9369,6 +9437,7 @@ std::vector<RawDeclaration> parse_declarations(const std::string& text, bool che
                 // goes on after the brace and the list keeps its rest.
                 current.clear();
                 url_depth = 0;
+                url_bad = false;
                 unmatched = false;
                 stray_brace = false;
                 segment_start = i + 1;
@@ -9376,6 +9445,7 @@ std::vector<RawDeclaration> parse_declarations(const std::string& text, bool che
                 // The declaration's own closer, without it.
                 finish(false, i);
                 url_depth = 0;
+                url_bad = false;
                 segment_start = i + 1;
             } else {
                 // Inside an open function or bracket block: a stray token,
@@ -9386,7 +9456,7 @@ std::vector<RawDeclaration> parse_declarations(const std::string& text, bool che
             }
         } else if (c == ';' && open.empty()) {
             finish(false, i);
-            url_depth = 0;
+            url_depth = 0;            url_bad = false;
             segment_start = i + 1;
         } else {
             current += c;
@@ -10340,13 +10410,12 @@ void parse_rules(const std::string& css, std::size_t& at, std::vector<SheetRuleP
         char quote = 0;
         // An unquoted `url(`'s text is one token: a comment inside it is the
         // token's own text, not whitespace (`url(a/*q*/b)` is the url
-        // `a/*q*/b`, Chromium 158), so it is kept as written.
+        // `a/*q*/b`, Chromium 158), so it is kept as written. A `(` inside it makes
+        // the token bad and opens no frame, and the `)` that ends the remnant closes
+        // the frame the url stood in as well (§4.3.6, §4.3.7; #1656).
         int url_depth = 0;
-        const auto body_ends_with_url = [&body] {
-            if (body.size() < 3) return false;
-            if (ascii_lower(body.substr(body.size() - 3)) != "url") return false;
-            return body.size() == 3 || !css_is_ident_char(body[body.size() - 4]);
-        };
+        bool url_bad = false;
+        const auto body_ends_with_url = [&body] { return css_ends_in_url_function(body); };
         while (at < css.size()) {
             const char c = css[at++];
             if (quote) {
@@ -10377,7 +10446,12 @@ void parse_rules(const std::string& css, std::size_t& at, std::vector<SheetRuleP
                 if (url_depth == 0) open.push_back('{');
                 body += c;
             } else if (c == '(') {
-                if (url_depth == 0) {
+                // The `(` of §4.3.6 inside an unquoted url is the first
+                // character of a bad url token and opens no frame of the
+                // value's own, which is how Phase 1721 reads it too.
+                if (url_depth > 0) {
+                    url_bad = true;
+                } else {
                     open.push_back('(');
                     if (body_ends_with_url()) ++url_depth;
                 }
@@ -10386,8 +10460,13 @@ void parse_rules(const std::string& css, std::size_t& at, std::vector<SheetRuleP
                 if (url_depth == 0) open.push_back('[');
                 body += c;
             } else if (c == ')') {
+                const bool closes_url = url_depth > 0;
                 if (!open.empty() && open.back() == '(') open.pop_back();
-                if (url_depth > 0) --url_depth;
+                if (closes_url) --url_depth;
+                if (closes_url && url_bad) {
+                    url_bad = false;
+                    if (!open.empty() && open.back() == '(') open.pop_back();
+                }
                 body += c;
             } else if (c == ']') {
                 if (!open.empty() && open.back() == '[') open.pop_back();
@@ -11995,9 +12074,46 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
 
     block.generated = pseudo_element == "before" || pseudo_element == "after";
     block.generated_after = pseudo_element == "after";
-    // A generated box has its originating element to inherit from; every
-    // other pseudo-element the reader computes (`::backdrop`) has nothing.
-    block.orphan = !pseudo_element.empty() && !block.generated;
+    // A generated box has its originating element to inherit from; so has a
+    // named pseudo-element of Phase 1763's set (CSS Pseudo-Elements 4 §1.1).
+    // `::backdrop` alone has nothing.
+    static const char* const kOriginInherited[] = {
+        "first-line", "first-letter", "selection", "marker", "placeholder",
+        "target-text", "column", "details-content", "file-selector-button", "grammar-error",
+        "spelling-error", "cue", "view-transition",
+    };
+    const bool named_pseudo = !pseudo_element.empty() &&
+        (std::find(std::begin(kOriginInherited), std::end(kOriginInherited), pseudo_element) !=
+             std::end(kOriginInherited) ||
+         pseudo_element.rfind("highlight(", 0) == 0);
+    block.origin_inherited = named_pseudo;
+    block.orphan = !pseudo_element.empty() && !block.generated && !named_pseudo;
+    // The three pseudo-elements whose author rules the browser applies only
+    // on the element kinds they belong to: `::placeholder` on the
+    // placeholder-capable controls (HTML: `input` of a text-entry type, and
+    // `textarea`), `::details-content` on a `details`, and
+    // `::file-selector-button` on an `input[type=file]` (Chromium 158,
+    // probed: on a `<p>` the same rules read nothing and the pseudo answers
+    // its user-agent style).
+    const bool pseudo_rule_applies = !named_pseudo ||
+        (pseudo_element != "placeholder" && pseudo_element != "details-content" &&
+         pseudo_element != "file-selector-button") ||
+        [&]() -> bool {
+            if (pseudo_element == "details-content") return element.tag_name() == "details";
+            if (pseudo_element == "file-selector-button")
+                return element.tag_name() == "input" && element.attribute("type") &&
+                       ascii_lower(*element.attribute("type")) == "file";
+            // `::placeholder`: a `textarea`, or an `input` whose type is one
+            // the placeholder attribute shows on (the default `text`
+            // included).
+            if (element.tag_name() == "textarea") return true;
+            if (element.tag_name() != "input") return false;
+            std::string type;
+            if (const std::string* t = element.attribute("type")) type = ascii_lower(*t);
+            static const char* const kTextEntry[] = {"text", "search", "url", "tel", "email", "password"};
+            if (type.empty()) return true;
+            return std::find(std::begin(kTextEntry), std::end(kTextEntry), type) != std::end(kTextEntry);
+        }();
     float viewport_width = 1024.0f;
     float viewport_height = 768.0f;
     float device_width = 1024.0f;
@@ -12027,6 +12143,25 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
                 {"background-color", "rgba(0, 0, 0, 0.1)", false},
             };
             for (const auto& declaration : ua) matched.push_back({-1, 0, &declaration});
+        } else if (named_pseudo) {
+            // The user-agent pseudo-element's own box, what the references
+            // answer for the named set (Chromium 158, probed -- Phase 1763):
+            // `::marker` and `::file-selector-button` are inline-blocks,
+            // `::cue` and `::view-transition` blocks, the rest inline; the
+            // three host-bound ones take their own box only where the host
+            // is one they apply to and read `inline` elsewhere, which is
+            // also the word for the names that are never host-bound.
+            static const std::vector<RawDeclaration> ua_inline = {{"display", "inline", false}};
+            static const std::vector<RawDeclaration> ua_block = {{"display", "block", false}};
+            static const std::vector<RawDeclaration> ua_inline_block = {{"display", "inline-block", false}};
+            const std::vector<RawDeclaration>* ua = &ua_inline;
+            if (pseudo_element == "marker") ua = &ua_inline_block;
+            else if (pseudo_element == "file-selector-button")
+                ua = pseudo_rule_applies ? &ua_inline_block : &ua_inline;
+            else if (pseudo_element == "cue" || pseudo_element == "view-transition") ua = &ua_block;
+            else if (pseudo_element == "placeholder") ua = pseudo_rule_applies ? &ua_block : &ua_inline;
+            else if (pseudo_element == "details-content") ua = pseudo_rule_applies ? &ua_block : &ua_inline;
+            for (const auto& declaration : *ua) matched.push_back({-1, 0, &declaration});
         }
     } else if (element.has_attribute("hidden") && !element.is_foreign()) {
         block.set("display", "none", false);
@@ -12119,7 +12254,18 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
             return;
         }
         // A pseudo-element's cascade takes only the selectors whose subject
-        // names it, and matches the originating element by the rest.
+        // names it, and matches the originating element by the rest. A
+        // host-bound pseudo-element's rules are no declarations on a host
+        // they do not belong to: `#p::placeholder` styles no `<p>` (Chromium
+        // 158, Phase 1763).
+        if (!pseudo_element.empty() && !pseudo_rule_applies &&
+            (pseudo_element == "placeholder" || pseudo_element == "details-content" ||
+             pseudo_element == "file-selector-button")) {
+            for (const auto& nested : rule.nested) {
+                if (nested) self(self, *nested, layer, css_layer);
+            }
+            return;
+        }
         const long specificity = pseudo_element.empty()
                                      ? rule.selector.matching_specificity(element, nullptr, tree_host, true)
                                      : rule.selector.matching_specificity_for_pseudo(element, pseudo_element,
@@ -13249,9 +13395,10 @@ double font_size_px(Realm& realm, const Element& element, const Block* own = nul
         return false;
     };
     bool done = false;
-    if (own && own->generated) {
+    if (own && (own->generated || own->origin_inherited)) {
         // A generated box's own declaration comes first, against its
-        // originating element's size (CSS Pseudo-Elements 4 §4.1).
+        // originating element's size (CSS Pseudo-Elements 4 §4.1); a named
+        // pseudo-element inherits the same way (Phase 1763).
         done = link(*own, element);
     }
     // Each ancestor is computed against its own tree root: the walk crosses
@@ -13343,9 +13490,10 @@ double font_weight_of(Realm& realm, const Element& element, const Block* own = n
         return false;
     };
     bool done = false;
-    if (own && own->generated) {
+    if (own && (own->generated || own->origin_inherited)) {
         // A generated box's own declaration comes first; its parent is its
-        // originating element, which the walk below starts at.
+        // originating element, which the walk below starts at. A named
+        // pseudo-element inherits the same way (Phase 1763).
         done = step(*own, element);
     }
     const Node* walked_root = nullptr;
@@ -15498,9 +15646,10 @@ std::string resolved(Realm& realm, const Element& subject, const Element& from, 
         CssColor cc;
         if (lower.find("currentcolor") != std::string::npos) {
             std::string cc_str = "rgb(0, 0, 0)";
-            if (name == "color" && block.generated) {
+            if (name == "color" && (block.generated || block.origin_inherited)) {
                 // A generated box's parent is its originating element, which
-                // is asked for its own block.
+                // is asked for its own block; a named pseudo-element
+                // inherits the same way (Phase 1763).
                 Block own_block;
                 compute_block(realm, from, own_block, tree_root_of(from));
                 cc_str = computed_value(realm, from, own_block, "color", depth + 1);
@@ -16249,7 +16398,8 @@ std::string computed_longhand(Realm& realm, const Element& element, const Block&
         // node is the shadow root the step crossed.
         const Node* walked_root = nullptr;
         const Element* walked_host = tree_host_of(element);
-        for (const Element* at = block.generated ? &element : parent_element_of(element, next); at;
+        for (const Element* at = (block.generated || block.origin_inherited) ? &element
+                                                                            : parent_element_of(element, next); at;
              at = parent_element_of(*at, next)) {
             keep = next;
             if (!walked_root || (keep && dynamic_cast<const ShadowRoot*>(keep.get()))) {
@@ -18594,7 +18744,8 @@ struct StyleState : JsExotic {
         // length, nothing to read back — and the block keeps what it held before
         // the write (CSSOM §5.2, CSS Syntax 3 §5.3.5, CSS Variables 1 §3;
         // finding N).
-        if (script_value_refused(text) || variable_call_invalid(text)) return;
+        if (script_value_refused(text) || variable_call_invalid(text) ||
+            css_holds_bad_url_token(text)) return;  // §4.3.6's bad url token, #1656
         const std::string before = block.text(true);
         // The text is not the whole store: a `mask-image` written over a
         // two-layer `mask` gives the same text back (`mask: none, none`) and a

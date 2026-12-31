@@ -1,5 +1,6 @@
 #include "litebird/js/Storage.hpp"
 #include "litebird/js/JsBuiltins.hpp"
+#include "litebird/kernel/Kernel.hpp"
 #include "litebird/net/UrlParser.hpp"
 
 #include <algorithm>
@@ -7,7 +8,6 @@
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
-#include <fstream>
 #include <sstream>
 #include <string_view>
 
@@ -77,20 +77,25 @@ size_t Storage::length() const {
 
 void Storage::save_to_disk() {
     if (m_persist_path.empty()) return;
-    std::ofstream out(m_persist_path);
-    if (!out.is_open()) return;
-
+    std::string data;
     for (const auto& [k, v] : m_data) {
-        out << k << "=" << v << "\n";
+        data += k;
+        data += "=";
+        data += v;
+        data += "\n";
     }
+    // The one ask of the filesystem Storage makes, through the seam a broker
+    // will check and a sandbox will deny (task 1368, step 2).
+    kernel().write_whole_file(m_persist_path, data);
 }
 
 void Storage::load_from_disk() {
     if (m_persist_path.empty()) return;
-    std::ifstream in(m_persist_path);
-    if (!in.is_open()) return;
+    std::string data;
+    if (!kernel().read_whole_file(m_persist_path, data)) return;
 
     m_data.clear();
+    std::istringstream in(data);
     std::string line;
     while (std::getline(in, line)) {
         if (line.empty()) continue;

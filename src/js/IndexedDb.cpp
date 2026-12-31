@@ -357,6 +357,140 @@ struct IndexState : JsExotic {
     void trace(Heap& heap) override { heap.mark_value(store_object); }
 };
 
+/// One record a cursor can be put in front of: the key the cursor is ordered
+/// by (the index's key, or the record's own), the record's primary key, and its
+/// value.
+struct CursorHit {
+    JsValue key;
+    JsValue primary;
+    JsValue value;
+};
+
+/// A cursor is a position: the query it walks, the direction, and the key and
+/// primary key it last answered with. It holds no copy of the records — every
+/// step reads the store again — which is why `continue` sees a write the same
+/// transaction made between steps.
+struct CursorState : JsExotic {
+    std::shared_ptr<TransactionState> tx;
+    std::string store;
+    std::string index;                 // empty: the store's own keys
+    bool keys_only{false};             // `openKeyCursor`
+    std::string direction{"next"};
+    bool has_range{false};
+    RangeState range;
+    bool positioned{false};
+    bool exhausted{false};             // the last step answered `null`
+    bool key_only{false};              // `continue(key)`: no primary key yet
+    JsValue key;
+    JsValue primary_key;
+    JsValue source;                    // the store or index object it came from
+    JsValue request;                   // the request it answers through
+    JsValue object;                    // the cursor itself
+    void trace(Heap& heap) override {
+        heap.mark_value(key);
+        heap.mark_value(primary_key);
+        heap.mark_value(source);
+        heap.mark_value(request);
+        heap.mark_value(object);
+    }
+};
+
+template <typename T>
+std::shared_ptr<T> idb_state_of(const JsValue& value);
+[[noreturn]] void refuse_now(const char* name, const std::string& message);
+
+bool forward_direction(const std::string& direction) {
+    return direction == "next" || direction == "nextunique";
+}
+
+bool unique_direction(const std::string& direction) {
+    return direction == "nextunique" || direction == "prevunique";
+}
+
+/// Which way a direction says to walk. A direction the standard does not name
+/// is a TypeError where it is asked for, so this is only reached with one of the
+/// four; the store's own order — by primary key — is `next`.
+std::string direction_argument(const JsValue& value) {
+    if (!value.is_object() && value.type != JsType::String) return "next";
+    const std::string direction = value.type == JsType::String ? js_to_string(value) : std::string("next");
+    if (direction.empty() || direction == "next") return "next";
+    if (direction == "nextunique" || direction == "prev" || direction == "prevunique") return direction;
+    refuse_now("TypeError", "Failed to execute 'openCursor': The provided value '" + direction +
+                                "' is not a valid enum value of type IDBCursorDirection.");
+}
+
+/// Every record the cursor may answer with, in the cursor's own order: by its
+/// key and then by primary key, reversed for `prev`, one record for each key
+/// where the direction says unique.
+void cursor_hits(StoreData* store, const IndexData* index, const CursorState& cursor,
+                 std::vector<CursorHit>& hits) {
+    hits.clear();
+    for (const StoredRecord& record : store->records) {
+        if (index) {
+            std::vector<JsValue> keys;
+            index_keys_of(*index, value_of_packet(record.value), keys);
+            for (const JsValue& key : keys) {
+                if (cursor.has_range && !in_range(key, cursor.range)) continue;
+                hits.push_back(CursorHit{key, value_of_packet(record.key), value_of_packet(record.value)});
+            }
+        } else {
+            const JsValue key = value_of_packet(record.key);
+            if (cursor.has_range && !in_range(key, cursor.range)) continue;
+            hits.push_back(CursorHit{key, key, value_of_packet(record.value)});
+        }
+    }
+    // The records are kept in primary-key order, so a stable sort on the key
+    // leaves equal keys in that order; reversing then gives descending key and,
+    // within a key, descending primary key, which is what `prev` asks for.
+    std::stable_sort(hits.begin(), hits.end(),
+                     [](const CursorHit& left, const CursorHit& right) { return compare_keys(left.key, right.key) < 0; });
+    if (!forward_direction(cursor.direction)) std::reverse(hits.begin(), hits.end());
+    if (unique_direction(cursor.direction)) {
+        std::vector<CursorHit> kept;
+        for (CursorHit& hit : hits) {
+            if (!kept.empty() && compare_keys(kept.back().key, hit.key) == 0) continue;
+            kept.push_back(std::move(hit));
+        }
+        hits.swap(kept);
+    }
+}
+
+/// A query that is a key is the range of that key alone.
+void only_range(const JsValue& key, RangeState& out) {
+    out = RangeState{};
+    out.has_lower = out.has_upper = true;
+    out.lower_open = out.upper_open = false;
+    clone_of(key, out.lower);
+    out.upper = out.lower;
+}
+
+/// Reads the query a cursor was given: nothing, a range, or a key.
+void cursor_query(Args& args, bool& has_range, RangeState& range) {
+    has_range = false;
+    range = RangeState{};
+    if (args.empty() || absent(args[0])) return;
+    if (auto found = idb_state_of<RangeState>(args[0])) {
+        has_range = true;
+        range = *found;
+        return;
+    }
+    if (!is_key(args[0])) refuse_now("DataError", "The parameter is not a valid key.");
+    has_range = true;
+    only_range(args[0], range);
+}
+
+/// Whether a hit is past where the cursor stands, in its own direction.
+bool hit_after_position(const CursorHit& hit, const CursorState& cursor) {
+    if (!cursor.positioned) return true;
+    const int by_key = compare_keys(hit.key, cursor.key);
+    // A position that is a key alone — `continue(key)` — accepts any record
+    // with that key, so only the keys strictly before it are skipped.
+    if (cursor.key_only) return forward_direction(cursor.direction) ? by_key >= 0 : by_key <= 0;
+    const int by_primary = compare_keys(hit.primary, cursor.primary_key);
+    if (forward_direction(cursor.direction)) return by_key > 0 || (by_key == 0 && by_primary > 0);
+    return by_key < 0 || (by_key == 0 && by_primary < 0);
+}
+
 struct RequestState : JsExotic {
     std::shared_ptr<TransactionState> tx;
     JsValue object;
@@ -371,6 +505,8 @@ struct Prototypes {
     JsObject* open_request{nullptr};
     JsObject* range{nullptr};
     JsObject* index{nullptr};
+    JsObject* cursor{nullptr};
+    JsObject* cursor_with_value{nullptr};
 };
 
 template <typename T>
@@ -541,6 +677,15 @@ bool may_be_used(const std::shared_ptr<TransactionState>& tx) {
     if (!tx || tx->finished) return false;
     const uint64_t now = EventLoop::default_loop().current_task();
     return now == tx->creation_task || now == tx->active_task;
+}
+
+/// A write in a transaction that cannot write. The mode is the whole of it:
+/// `readonly` reads and nothing else, `readwrite` does both, and the version
+/// change transaction makes and drops stores and indexes.
+void refuse_readonly(const std::shared_ptr<TransactionState>& tx, const char* method, const char* interface) {
+    if (!tx || tx->mode != "readonly") return;
+    refuse_now("ReadOnlyError", std::string("Failed to execute '") + method + "' on '" + interface +
+                                    "': The transaction is read-only.");
 }
 
 /// Every transaction that has not finished, per database. Only the ordering of
@@ -728,6 +873,63 @@ JsValue make_index_object(const std::shared_ptr<TransactionState>& tx, const std
     return make_instance(protos.index, state);
 }
 
+JsValue make_cursor_object(const std::shared_ptr<TransactionState>& tx, const std::shared_ptr<CursorState>& state,
+                           const Prototypes& protos) {
+    JsValue cursor = make_instance(state->keys_only ? protos.cursor : protos.cursor_with_value, state);
+    state->object = cursor;
+    (void)tx;
+    return cursor;
+}
+
+/// One step of a cursor: the next hit in its direction, or `null` when there is
+/// none left. `steps` is 1 for an open and a `continue`, and what `advance` was
+/// asked for.
+void step_cursor(const std::shared_ptr<CursorState>& cursor, const JsValue& request, int steps) {
+    if (!cursor || !cursor->tx || cursor->tx->finished) return;
+    JsValue answering = JsValue::make_null();
+    {
+        std::lock_guard<std::recursive_mutex> guard(registry_mutex());
+        auto found = registry().find(cursor->tx->db->key);
+        StoreData* store = found == registry().end() ? nullptr : find_store(found->second, cursor->store);
+        if (!store) {
+            refuse(request, "InvalidStateError", "The object store is not in the transaction's scope.");
+            settle(cursor->tx);
+            return;
+        }
+        const IndexData* index = nullptr;
+        if (!cursor->index.empty()) {
+            for (const IndexData& candidate : store->indexes) {
+                if (candidate.name == cursor->index) index = &candidate;
+            }
+            if (!index) {
+                refuse(request, "InvalidStateError", "The index is not in the transaction's scope.");
+                settle(cursor->tx);
+                return;
+            }
+        }
+        std::vector<CursorHit> hits;
+        cursor_hits(store, index, *cursor, hits);
+        std::vector<const CursorHit*> walked;
+        for (const CursorHit& hit : hits) {
+            if (hit_after_position(hit, *cursor)) walked.push_back(&hit);
+        }
+        const CursorHit* chosen =
+            static_cast<int>(walked.size()) >= steps ? walked[static_cast<size_t>(steps) - 1] : nullptr;
+        if (chosen) {
+            cursor->key = chosen->key;
+            cursor->primary_key = chosen->primary;
+            cursor->positioned = true;
+            cursor->key_only = false;
+            cursor->exhausted = false;
+            answering = cursor->object;
+        } else {
+            cursor->exhausted = true;
+        }
+    }
+    answer(request, answering);
+    settle(cursor->tx);
+}
+
 JsValue make_store_object(const std::shared_ptr<TransactionState>& tx, const std::string& name,
                           const Prototypes& protos) {
     auto state = std::make_shared<StoreState>();
@@ -765,6 +967,8 @@ IndexedDbGlobals make_indexed_db_globals(const std::string& origin_key) {
     JsValue open_request_proto = JsValue::make_object();
     JsValue version_change_event_proto = JsValue::make_object();
     JsValue index_proto = JsValue::make_object();
+    JsValue cursor_proto = JsValue::make_object();
+    JsValue cursor_with_value_proto = JsValue::make_object();
     set_tag(factory_proto, "IDBFactory");
     set_tag(database_proto, "IDBDatabase");
     set_tag(transaction_proto, "IDBTransaction");
@@ -773,6 +977,8 @@ IndexedDbGlobals make_indexed_db_globals(const std::string& origin_key) {
     set_tag(open_request_proto, "IDBOpenDBRequest");
     set_tag(version_change_event_proto, "IDBVersionChangeEvent");
     set_tag(index_proto, "IDBIndex");
+    set_tag(cursor_proto, "IDBCursor");
+    set_tag(cursor_with_value_proto, "IDBCursorWithValue");
 
     auto protos = std::make_shared<Prototypes>();
     protos->database = database_proto.object_val.get();
@@ -835,6 +1041,7 @@ IndexedDbGlobals make_indexed_db_globals(const std::string& origin_key) {
             if (!may_be_used(tx)) {
                 refuse_now("TransactionInactiveError", "The transaction is not active: this is not the task that made it.");
             }
+            refuse_readonly(tx, only_add ? "add" : "put", "IDBObjectStore");
             if (args.empty()) refuse_now("TypeError", "Failed to execute 'put' on 'IDBObjectStore': 1 argument required, but only 0 present.");
 
             StoreData* store = nullptr;
@@ -976,6 +1183,7 @@ IndexedDbGlobals make_indexed_db_globals(const std::string& origin_key) {
             if (!found_range && what != 2 && !has_key) {
                 refuse_now("DataError", "The parameter is not a valid key.");
             }
+            if (what == 1) refuse_readonly(tx, "delete", "IDBObjectStore");
             JsStructuredClone key_clone;
             if (has_key) clone_of(args[0], key_clone);
             const bool ranged = found_range != nullptr;
@@ -1039,6 +1247,7 @@ IndexedDbGlobals make_indexed_db_globals(const std::string& origin_key) {
             if (!may_be_used(tx)) {
                 refuse_now("TransactionInactiveError", "The transaction is not active: this is not the task that made it.");
             }
+            refuse_readonly(tx, "clear", "IDBObjectStore");
             const std::string name = state->name;
             snapshot_store(tx, name);
             JsValue request = make_request(tx, protos->request);
@@ -1247,6 +1456,46 @@ IndexedDbGlobals make_indexed_db_globals(const std::string& origin_key) {
 
         js_define_method(proto, "getAll", 2, [bulk](Args args) { return bulk(args, false); });
         js_define_method(proto, "getAllKeys", 2, [bulk](Args args) { return bulk(args, true); });
+
+        /// `openCursor` and `openKeyCursor`: a request that answers with the
+        /// first record in the query (or `null`), and then again on every
+        /// `continue` — the same request, answered again, which is what a cursor
+        /// is in the standard.
+        auto open_cursor = [protos](Args args, bool keys_only) -> JsValue {
+            const JsValue self = JsValue::current_this();
+            auto state = idb_state_of<StoreState>(self);
+            if (!state || !state->tx) refuse_now("TransactionInactiveError", "The transaction is not active.");
+            auto tx = state->tx;
+            if (!may_be_used(tx)) {
+                refuse_now("TransactionInactiveError", "The transaction is not active: this is not the task that made it.");
+            }
+            bool has_range = false;
+            RangeState range;
+            cursor_query(args, has_range, range);
+            auto cursor = std::make_shared<CursorState>();
+            cursor->tx = tx;
+            cursor->store = state->name;
+            cursor->keys_only = keys_only;
+            cursor->source = self;
+            cursor->has_range = has_range;
+            cursor->range = range;
+            if (args.size() > 1 && !absent(args[1])) cursor->direction = direction_argument(args[1]);
+            JsValue object = make_cursor_object(tx, cursor, *protos);
+            cursor->object = object;
+            JsValue request = make_request(tx, protos->request);
+            request.set_property("source", self);
+            request.set_property("transaction", tx->object);
+            cursor->request = request;
+            queue_or_hold(tx, [cursor, request]() {
+                if (cursor->tx->finished) return;
+                cursor->tx->active_task = EventLoop::default_loop().current_task();
+                step_cursor(cursor, request, 1);
+            }, request);
+            return request;
+        };
+
+        js_define_method(proto, "openCursor", 2, [open_cursor](Args args) { return open_cursor(args, false); });
+        js_define_method(proto, "openKeyCursor", 2, [open_cursor](Args args) { return open_cursor(args, true); });
     }
 
     // ------------------------------------------------------- IDBIndex
@@ -1405,6 +1654,236 @@ IndexedDbGlobals make_indexed_db_globals(const std::string& origin_key) {
         js_define_method(proto, "count", 1, [ask](Args args) { return ask(args, 2); });
         js_define_method(proto, "getAll", 2, [ask](Args args) { return ask(args, 3); });
         js_define_method(proto, "getAllKeys", 2, [ask](Args args) { return ask(args, 4); });
+
+        /// The same two over this index: a cursor ordered by the index's key,
+        /// answering the record behind each one.
+        auto open_cursor = [protos](Args args, bool keys_only) -> JsValue {
+            const JsValue self = JsValue::current_this();
+            auto state = idb_state_of<IndexState>(self);
+            if (!state || !state->tx) refuse_now("TransactionInactiveError", "The transaction is not active.");
+            auto tx = state->tx;
+            if (!may_be_used(tx)) {
+                refuse_now("TransactionInactiveError", "The transaction is not active: this is not the task that made it.");
+            }
+            bool has_range = false;
+            RangeState range;
+            cursor_query(args, has_range, range);
+            auto cursor = std::make_shared<CursorState>();
+            cursor->tx = tx;
+            cursor->store = state->store;
+            cursor->index = state->name;
+            cursor->keys_only = keys_only;
+            cursor->source = self;
+            cursor->has_range = has_range;
+            cursor->range = range;
+            if (args.size() > 1 && !absent(args[1])) cursor->direction = direction_argument(args[1]);
+            JsValue object = make_cursor_object(tx, cursor, *protos);
+            cursor->object = object;
+            JsValue request = make_request(tx, protos->request);
+            request.set_property("source", self);
+            request.set_property("transaction", tx->object);
+            cursor->request = request;
+            queue_or_hold(tx, [cursor, request]() {
+                if (cursor->tx->finished) return;
+                cursor->tx->active_task = EventLoop::default_loop().current_task();
+                step_cursor(cursor, request, 1);
+            }, request);
+            return request;
+        };
+
+        js_define_method(proto, "openCursor", 2, [open_cursor](Args args) { return open_cursor(args, false); });
+        js_define_method(proto, "openKeyCursor", 2, [open_cursor](Args args) { return open_cursor(args, true); });
+    }
+
+    // -------------------------------------------------------- IDBCursor
+
+    if (cursor_proto.object_val) {
+        JsObject* proto = cursor_proto.object_val.get();
+        auto cursor_of = [](Args) -> std::shared_ptr<CursorState> {
+            auto state = idb_state_of<CursorState>(JsValue::current_this());
+            if (!state || !state->tx) refuse_now("TransactionInactiveError", "The transaction is not active.");
+            return state;
+        };
+        js_define_getter(proto, "source", [](Args) {
+            auto state = idb_state_of<CursorState>(JsValue::current_this());
+            return state ? state->source : JsValue::make_undefined();
+        });
+        js_define_getter(proto, "direction", [](Args) {
+            auto state = idb_state_of<CursorState>(JsValue::current_this());
+            return JsValue::make_string(state ? state->direction : std::string("next"));
+        });
+        js_define_getter(proto, "key", [](Args) {
+            auto state = idb_state_of<CursorState>(JsValue::current_this());
+            return state && state->positioned ? state->key : JsValue::make_undefined();
+        });
+        js_define_getter(proto, "primaryKey", [](Args) {
+            auto state = idb_state_of<CursorState>(JsValue::current_this());
+            return state && state->positioned ? state->primary_key : JsValue::make_undefined();
+        });
+        js_define_getter(proto, "request", [](Args) {
+            auto state = idb_state_of<CursorState>(JsValue::current_this());
+            return state ? state->request : JsValue::make_undefined();
+        });
+
+        /// `continue`, `advance` and `continuePrimaryKey` move the cursor: the
+        /// same request answers again from a task of the transaction.
+        auto move = [cursor_of](Args args, int what) -> JsValue {
+            auto cursor = cursor_of(args);
+            if (!may_be_used(cursor->tx)) {
+                refuse_now("TransactionInactiveError", "The transaction is not active: this is not the task that made it.");
+            }
+            if (!cursor->positioned || cursor->exhausted) {
+                refuse_now("InvalidStateError", "The cursor is not positioned on a record.");
+            }
+            int steps = 1;
+            if (what == 1) {
+                if (args.empty() || absent(args[0])) {
+                    refuse_now("TypeError", "Failed to execute 'advance' on 'IDBCursor': 1 argument required, but only 0 present.");
+                }
+                steps = static_cast<int>(js_to_number(args[0]));
+                if (steps <= 0) {
+                    refuse_now("TypeError", "Failed to execute 'advance' on 'IDBCursor': The count argument must be greater than 0.");
+                }
+            } else if (what == 0 && args.size() > 0 && !absent(args[0])) {
+                if (!is_key(args[0])) refuse_now("DataError", "The parameter is not a valid key.");
+                const int by_key = compare_keys(args[0], cursor->key);
+                const bool past = forward_direction(cursor->direction) ? by_key > 0 : by_key < 0;
+                if (!past) {
+                    refuse_now("DataError", "Failed to execute 'continue' on 'IDBCursor': The parameter is not greater than the cursor's key.");
+                }
+                cursor->key = args[0];
+                cursor->key_only = true;
+            } else if (what == 2) {
+                if (args.size() < 2 || !is_key(args[0]) || !is_key(args[1])) {
+                    refuse_now("DataError", "The parameter is not a valid key.");
+                }
+                const int by_key = compare_keys(args[0], cursor->key);
+                const bool past = forward_direction(cursor->direction)
+                                      ? by_key > 0 || (by_key == 0 && compare_keys(args[1], cursor->primary_key) > 0)
+                                      : by_key < 0 || (by_key == 0 && compare_keys(args[1], cursor->primary_key) < 0);
+                if (!past) {
+                    refuse_now("DataError", "Failed to execute 'continuePrimaryKey' on 'IDBCursor': The parameters do not come after the cursor.");
+                }
+                cursor->key = args[0];
+                cursor->primary_key = args[1];
+                cursor->key_only = false;
+            }
+            cursor->exhausted = false;
+            queue_or_hold(cursor->tx, [cursor, steps]() {
+                if (cursor->tx->finished) return;
+                cursor->tx->active_task = EventLoop::default_loop().current_task();
+                step_cursor(cursor, cursor->request, steps);
+            }, cursor->object);
+            return JsValue::make_undefined();
+        };
+
+        js_define_method(proto, "continue", 1, [move](Args args) { return move(args, 0); });
+        js_define_method(proto, "advance", 1, [move](Args args) { return move(args, 1); });
+        js_define_method(proto, "continuePrimaryKey", 2, [move](Args args) { return move(args, 2); });
+
+        /// `update` writes a value over the record the cursor is on, and
+        /// `delete` removes it — both as requests of their own, in the
+        /// cursor's transaction, keeping the cursor where it is.
+        auto touch = [protos, cursor_of](Args args, bool removing) -> JsValue {
+            auto cursor = cursor_of(args);
+            if (!may_be_used(cursor->tx)) {
+                refuse_now("TransactionInactiveError", "The transaction is not active: this is not the task that made it.");
+            }
+            if (!cursor->positioned || cursor->exhausted) {
+                refuse_now("InvalidStateError", "The cursor is not positioned on a record.");
+            }
+            refuse_readonly(cursor->tx, removing ? "delete" : "update", "IDBCursor");
+            if (cursor->keys_only) {
+                refuse_now("InvalidStateError",
+                           "The cursor is a key cursor: it has no value to update or delete.");
+            }
+            if (!removing && args.empty()) {
+                refuse_now("TypeError", "Failed to execute 'update' on 'IDBCursor': 1 argument required, but only 0 present.");
+            }
+            JsStructuredClone value_clone;
+            if (!removing && !clone_of(args[0], value_clone)) {
+                refuse_now("DataError", "The value could not be cloned.");
+            }
+            auto tx = cursor->tx;
+            const std::string store_name = cursor->store;
+            // A value whose in-line key is not the cursor's key is refused where
+            // it is asked and not on a task: the standard checks the key path of
+            // a cursor's `update` before it makes a request of it.
+            if (!removing) {
+                std::lock_guard<std::recursive_mutex> guard(registry_mutex());
+                auto found = registry().find(tx->db->key);
+                StoreData* store = found == registry().end() ? nullptr : find_store(found->second, store_name);
+                if (store && store->has_key_path) {
+                    const JsValue named = value_at_path(value_of_packet(value_clone), store->key_path);
+                    if (!is_key(named) || compare_keys(named, cursor->primary_key) != 0) {
+                        refuse_now("DataError",
+                                   "The object store uses in-line keys and the key path of the value is not the cursor's key.");
+                    }
+                }
+            }
+            JsStructuredClone key_clone;
+            clone_of(cursor->primary_key, key_clone);
+            snapshot_store(tx, store_name);
+            JsValue request = make_request(tx, protos->request);
+            request.set_property("source", cursor->object);
+            request.set_property("transaction", tx->object);
+            queue_or_hold(tx, [request, tx, store_name, key_clone, value_clone, removing]() mutable {
+                if (tx->finished) return;
+                tx->active_task = EventLoop::default_loop().current_task();
+                const JsValue key = value_of_packet(key_clone);
+                JsValue answering = JsValue::make_undefined();
+                {
+                    std::lock_guard<std::recursive_mutex> guard(registry_mutex());
+                    auto found = registry().find(tx->db->key);
+                    StoreData* store = found == registry().end() ? nullptr : find_store(found->second, store_name);
+                    if (!store) {
+                        refuse(request, "InvalidStateError", "The object store is not in the transaction's scope.");
+                        settle(tx);
+                        return;
+                    }
+                    auto at = std::find_if(store->records.begin(), store->records.end(), [&](const StoredRecord& record) {
+                        return compare_keys(value_of_packet(record.key), key) == 0;
+                    });
+                    if (at == store->records.end()) {
+                        // The record went out from under the cursor: the standard
+                        // refuses the request rather than writing nothing.
+                        refuse(request, "InvalidStateError", "The cursor's record is no longer in the store.");
+                        settle(tx);
+                        return;
+                    }
+                    if (removing) {
+                        store->records.erase(at);
+                    } else {
+                        at->value = value_clone;
+                        answering = key;
+                    }
+                }
+                answer(request, answering);
+                settle(tx);
+            }, request);
+            return request;
+        };
+
+        js_define_method(proto, "update", 1, [touch](Args args) { return touch(args, false); });
+        js_define_method(proto, "delete", 0, [touch](Args args) { return touch(args, true); });
+    }
+
+    if (cursor_with_value_proto.object_val) {
+        JsObject* proto = cursor_with_value_proto.object_val.get();
+        js_define_getter(proto, "value", [](Args) {
+            auto state = idb_state_of<CursorState>(JsValue::current_this());
+            if (!state || !state->positioned) return JsValue::make_undefined();
+            std::lock_guard<std::recursive_mutex> guard(registry_mutex());
+            auto found = registry().find(state->tx->db->key);
+            StoreData* store = found == registry().end() ? nullptr : find_store(found->second, state->store);
+            if (!store) return JsValue::make_undefined();
+            for (const StoredRecord& record : store->records) {
+                if (compare_keys(value_of_packet(record.key), state->primary_key) == 0) {
+                    return value_of_packet(record.value);
+                }
+            }
+            return JsValue::make_undefined();
+        });
     }
 
     // -------------------------------------------------- IDBTransaction
@@ -1566,6 +2045,8 @@ IndexedDbGlobals make_indexed_db_globals(const std::string& origin_key) {
     set_tag(range_proto, "IDBKeyRange");
     protos->range = range_proto.object_val.get();
     protos->index = index_proto.object_val.get();
+    protos->cursor = cursor_proto.object_val.get();
+    protos->cursor_with_value = cursor_with_value_proto.object_val.get();
 
     auto key_argument = [](Args args, const char* method, const char* iface) -> JsValue {
         if (args.empty() || args[0].type == JsType::Undefined) {
@@ -1782,6 +2263,10 @@ IndexedDbGlobals make_indexed_db_globals(const std::string& origin_key) {
     globals.request_ctor = make_illegal_constructor("IDBRequest", request_proto.object_val.get());
     globals.open_request_ctor = make_illegal_constructor("IDBOpenDBRequest", open_request_proto.object_val.get());
     globals.index_ctor = make_illegal_constructor("IDBIndex", index_proto.object_val.get());
+    if (cursor_with_value_proto.object_val) cursor_with_value_proto.object_val->prototype = cursor_proto.object_val.get();
+    globals.cursor_ctor = make_illegal_constructor("IDBCursor", cursor_proto.object_val.get());
+    globals.cursor_with_value_ctor =
+        make_illegal_constructor("IDBCursorWithValue", cursor_with_value_proto.object_val.get());
     globals.key_range_ctor = range_ctor;
     globals.version_change_event_ctor =
         make_illegal_constructor("IDBVersionChangeEvent", version_change_event_proto.object_val.get());

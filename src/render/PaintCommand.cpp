@@ -550,8 +550,28 @@ static std::vector<std::shared_ptr<LayoutBox>> paint_order_children(const Layout
     return out;
 }
 
+/// The box's group opacity from its `filter` list, 1.0f when it has none.
+/// CSS Filter Effects 1 section 1.1 composes the `opacity()` functions of a
+/// filter list into one group opacity over the element and all its
+/// descendants, multiplied by the `opacity` property; every other function in
+/// the list either keeps its input (blur, sepia, …) or is not painted yet and
+/// contributes nothing here. Only an `opacity()` function moves the group, so
+/// a box whose filter list holds none stays at full opacity (Phase 1756).
+float filter_opacity(const ComputedStyle& s) {
+    float amount = 1.0f;
+    for (const FilterFunction& f : s.filters) {
+        if (f.type == FilterType::Opacity) amount *= f.amount;
+    }
+    return amount;
+}
+
 PaintRole paint_role(const LayoutBox& box) {
     const ComputedStyle& s = *box.style;
+    // A filter that can change the group's opacity paints the box as a unit,
+    // the same way the `opacity` property does (CSS Filter Effects 1 section
+    // 1.1): the element and its descendants are composited at one alpha, so
+    // the box is a stacking context in Appendix E (Phase 1756).
+    const bool filter_has_opacity = filter_opacity(s) < 1.0f;
     // An inline generated box is a run of text in its host's line: it has no box of its own to
     // paint, and a box that is not atomic inline-level is not transformable (CSS Transforms 1
     // §3), so a transform on the run moves nothing (Phase 1224). A transform on it is no
@@ -559,7 +579,8 @@ PaintRole paint_role(const LayoutBox& box) {
     // the host's whole box -- a text box of an inline formatting context carries its host's
     // size -- and its text a second time.
     const bool generated_run = !box.node && box.box_type == BoxType::TextNode;
-    if ((box_has_transform(box) && !generated_run) || s.is_positioned() || s.opacity < 1.0f) {
+    if ((box_has_transform(box) && !generated_run) || s.is_positioned() || s.opacity < 1.0f ||
+        filter_has_opacity) {
         return PaintRole::OutOfFlow;
     }
     if (s.is_floated()) return PaintRole::Float;
@@ -2579,8 +2600,13 @@ void paint_atom(const std::shared_ptr<LayoutBox>& box, DisplayList& list, TopLay
     if (stack_is_exhausted()) return;
 
     const ComputedStyle& s = *box->style;
-    const bool has_opacity = s.opacity < 1.0f;
-    if (has_opacity) list.add(PushOpacityCommand{s.opacity});
+    // `filter: opacity()` composes into the same group opacity as the
+    // `opacity` property (CSS Filter Effects 1 section 1.1): the element and
+    // its descendants are composited at the product of the two, and both
+    // stack the box as a unit (Phase 1756).
+    const float group_opacity = std::min(1.0f, s.opacity * filter_opacity(s));
+    const bool has_opacity = group_opacity < 1.0f;
+    if (has_opacity) list.add(PushOpacityCommand{group_opacity});
     const bool has_t = box_has_transform(*box);
     if (has_t) list.add(PushTransformCommand{box_transform_matrix(*box)});
     // A clip-path or a `clip` rectangle clips the whole box, its chrome too,

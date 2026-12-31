@@ -1472,6 +1472,7 @@ std::size_t ComputedStyle::hash() const {
                     (text_decoration_color_set ? 1u : 0u));
     hash_color(h, text_decoration_color);
     hash_combine(h, hash_float(text_decoration_thickness));
+    hash_combine(h, static_cast<std::size_t>(text_decoration_skip_ink));
     hash_combine(h, (static_cast<std::size_t>(text_underline_position) << 4) |
                     static_cast<std::size_t>(text_underline_offset_kind));
     hash_combine(h, hash_float(text_underline_offset));
@@ -1826,6 +1827,7 @@ SharedComputedStyle ComputedStylePool::inherited_only(const SharedComputedStyle&
     s.copy_text_decoration_from(*key);
     // Inherited, but not a longhand of the shorthand, so not in the copy above.
     s.text_underline_position = key->text_underline_position;
+    s.text_decoration_skip_ink = key->text_decoration_skip_ink;
     s.text_underline_offset_kind = key->text_underline_offset_kind;
     s.text_underline_offset = key->text_underline_offset;
     // The text box's bidirectional context is the element that holds the
@@ -7662,6 +7664,18 @@ void StyleResolver::apply_longhand(ComputedStyle& style, std::string prop, const
                 style.text_decoration_thickness_kind = kind;
                 style.text_decoration_thickness = value;
             }
+        }
+    } else if (prop == "text-decoration-skip-ink") {
+        if (val_lower == "inherit" || val_lower == "unset") {
+            if (m_inherit_parent) style.text_decoration_skip_ink = m_inherit_parent->text_decoration_skip_ink;
+        } else if (val_lower == "initial") {
+            style.text_decoration_skip_ink = SkipInk::Auto;
+        } else if (val_lower == "auto") {
+            style.text_decoration_skip_ink = SkipInk::Auto;
+        } else if (val_lower == "none") {
+            style.text_decoration_skip_ink = SkipInk::None;
+        } else if (val_lower == "all") {
+            style.text_decoration_skip_ink = SkipInk::All;
         }
     } else if (prop == "text-underline-position") {
         // Inherited: `unset` is `inherit`; `initial` is `auto`.

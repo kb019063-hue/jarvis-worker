@@ -76,7 +76,7 @@ whole in Chromium 158.0.0; five still differ, each named in the finding (a
 number factor not folded into the dimension, the browser's parentheses around a
 product inside a sum, and the two shapes a divisor of zero makes).
 
-**Done in Phase 1683**:
+**Done in Phase 1745**:
 - The other properties on this engine's initial-value list with no grammar
   entry (`counter-increment`, `quotes`, `will-change`, `contain`,
   `overflow-anchor`, `text-underline-position`, the `font-variant-*` family)

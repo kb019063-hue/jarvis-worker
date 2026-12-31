@@ -1,4 +1,4 @@
-# Phase 1683: The other properties on this engine's initial-value list with no grammar entry
+# Phase 1745: The other properties on this engine's initial-value list with no grammar entry
 
 Added dedicated parsing logic for properties that were falling back to accepting any text:
 `counter-increment`, `counter-reset`, `quotes`, `will-change`, `contain`, `overflow-anchor`, `text-underline-position`, and the `font-variant-*` family (such as `font-variant-caps`, `font-variant-ligatures`, `font-variant-numeric`, `font-variant-east-asian`, `font-variant-position`, `font-variant-emoji`, `font-variant-alternates`). 

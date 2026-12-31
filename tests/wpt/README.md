@@ -26,7 +26,7 @@ python3 tools/conformance/run_wpt.py --self-test           # what a .any.js test
 
 Copied from `web-platform-tests/wpt` at commit
 `9af3c02fff5c848c059e5377c911b5480f4da2b1` (28 December 2026), unchanged:
-637 files, `MANIFEST.txt` has the Git blob id of each as that commit has it,
+625 files, `MANIFEST.txt` has the Git blob id of each as that commit has it,
 and the runner checks the files against it before every run. Do not edit a
 test. To take a newer copy, replace the files and write the manifest again
 from upstream's tree: Phase 1492 did that on 28 December, the first time the
@@ -69,9 +69,6 @@ current, and the manifest check cannot see the difference.
 | `streams/` | 68 test files, 4 resources | since Phase 1389: `ReadableStream`, its byte streams and BYOB reads, `tee`, `from` and async iteration, `WritableStream`, `TransformStream`, the pipes and what they propagate, the two queuing strategies, garbage collection under way |
 | `encoding/streams/` | 10 test files, 2 resources | `TextDecoderStream` and `TextEncoderStream`: characters cut between chunks, back pressure, chunks of the wrong type |
 | `fetch/api/response/` | 11 test files, 2 support files | a `Response` made from a stream, and when its body is disturbed, locked or unusable |
-| `url/` | 49 files: the IDNA corpus (`IdnaTestV2.any.js` and its `-removed` sibling), the parser and setter files, and the JSON they read | since Phase 1457: what `new URL` and `URLSearchParams` accept, with UTS #46 on top of it since Phase 1598 |
-| `dom/abort/` | 7 files: 6 tests and the resource they share | since Phase 1616: `AbortController`, `AbortSignal.abort()`, `.any()` and `.timeout()`, a signal's `reason` and `throwIfAborted` |
-| `hr-time/` | 12 files: 8 tests, the 3 resources they load, and the `.window.js` the runner does not discover | since Phase 1715: `performance.now()`, a realm's time origin, `performance.toJSON()`, and how coarse a clock must be |
 | `resources/testharness.js`, `common/subset-tests.js` | 2 | the harness, and the subset runner `big5-decode-extra.html` counts its 2,472 subtests with |
 | `dom/common.js`, `dom/constants.js`, `common/` | 6 | what the tests include, and three documents (`blank.html`, `dummy.xml`, `dummy.xhtml`) some load into a frame |
 | `fonts/` | 3 | Ahem and its stylesheet, used by two grid tests |
@@ -197,10 +194,9 @@ with `--quiet`.
 The runner fails when a subtest fails that is not listed, and when a listed
 one passes, so the list stays what is true today.
 
-**19,874 of 20,856 subtests pass in 521 files. 982 are listed:** the 7 below from the DOM
-parsing suites and the 1 from `dom/nodes`, the 2 in the section on `dom/abort` after them, the 8 in the
-section on `hr-time` after that, these 255 from the CSS suites (247 grid, 8 flexbox), the 254 in the section on `dom/events` below,
-and the 455 in the section on `url/` after it (Phase 1457 vendored it, Phase 1539 took 36 of its rows out as a rule). The 73 rows that waited for `formData()` are gone from the list in Phase 1513, which
+**19,864 of 20,837 subtests pass in 513 files. 973 are listed:** the 7 below from the DOM
+suites, the 1 in the section on `dom/abort` after them, these 247 from the CSS parsing suites, the 254 in the section on `dom/events` below,
+and the 461 in the section on `url/` after it (Phase 1457 vendored it, Phase 1539 took 36 of its rows out as a rule). The 73 rows that waited for `formData()` are gone from the list in Phase 1513, which
 taught the engine to read a `multipart/form-data` body back: the 3 of `fetch/api/response`
 (`no-body-form-data`) and the 70 of `url/urlencoded-parser.any.js` (35 inputs, each through a
 Request and a Response). The encoding suite's
@@ -218,32 +214,11 @@ Phase 1598 took the family's whole IDNA bucket (93 rows) and the word with them.
 | `test-checks-parent-global` | 1 | `domparsing/innerhtml-05.xhtml` calls `assert_throws_dom('SyntaxError', …)` without `window[0].DOMException` when setting `innerHTML` on an element from `window[0]`. The engine throws `window[0]`'s exception, as browsers do: a node's realm is its document's, so the binding's current realm is `window[0]`'s. The same rule is what `dom/nodes/Document-createElement.html` asks of 240 subtests that name the frame's constructor, and no implementation passes both. See [`docs/findings/68-the-realm-of-a-domexception.md`](../../docs/findings/68-the-realm-of-a-domexception.md) |
 | the three below | 6 | Where the test and the standard, or the test and XML, disagree: `serializer-standard-moved` ×2 (the vendored test predates the 2026-09-01 standard change), `serializer-not-well-formed` ×3 (one, the issue-44 attribute case; two, `xml-serialization.xhtml` doctype subtests expecting unquoted `"""` inside a `PUBLIC` literal), `serializer-another-tree` ×1 (issue 45). The section below says which of these is the engine's doing |
 
-### `hr-time`: 11 of 19, and what the other 8 are
-
-Phase 1715 vendored the family — twelve files under `hr-time/` at the pin: eight
-tests, three resources they load and `window-worker-timeOrigin.window.js`, which
-`is_test_file()` does not take (a `.window.js` is neither a `.any.js` nor a page;
-`url/` keeps three under the same arrangement, and a file the runner never
-discovers measures nothing). The runner takes eight files: 19 subtests, 11 of
-them green. The clock itself is not the problem — `basic.any.js` and
-`monotonic-clock.any.js` pass all seven of their subtests about `now()` being a
-function, positive, monotonic and moving with `Date.now()` across a two-second
-`step_timeout`, which is Phase 1549's one time origin per realm on its 5 µs grid
-read back. What fails is the interface beside it, the object URL a worker is
-started from, and the agent a coarsened clock depends on.
-
-| Reason | Subtests | What it is |
-| :--- | ---: | :--- |
-| `no-performance-timing` | 3 | `performance.timing` is not bound, so `performance.toJSON()` has no `timing` member to mirror (`performance-tojson.html`) and `test_cross_frame_start.html` cannot say when either document began (`navigationStart`, `loadEventStart`). Phase 1549 bound `Performance` as `now()`, `timeOrigin` and `toJSON()`, and its `toJSON()` says `{timeOrigin}` on purpose — the comment beside it says marks and measures are another row of the table. `PerformanceTiming` and `PerformanceNavigation` are Navigation Timing 1's interfaces, kept in [Navigation Timing 2](https://w3.org/TR/navigation-timing-2/) "for backwards compatibility" with the advice not to use them, which is why the tests still ask and why building them is a decision rather than a defect — [finding 1715](../../docs/findings/1715-a-deprecated-interface-is-still-what-the-tests-ask.md) |
-| `no-object-url` | 2 | `timeOrigin.html`'s two `async_test`s start a worker with `new Worker(URL.createObjectURL(new Blob([script])))`, and `URL.createObjectURL` is not a function: `src/js/DomUrlBindings.cpp` binds `URL` and `URLSearchParams` without it, so the worker never starts and the step that reads its `timeOrigin` never runs. The same cause keeps `window-worker-timeOrigin.window.js` out of the run even if the runner did discover `.window.js` files |
-| `no-cross-origin-isolation` | 2 | `timing-attack.html` and `clamped-time-origin.html` load a script whose *first* assertion is `assert_equals(self.crossOriginIsolated, false)`, and the global does not exist — `src/js/DomEventBindings.cpp` says so out loud where the default-passive cluster explains why it did not take the clamping branch. Binding `false` is only half the row: the rest of `timing-attack.js` requires two readings of `performance.now()` to differ by nothing or by at least 100 µs, and Phase 1549 clamps to a 5 µs grid, so the row needs the coarsening as well as the flag |
-| `no-idlharness` | 1 | `(harness)`: the copy has no `/resources/idlharness.js`, so the file reports one harness failure instead of an IDL assertion each. `url/idlharness.any.js` has had the same row since Phase 1457 vendored it, which makes this the second time this word is earned: taking `idlharness.js` and `WebIDLParser.js` is one decision that pays for every family after this one |
-
-### `dom/abort`: 35 of 37, and what the other 2 are
+### `dom/abort`: 36 of 37, and what the other one is
 
 Phase 1616 vendored the family — seven files under `dom/abort/` at the pin, six
 of them tests and one a resource they load — and the runner takes all six: 37
-subtests, 35 of them green. `AbortController`, `AbortSignal.abort()`,
+subtests, 36 of them green. `AbortController`, `AbortSignal.abort()`,
 `AbortSignal.timeout()`, `AbortSignal.any()`, a signal's `reason`,
 `throwIfAborted` and an `abort` listener that removes itself all answer what the
 two references answer, which is what a family of six files costs when the API
@@ -254,7 +229,16 @@ this runner does not wait on, so it would report no subtest to list or to pass.
 | Reason | Subtests | What it is |
 | :--- | ---: | :--- |
 | `abort-any-not-flattened` | 1 | `AbortSignal.any()` puts its abort algorithm on the signal it was handed, where DOM first builds a list of *native* signals and puts it on the origin; and `signal_abort` runs a signal's abort algorithms before it fires the signal's own `abort` event, where the standard's steps fire first (§5.4 step 5) and run after (step 7). The order the five listeners answer is `41230` against `01234`, and either rule alone still fails — [finding 1616](../../docs/findings/1616-a-composite-signal-was-linked-to-the-composite.md) walks it |
-| `detached-frame-timer-runs` | 1 | `AbortSignal.timeout(5)` made in an `<iframe>` that is then removed: the signal aborts anyway, because the timer guards on `realm->alive` and a detached document is not a dead realm. HTML stops running a detached document's tasks; the same boundary the two "a removed frame's …" rows want |
+
+`detached-frame-timer-runs` left the table in Phase 1688
+([phase](../../docs/phases/1688-a-detached-frames-timeout-does-not-abort.md),
+[finding 1688](../../docs/findings/1688-a-detached-frames-timeout-still-aborted.md)):
+`AbortSignal.timeout()`'s timer asked `realm->alive`, and a document removed from the
+window's tree is not a dead realm, so the signal aborted after its frame was gone.
+The timer now asks `document_is_detached_frame()` first, which Phase 1498 wrote for
+exactly this boundary, and the family is 36 of 37. The rest of that boundary — every
+other task of a detached document, which the two "a removed frame's …" rows want — is
+still open.
 
 ### `dom/events`: 254 of 869, and what the other 615 are
 

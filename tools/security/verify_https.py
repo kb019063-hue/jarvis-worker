@@ -135,6 +135,82 @@ def dated_crl(root: Path, issuer: str, issuer_pair: tuple[Path, Path],
     return crl
 
 
+def _der_length(data: bytes, offset: int) -> tuple[int, int]:
+    """Length and header end of one DER TLV at `offset`."""
+    first = data[offset]
+    if first & 0x80:
+        count = first & 0x7F
+        return int.from_bytes(data[offset + 1:offset + 1 + count], 'big'), offset + 1 + count
+    return first, offset + 1
+
+
+def _der_encode_length(length: int) -> bytes:
+    if length < 128:
+        return bytes([length])
+    raw = length.to_bytes((length.bit_length() + 7) // 8, 'big')
+    return bytes([0x80 | len(raw)]) + raw
+
+
+def malformed_next_update_crl(root: Path, issuer: str, issuer_pair: tuple[Path, Path],
+                              name: str) -> Path:
+    """A properly signed CRL whose `nextUpdate` field is a bad ASN.1 time.
+
+    A CRL's third date cannot be built with `openssl ca -gencrl`: the tool
+    validates `-crl_nextupdate` before signing, so no CLI option writes a
+    malformed one. Patching the DER after signing would invalidate the
+    signature and produce code 8 (CRL signature failure), which is a
+    different fault. Here the `nextUpdate` UTCTime inside `tbsCertList` is
+    given a month of 39 — still a 13-byte DER string, so the DER structure
+    and the signature algorithm are intact — and `tbsCertList` is then
+    signed afresh with the issuer's own key. The signature verifies; only
+    the date field is bad, which is what OpenSSL calls error 16, 'format
+    error in CRL's nextUpdate field'.
+    """
+    config = ca_config(root, issuer, *issuer_pair)
+    good = root / f'{issuer}-control.crl.pem'
+    openssl('ca', '-batch', '-config', str(config), '-gencrl', '-crldays', '2', '-out', str(good))
+    der_path = root / f'{issuer}-control.crl.der'
+    openssl('crl', '-in', str(good), '-outform', 'DER', '-out', str(der_path))
+    der = der_path.read_bytes()
+    assert der[0] == 0x30
+    _, body = _der_length(der, 1)
+    assert der[body] == 0x30
+    tbs_len, tbs_header = _der_length(der, body + 1)
+    tbs_end = tbs_header + tbs_len
+    # _der_length starts at a TLV's length byte, not its tag.
+    alg_len, alg_header = _der_length(der, tbs_end + 1)
+    alg_end = alg_header + alg_len
+
+    # The two UTCTimes among tbsCertList's immediate fields are lastUpdate
+    # and nextUpdate. Keep the length, replace the month digits with '39'.
+    times: list[tuple[int, int, int]] = []
+    pos = tbs_header
+    while pos < tbs_end:
+        tag = der[pos]
+        length, header = _der_length(der, pos + 1)
+        if tag == 0x17:
+            times.append((pos, header, length))
+        pos = header + length
+    assert len(times) == 2 and times[1][2] == 13
+    _, value_at, value_len = times[1]
+    patched = bytearray(der)
+    patched[value_at:value_at + value_len] = patched[value_at:value_at + 2] + b'39' + \
+        patched[value_at + 4:value_at + value_len]
+    tbs = bytes(patched[body:tbs_end])
+
+    tbs_path = root / f'{issuer}-malformed.tbs'
+    sig_path = root / f'{issuer}-malformed.sig'
+    tbs_path.write_bytes(tbs)
+    openssl('dgst', '-sha256', '-sign', str(issuer_pair[1]), '-out', str(sig_path), str(tbs_path))
+    signature = b'\x00' + sig_path.read_bytes()
+    rebuilt = tbs + der[tbs_end:alg_end] + b'\x03' + _der_encode_length(len(signature)) + signature
+    crl_der = b'\x30' + _der_encode_length(len(rebuilt)) + rebuilt
+    crl = root / name
+    wrapped = '\n'.join(textwrap.wrap(base64.b64encode(crl_der).decode(), 64))
+    crl.write_text(f'-----BEGIN X509 CRL-----\n{wrapped}\n-----END X509 CRL-----\n')
+    return crl
+
+
 def extensions(san: str | None, is_ca: bool, path_length: int | None = None,
                key_usage: str | None = None, eku: str | None = None,
                name_constraints: str | None = None,
@@ -373,6 +449,7 @@ _VERIFY_NAMES: dict[int, str] = {
     0: 'OK',
     9: 'certificate is not yet valid',
     10: 'certificate has expired',
+    16: "format error in CRL's nextUpdate field",
     18: 'self-signed certificate',
     19: 'self-signed certificate in certificate chain',
     20: 'unable to get local issuer certificate',
@@ -445,6 +522,16 @@ def confirm_verify_names(root: Path) -> None:
             (dated_probe, expired_crl_bundle, 'localhost', None, ['-crl_check']),
             (dated_probe, future_crl_bundle, 'localhost', None, ['-crl_check']),
         ]
+    # Phase 1689: the CRL's third date is a malformed nextUpdate field.
+    # The fixture is signed with the issuer's key, so the signature holds and
+    # OpenSSL's wording for code 16 is earned from the tool itself.
+    malformed_crl_bundle = root / 'names-malformed-trust.pem'
+    malformed_crl_bundle.write_bytes(
+        root_ca[0].read_bytes()
+        + malformed_next_update_crl(root, 'names-root', root_ca,
+                                    'names-malformed.crl.pem').read_bytes())
+    dated_fixtures.append(
+        (dated_probe, malformed_crl_bundle, 'localhost', None, ['-crl_check']))
     names_int = issued(root, 'names-int', 'names-root', *root_ca, is_ca=True)
     names_int_leaf = issued(root, 'names-int-leaf', 'names-int', *names_int, san='DNS:localhost')
     names_int_chain = chain_file(root, 'names-int-chain', [names_int_leaf[0], names_int[0]])
@@ -649,6 +736,7 @@ CODE_FOR_REASON = {
     'CRL has expired': 12,
     'CRL is not yet valid': 11,
     'CRL signature failure': 8,
+    "format error in CRL's nextUpdate field": 16,
     # Phase 1271: purpose, name constraints, an unhandled critical extension
     # and a signature that is not the issuer's. Phase 1285 exercises the two
     # name-constraint errors again through iPAddress subtrees; Phase 1324
@@ -1502,6 +1590,17 @@ def main() -> int:
             crl_cases.append(
                 (f'{label} is refused', served['crl-control'],
                  identities['crl-control'][1], why, trust))
+        # Phase 1689: a signed CRL with a malformed nextUpdate field — code 16,
+        # 'format error in CRL's nextUpdate field', distinct from a bad
+        # signature (8) and from an expired one (12).
+        malformed_crl = malformed_next_update_crl(
+            root, 'root', root_ca, 'root-malformed.crl.pem')
+        malformed_bundle = root / 'root-trust-malformed-crl.pem'
+        malformed_bundle.write_bytes(root_ca[0].read_bytes() + malformed_crl.read_bytes())
+        crl_cases.append(
+            ('a CRL with a malformed nextUpdate is refused', served['crl-control'],
+             identities['crl-control'][1], "format error in CRL's nextUpdate field",
+             malformed_bundle))
         for label, certificates, key, expected, trust in crl_cases:
             with server(certificates, key, '127.0.0.1') as (port, _, _):
                 reference_reason = reason(port, '127.0.0.1', trust, crl_check=True)

@@ -1,5 +1,3 @@
-#include "litebird/dom/TestPage.hpp"
-#include <cassert>
 
 TEST(initial_value_properties_get_their_grammars) {
     using namespace litebird;

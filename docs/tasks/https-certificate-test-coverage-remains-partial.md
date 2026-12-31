@@ -69,21 +69,37 @@ verdicts. `make security-https` runs **71** cases with 0 failures (66 before).
 
 **A CRL's own dates are measured since Phase 1614** ([phase](../phases/1614-a-crls-own-dates-are-exercised.md), [finding](../findings/1614-the-crls-validity-window-was-never-exercised.md)): a CRL is a signed statement with a window of its own, and every CRL in this harness was made good for the next two days — `-crldays` can only say "this many days from now", so an expired CRL and a CRL that is not yet valid were not fixtures that could be built at all. OpenSSL 3.0's `ca` takes `-crl_lastupdate` and `-crl_nextupdate`, and the dates are signed into the CRL as it is written, so `dated_crl()` builds two: one whose window closed two days ago and one whose window opens in two days. Python `ssl` and Litebird refuse both, with code 12 `CRL has expired` and code 11 `CRL is not yet valid`, before any HTTP byte; the control, the CRL this harness has always made, still loads. `confirm_verify_names` reads the two names back over the table from `openssl verify`, so they are the tool's wording and not anyone's memory of it, and the in-process suite `tests/suites/1614-https-crl-dates.cpp` holds the same three answers and was made to fail (with the expected code changed to 13 it stops at the assertion). `make security-https` runs **73** cases with 0 failures (71 before). **No engine change was needed**: the engine already refused both as OpenSSL does, and the finding is the blind spot, not a bug behind it.
 
+**A CRL's malformed `nextUpdate` is measured since Phase 1689**
+([phase](../phases/1689-a-crls-malformed-next-update-is-exercised.md),
+[finding](../findings/1689-the-crls-third-date-had-no-fixture.md)): the third
+date is no longer uncovered. The earlier claim that "a CRL with a broken
+field cannot be signed with one" was true of `openssl ca -gencrl`, which
+validates `-crl_nextupdate` before signing, and false of DER: the second
+`UTCTime` in `tbsCertList` can be given a 13-byte invalid date such as month
+`39`, and `tbsCertList` signed afresh with the issuer's key, so the signature
+is intact and only the time field is bad. Python's `ssl` and `openssl verify`
+both refuse it with code **16**, `format error in CRL's nextUpdate field`
+(the engine's comment had said 13, an older OpenSSL numbering where 13 was
+the next-update-field code; on OpenSSL 3.0 13 is a certificate's
+`notBefore` field). `crl_anchor_preverify` now names and handles 16, the
+harness holds both clients to the code and wording the tool earned live, and
+`tests/suites/1689-https-crl-malformed-next-update.cpp` pins the engine's
+`code 16` with a clean-CRL control. `make security-https` runs 74 cases with
+0 failures.
+
 Still open of this shape: nothing further is named — each GeneralName form the
 harness builds (DNS, iPAddress, RFC822, URI, dirName) now has its admit and
-refuse fixtures. The CRL's third date is still uncovered: a CRL whose
-`nextUpdate` field is malformed (OpenSSL's code 13, `error in CRL next update
-field`) has no fixture, because a CRL with a broken field cannot be signed
-with one. Online OCSP/CRL retrieval, default-on revocation, pinning,
-TLS 1.3 resumption and an independent TLS implementation also remain open.
+refuse fixtures, and all three CRL dates are exercised. Online OCSP/CRL
+retrieval, default-on revocation, pinning, TLS 1.3 resumption and an
+independent TLS implementation also remain open.
 
 ## Files
 
-`src/net/ResourceLoader.cpp`, `tools/security/verify_https.py`, `tests/suites/867-https-crl-revocation.cpp`, `tests/suites/1271-https-purpose-checks.cpp`, `tests/suites/1614-https-crl-dates.cpp`
+`src/net/ResourceLoader.cpp`, `tools/security/verify_https.py`, `tests/suites/867-https-crl-revocation.cpp`, `tests/suites/1271-https-purpose-checks.cpp`, `tests/suites/1614-https-crl-dates.cpp`, `tests/suites/1689-https-crl-malformed-next-update.cpp`
 
 ## Described in
 
-`docs/phases/89-https-certificate-identity.md`, `docs/findings/95-https-ip-identity.md`, `docs/phases/100-https-certificate-chains-dates-and-ipv6.md`, `docs/findings/106-the-tls-fixtures-never-chained.md`, `docs/findings/153-every-certificate-refusal-said-the-same-thing.md`, `docs/phases/867-https-local-crl-revocation-checking.md`, `docs/findings/867-https-revoked-leaves-need-an-explicit-crl-check.md`, [`docs/phases/1096-a-revoked-intermediate-refuses-the-chain.md`](../phases/1096-a-revoked-intermediate-refuses-the-chain.md), [`docs/findings/1096-the-crl-check-was-the-leaf-s-only.md`](../findings/1096-the-crl-check-was-the-leaf-s-only.md), [`docs/phases/1271-key-usage-purpose-and-name-constraints-are-held-to-python.md`](../phases/1271-key-usage-purpose-and-name-constraints-are-held-to-python.md), [`docs/findings/1271-the-harness-never-asked-who-may-sign-or-serve.md`](../findings/1271-the-harness-never-asked-who-may-sign-or-serve.md), [`docs/phases/1285-https-name-constraints-cover-ip-addresses.md`](../phases/1285-https-name-constraints-cover-ip-addresses.md), [`docs/findings/1285-name-constraint-coverage-had-no-ip-addresses.md`](../findings/1285-name-constraint-coverage-had-no-ip-addresses.md), [`docs/phases/1301-https-name-constraints-cover-rfc822-and-uri.md`](../phases/1301-https-name-constraints-cover-rfc822-and-uri.md), [`docs/findings/1301-name-constraints-skipped-rfc822-and-uri.md`](../findings/1301-name-constraints-skipped-rfc822-and-uri.md), [`docs/phases/1324-https-name-constraints-cover-the-subject-dn.md`](../phases/1324-https-name-constraints-cover-the-subject-dn.md), [`docs/findings/1324-name-constraints-skipped-the-subject-dn-and-the-critical-form.md`](../findings/1324-name-constraints-skipped-the-subject-dn-and-the-critical-form.md), [`docs/phases/1614-a-crls-own-dates-are-exercised.md`](../phases/1614-a-crls-own-dates-are-exercised.md), [`docs/findings/1614-the-crls-validity-window-was-never-exercised.md`](../findings/1614-the-crls-validity-window-was-never-exercised.md)
+`docs/phases/89-https-certificate-identity.md`, `docs/findings/95-https-ip-identity.md`, `docs/phases/100-https-certificate-chains-dates-and-ipv6.md`, `docs/findings/106-the-tls-fixtures-never-chained.md`, `docs/findings/153-every-certificate-refusal-said-the-same-thing.md`, `docs/phases/867-https-local-crl-revocation-checking.md`, `docs/findings/867-https-revoked-leaves-need-an-explicit-crl-check.md`, [`docs/phases/1096-a-revoked-intermediate-refuses-the-chain.md`](../phases/1096-a-revoked-intermediate-refuses-the-chain.md), [`docs/findings/1096-the-crl-check-was-the-leaf-s-only.md`](../findings/1096-the-crl-check-was-the-leaf-s-only.md), [`docs/phases/1271-key-usage-purpose-and-name-constraints-are-held-to-python.md`](../phases/1271-key-usage-purpose-and-name-constraints-are-held-to-python.md), [`docs/findings/1271-the-harness-never-asked-who-may-sign-or-serve.md`](../findings/1271-the-harness-never-asked-who-may-sign-or-serve.md), [`docs/phases/1285-https-name-constraints-cover-ip-addresses.md`](../phases/1285-https-name-constraints-cover-ip-addresses.md), [`docs/findings/1285-name-constraint-coverage-had-no-ip-addresses.md`](../findings/1285-name-constraint-coverage-had-no-ip-addresses.md), [`docs/phases/1301-https-name-constraints-cover-rfc822-and-uri.md`](../phases/1301-https-name-constraints-cover-rfc822-and-uri.md), [`docs/findings/1301-name-constraints-skipped-rfc822-and-uri.md`](../findings/1301-name-constraints-skipped-rfc822-and-uri.md), [`docs/phases/1324-https-name-constraints-cover-the-subject-dn.md`](../phases/1324-https-name-constraints-cover-the-subject-dn.md), [`docs/findings/1324-name-constraints-skipped-the-subject-dn-and-the-critical-form.md`](../findings/1324-name-constraints-skipped-the-subject-dn-and-the-critical-form.md), [`docs/phases/1614-a-crls-own-dates-are-exercised.md`](../phases/1614-a-crls-own-dates-are-exercised.md), [`docs/findings/1614-the-crls-validity-window-was-never-exercised.md`](../findings/1614-the-crls-validity-window-was-never-exercised.md), [`docs/phases/1689-a-crls-malformed-next-update-is-exercised.md`](../phases/1689-a-crls-malformed-next-update-is-exercised.md), [`docs/findings/1689-the-crls-third-date-had-no-fixture.md`](../findings/1689-the-crls-third-date-had-no-fixture.md)
 
 ## Note
 

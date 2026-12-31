@@ -62,6 +62,6 @@ a copy one, because the harness fetches the `.idl` text it asserts against —
 
 One of the family's rows is not the engine's to fix and says so in the copy:
 `hr-time/window-worker-timeOrigin.window.js` is vendored and manifested and never
-run, because `is_test_file()` takes a `.any.js` or a page. `url/` keeps three of
-them the same way. The finding's §3 asks for a count of them in the runner's
+run, because `is_test_file()` takes a `.any.js` or a page. `url/` keeps four of
+them and `dom/events` six the same way. The finding's §3 asks for a count of them in the runner's
 output, so that "N files" is never read as "everything in the tree was run".

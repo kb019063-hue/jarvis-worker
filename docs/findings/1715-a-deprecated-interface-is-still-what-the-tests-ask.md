@@ -82,16 +82,17 @@ change as much as a copy change. That is why it is a decision and not a row.
 
 `hr-time/window-worker-timeOrigin.window.js` is vendored and manifested, and
 `is_test_file()` does not name it: the runner takes a `.any.js` or a page, and a
-`.window.js` is neither. `url/` already keeps three of them the same way. So five
-files sit in the tree contributing to no number, and nothing in `make wpt` says
-so.
+`.window.js` is neither. `url/` keeps four of them and `dom/events` six the same
+way, so **eleven files across three families** sit in the tree contributing to no
+number, and nothing in `make wpt` says so.
 
 This is not an argument to delete them — a copy that has been pruned to only what
 one runner can execute is no longer the copy upstream publishes, and the day the
 runner grows a worker global they are the work. It is an argument for the
 scoreboard to admit them: a line in the runner's output naming how many vendored
 test-shaped files it did not discover, so that "N files" is never read as
-"everything in the tree was run". The `dom/events` section of
-[tests/wpt/README.md](../README.md) already has to say "three files of the family
-are in the tree and not in the run" in prose; a count in the output would say it
-everywhere at once.
+"everything in the tree was run". The copy already records such things in prose
+when it notices them — `docs/metrics.json` says of `dom/events` that "three files of
+the family are in the tree and not in the run", for the different reason that their
+subtest names move with the wall clock — and prose is how it says nothing at all
+about the eleven.

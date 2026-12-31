@@ -40,7 +40,8 @@ Left upstream, with the reason said here rather than listed in
 
 `window-worker-timeOrigin.window.js` is in the tree and in the manifest but is
 **not run**: `is_test_file()` takes a `.any.js` or a page, and a `.window.js` is
-neither. `url/` keeps three of them under the same arrangement, and it is worth
+neither. `url/` keeps four of them and `dom/events` six under the same arrangement
+— eleven files in the copy that no number counts — and it is worth
 saying plainly that a file the runner does not discover measures nothing — the
 copy is faithful to upstream, and the scoreboard is not widened by it.
 
@@ -57,8 +58,8 @@ engine's own**, each with a word in
 | `no-cross-origin-isolation` | 2 | `self.crossOriginIsolated` is not a global at all |
 | `no-idlharness` | 1 | the copy has no `/resources/idlharness.js`, so the file reports one `(harness)` failure |
 
-No engine file moved. The suite reads **19,874 of 20,856 subtests in 521 files,
-982 listed, 0 failing and unlisted**, which is `WPT_FLOOR`.
+No engine file moved. The suite reads **19,875 of 20,856 subtests in 521 files,
+981 listed, 0 failing and unlisted**, which is `WPT_FLOOR`.
 
 ## What is worth knowing from it
 

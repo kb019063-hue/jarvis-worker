@@ -5064,6 +5064,19 @@ void LayoutBox::layout_inline_formatting_context(float containing_width,
     line_boxes.clear();
     const ComputedStyle& s = *style;
 
+    // The two modes whose inline axis is the page's vertical one (CSS Writing
+    // Modes 3 §2.1): a line in them runs down the page and each glyph a quarter
+    // turn clockwise, so the lines are columns and a run's advance along its
+    // line is the page's height (Phase 1733). The `sideways-` modes and the SVG
+    // spelling leave this false, as they do the block cursor.
+    const bool vertical_lines =
+        s.writing_mode == "vertical-rl" || s.writing_mode == "vertical-lr";
+    const bool line_start_is_right = s.writing_mode == "vertical-rl";
+    // The length the lines are broken at when the box's inline size is `auto`:
+    // longer than any page, so the walk below never wraps and the box takes the
+    // extent the runs ask for.
+    constexpr float kUnboundedInlineSize = 1.0e6f;
+
     // 1. Calculate Content Width
     float h_padding_border = dimensions.border.left + dimensions.border.right +
                             dimensions.padding.left + dimensions.padding.right;
@@ -5291,6 +5304,21 @@ void LayoutBox::layout_inline_formatting_context(float containing_width,
 
     float available_width = dimensions.content.width;
     if (available_width <= 0.0f) available_width = 800.0f;
+    // In a vertical writing mode the lines break along the page's vertical
+    // axis, so the room they are broken at is the box's inline size and not its
+    // width (CSS Writing Modes 3 §5.1). An `auto` one is unbounded: the text
+    // runs as far down the page as it needs and the box takes that length,
+    // which is what Chromium 158.0.8127.0 does with `abc` in
+    // `vertical-rl` — no wrap, a 20 by 28.91 box. A stated `height` is the
+    // length, and the text wraps into further columns inside it.
+    if (vertical_lines) {
+        available_width =
+            (s.height >= 0.0f)
+                ? std::max(0.0f, (s.box_sizing == BoxSizing::BorderBox)
+                                      ? std::max(0.0f, s.height - v_padding_border)
+                                      : s.height)
+                : kUnboundedInlineSize;
+    }
 
     // 2. Collect Inline Items
     //
@@ -6704,7 +6732,84 @@ void LayoutBox::layout_inline_formatting_context(float containing_width,
     }
     float y_cursor = 0.0f;
     std::size_t line_index = 0;
+    // In a vertical writing mode every line is a column: it meets the
+    // block-start edge — the right in `vertical-rl`, the left in `vertical-lr` —
+    // each later one stands beside it, and the runs inside it advance down the
+    // page. A fragment's advance along its line is therefore its height here
+    // and the line's own thickness its width, and the box's two sizes come from
+    // the columns: its inline size (height) is the longest of them and its
+    // block size (width) the thickness of all of them (CSS Writing Modes 3
+    // §5.1, §2.1, §7.3). Chromium 158.0.8127.0 makes `abc` in
+    // `font: 16px/20px monospace` 20 by 28.91 and a long string under
+    // `height: 60px` 160 by 60, eight columns of one line's thickness; this
+    // engine laid both out across the page, 800 wide.
+    const bool lines_are_columns = vertical_lines;
+    if (lines_are_columns) {
+        float thickness = 0.0f;
+        float longest = 0.0f;
+        for (const auto& line : line_boxes) {
+            thickness = std::max(thickness, line.rect.height);
+            longest = std::max(longest, line.rect.width);
+        }
+        if (s.width < 0.0f && !ignore_own_width) {
+            dimensions.content.width = thickness * static_cast<float>(line_boxes.size());
+            // The pair of clamps the fill path applies, in the same order: a
+            // column the content asked for answers to `min-width` and
+            // `max-width` like any other size (CSS 2.1 §10.4).
+            if (s.max_width >= 0.0f) {
+                const float max_w = (s.box_sizing == BoxSizing::BorderBox)
+                                        ? std::max(0.0f, s.max_width - h_padding_border)
+                                        : s.max_width;
+                dimensions.content.width = std::min(dimensions.content.width, max_w);
+            }
+            if (s.min_width >= 0.0f) {
+                const float min_w = (s.box_sizing == BoxSizing::BorderBox)
+                                        ? std::max(0.0f, s.min_width - h_padding_border)
+                                        : s.min_width;
+                dimensions.content.width = std::max(dimensions.content.width, min_w);
+            }
+        }
+        float column_cursor = 0.0f;
+        for (auto& line : line_boxes) {
+            const float line_thickness = line.rect.height;
+            const float advance = line.rect.width;
+            const float x = line_start_is_right
+                                ? dimensions.content.x + dimensions.content.width -
+                                      column_cursor - line_thickness
+                                : dimensions.content.x + column_cursor;
+            // The clock runs down the column: a fragment's old x is how far
+            // along the line it starts, and its old width how much of the line
+            // it takes.
+            for (auto& frag : line.fragments) {
+                const float along = frag.rect.x;
+                const float reach = frag.rect.width;
+                if (frag.box) {
+                    // An atomic inline-level box keeps its own size and its own
+                    // place across the column: only where it stands along the
+                    // line is new. Its own inline size in the mode, and the
+                    // line thickness it asks for, are a phase of their own.
+                    frag.rect.x = x;
+                    frag.rect.y = dimensions.content.y + along;
+                    continue;
+                }
+                frag.rect.x = x;
+                frag.rect.y = dimensions.content.y + along;
+                frag.rect.width = line_thickness;
+                frag.rect.height = reach;
+            }
+            line.rect.x = x;
+            line.rect.y = dimensions.content.y;
+            line.rect.width = line_thickness;
+            line.rect.height = advance;
+            column_cursor += line_thickness;
+        }
+        // The inline size the lines ask for: the walk below reads `y_cursor`
+        // as the box's own extent down the page, so it is the longest column
+        // and not the sum of the lines.
+        y_cursor = longest;
+    }
     for (auto& line : line_boxes) {
+        if (lines_are_columns) break;
         const std::size_t current_line = line_index;
         y_cursor += line.push_down;
         y_cursor = std::max(y_cursor, line_starts[line_index++]);

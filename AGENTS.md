@@ -670,6 +670,8 @@ was when the last watch ended.
 | | | | |
 | ~~**Four further rows of "Open tasks" are done, and the table still says open**~~ **Done in #1702** ([task](docs/tasks/1702-four-further-rows-of-open-tasks-are-done.md)) | | | |
 | | | | |
+| ~~**Seven more rows of "Open tasks" are done, and the table still says open**~~ **Done in #1719** ([task](docs/tasks/1719-seven-more-rows-of-open-tasks-are-done.md)) | | | |
+| | | | |
 | ~~**`ARCHITECTURE.md`'s Known gaps contradicts the tree in four clauses**~~ **Done in #1479** ([task](docs/tasks/1443-the-frozen-known-gaps-list-contradicts-the-tree.md)) | | | |
 | | | | |
 | **Two of three defects left; one was taken in Phase 1572** ([task](docs/tasks/1492-what-the-newer-tests-reveal.md)) | | | |
@@ -712,7 +714,7 @@ was when the last watch ended.
 | | | | |
 | **A group rule is serialised on one line** ([task](docs/tasks/853-a-group-rule-is-serialised-on-one-line.md)) | | | |
 | | | | |
-| **An attribute selector keeps its source quotes** ([task](docs/tasks/853-an-attribute-selector-keeps-its-source-quotes.md)) | | | |
+| ~~**An attribute selector keeps its source quotes**~~ **Done in Phase 891** ([phase](docs/phases/891-attribute-value-serialization.md)) ([task](docs/tasks/853-an-attribute-selector-keeps-its-source-quotes.md)) | | | |
 | | | | |
 | **`::part()` styles a shadow tree's parts from the outer document** ([task](docs/tasks/1569-part-styles-a-shadow-tree-from-the-outer-document.md)) | | | |
 | | | | |
@@ -788,7 +790,7 @@ was when the last watch ended.
 | | | | |
 | **An array's places are not counted by the collector's threshold** ([task](docs/tasks/1051-an-array-s-places-are-not-counted-by-the-collector.md)) | | | |
 | | | | |
-| **`AggregateError` exists since Phase 285** ([task](docs/tasks/aggregateerror-exists-since-phase-285.md)) | | | |
+| ~~**`AggregateError` exists since Phase 285**~~ **Done in Phase 285** ([phase](docs/phases/285-an-error-that-collects.md)) ([task](docs/tasks/aggregateerror-exists-since-phase-285.md)) | | | |
 | | | | |
 | **A definition names the function it makes, and a spread of a method definition's `name` was `[object Object]`.** ([task](docs/tasks/a-definition-names-the-function-it-makes-and-a-spread-of-a.md)) | | | |
 | | | | |
@@ -865,11 +867,11 @@ was when the last watch ended.
 | | | | |
 | **AVIF still pictures read their alpha auxiliary item since Phase 1441; grids, animations and `irot`/`imir`/`clap` stay refused** ([task](docs/tasks/1441-avif-still-pictures-alpha-grids-animations.md)) | `src/render/AvifContainer.cpp`, `src/render/ImageDecoder.cpp` | [phase 1441](docs/phases/1441-avif-alpha-auxiliary-item.md) | The alpha channel matched libheif sample for sample on every fixture; the trailing-bit strictness defect the fixtures route around is recorded in the phase file for a future pull request |
 | | | | |
-| **Canvas `filter` exists since Phase 406** ([task](docs/tasks/canvas-filter-exists-since-phase-406.md)) | | | |
+| ~~**Canvas `filter` exists since Phase 406**~~ **Done in Phase 406** ([phase](docs/phases/406-canvas-filter.md)) ([task](docs/tasks/canvas-filter-exists-since-phase-406.md)) | | | |
 | | | | |
 | **Canvas text styles exist since Phase 417; since Phase 717 an `ex` is the font's measured x-height in both length parsers and `textRendering`'s `optimizeSpeed` unkerns when `fontKerning` is `auto`; since Phase 1483 `letterSpacing` spaces every character (the last one's gap in the advance, not the ink) and a non-zero one turns the optional ligatures off, 70 of 70 fresh-canvas Chromium readings within 0.02px; since Phase 1529 `optimizeSpeed` drops the optional ligatures (`AB` 32 -> 44 on the `977-space` fixture) and keeps `calt`; `fontVariantCaps` asks the face for its features since Phase 1392.** ([task](docs/tasks/canvas-text-styles-exist-since-phase-417.md)) | | | |
 | | | | |
-| **`Path2D` exists since Phase 426** ([task](docs/tasks/path2d-exists-since-phase-426.md)) | | | |
+| ~~**`Path2D` exists since Phase 426**~~ **Done in Phase 426** ([phase](docs/phases/426-path2d.md)) ([task](docs/tasks/path2d-exists-since-phase-426.md)) | | | |
 | | | | |
 | ~~**A `Path2D` preserves all four `roundRect` radii since Phase 443**~~ **Done in Phases 443, 454 and 466** ([phase](docs/phases/443-four-radii-through-a-path.md), [phase](docs/phases/454-roundrect-elliptical-radii.md), [phase](docs/phases/466-roundrect-validates-radii.md)) ([task](docs/tasks/a-path2d-preserves-all-four-roundrect-radii-since-phase-443.md)) | | | |
 | | | | |
@@ -891,11 +893,11 @@ was when the last watch ended.
 | | | | |
 | **Every waiting animation callback runs in one frame** ([task](docs/tasks/1476-every-waiting-animation-callback-runs-in-one-frame.md)) | | | |
 | | | | |
-| **`::before` and `::after` generate since Phase 215** ([task](docs/tasks/before-and-after-generate-since-phase-215.md)) | | | |
+| ~~**`::before` and `::after` generate since Phase 215**~~ **Done in Phase 215** ([phase](docs/phases/215-the-icon-that-had-no-box.md)) ([task](docs/tasks/before-and-after-generate-since-phase-215.md)) | | | |
 | | | | |
 | **The geometry a script reads disagrees with the painted layout.** ([task](docs/tasks/the-geometry-a-script-reads-disagrees-with-the-painted.md)) | | | |
 | | | | |
-| **`<dialog>` gets its UA box and centring since Phase 223** ([task](docs/tasks/dialog-gets-its-ua-box-and-centring-since-phase-223.md)) | | | |
+| ~~**`<dialog>` gets its UA box and centring since Phase 223**~~ **Done in Phase 223** ([phase](docs/phases/223-the-dialog-that-was-never-given-a-box.md)) ([task](docs/tasks/dialog-gets-its-ua-box-and-centring-since-phase-223.md)) | | | |
 | | | | |
 | **A shadow tree's `:host` rules do not reach the host element's own style** ([task](docs/tasks/799-a-shadow-trees-host-rules-do-not-reach-the-host-elements-own-style.md)) | | | |
 | | | | |

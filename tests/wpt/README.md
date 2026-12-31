@@ -194,14 +194,14 @@ with `--quiet`.
 The runner fails when a subtest fails that is not listed, and when a listed
 one passes, so the list stays what is true today.
 
-**20,313 of 20,837 subtests pass in 513 files. 524 are listed in 518 rows:** the 7 below from the DOM
-suites, the 2 in the section on `dom/abort` after them, the 1 of `dom/nodes`, these 255 from the CSS parsing suites (247 grid and 8 flexbox), the 254 in the section on `dom/events` below,
+**20,314 of 20,837 subtests pass in 513 files. 523 are listed in 517 rows:** the 7 below from the DOM
+suites, the 1 in the section on `dom/abort` after them, the 1 of `dom/nodes`, these 255 from the CSS parsing suites (247 grid and 8 flexbox), the 254 in the section on `dom/events` below,
 and the 5 in the section on `url/` after it (Phase 1457 vendored it, Phase 1539 took 36 of its rows out as a rule). The 73 rows that waited for `formData()` are gone from the list in Phase 1513, which
 taught the engine to read a `multipart/form-data` body back: the 3 of `fetch/api/response`
 (`no-body-form-data`) and the 70 of `url/urlencoded-parser.any.js` (35 inputs, each through a
 Request and a Response). The encoding suite's
 script tests had 1 row here until Phase 1434 and have none now; the section below says what it was.
-Phase 1598 took the family's whole IDNA bucket (93 rows) and the word with them, and Phase 1625 took its `url/failure.html` bucket (392 rows, 450 subtests) and the two words `no-window-open` and `send-beacon-no-url-check` with it.
+Phase 1598 took the family's whole IDNA bucket (93 rows) and the word with them. Phase 1625 took its `url/failure.html` bucket (392 rows, 450 subtests) and the two words `no-window-open` and `send-beacon-no-url-check` with it.
 
 
 | Reason | Subtests | What it is |
@@ -214,11 +214,11 @@ Phase 1598 took the family's whole IDNA bucket (93 rows) and the word with them,
 | `test-checks-parent-global` | 1 | `domparsing/innerhtml-05.xhtml` calls `assert_throws_dom('SyntaxError', …)` without `window[0].DOMException` when setting `innerHTML` on an element from `window[0]`. The engine throws `window[0]`'s exception, as browsers do: a node's realm is its document's, so the binding's current realm is `window[0]`'s. The same rule is what `dom/nodes/Document-createElement.html` asks of 240 subtests that name the frame's constructor, and no implementation passes both. See [`docs/findings/68-the-realm-of-a-domexception.md`](../../docs/findings/68-the-realm-of-a-domexception.md) |
 | the three below | 6 | Where the test and the standard, or the test and XML, disagree: `serializer-standard-moved` ×2 (the vendored test predates the 2026-09-01 standard change), `serializer-not-well-formed` ×3 (one, the issue-44 attribute case; two, `xml-serialization.xhtml` doctype subtests expecting unquoted `"""` inside a `PUBLIC` literal), `serializer-another-tree` ×1 (issue 45). The section below says which of these is the engine's doing |
 
-### `dom/abort`: 35 of 37, and what the other 2 are
+### `dom/abort`: 36 of 37, and what the other one is
 
 Phase 1616 vendored the family — seven files under `dom/abort/` at the pin, six
 of them tests and one a resource they load — and the runner takes all six: 37
-subtests, 35 of them green. `AbortController`, `AbortSignal.abort()`,
+subtests, 36 of them green. `AbortController`, `AbortSignal.abort()`,
 `AbortSignal.timeout()`, `AbortSignal.any()`, a signal's `reason`,
 `throwIfAborted` and an `abort` listener that removes itself all answer what the
 two references answer, which is what a family of six files costs when the API
@@ -229,7 +229,16 @@ this runner does not wait on, so it would report no subtest to list or to pass.
 | Reason | Subtests | What it is |
 | :--- | ---: | :--- |
 | `abort-any-not-flattened` | 1 | `AbortSignal.any()` puts its abort algorithm on the signal it was handed, where DOM first builds a list of *native* signals and puts it on the origin; and `signal_abort` runs a signal's abort algorithms before it fires the signal's own `abort` event, where the standard's steps fire first (§5.4 step 5) and run after (step 7). The order the five listeners answer is `41230` against `01234`, and either rule alone still fails — [finding 1616](../../docs/findings/1616-a-composite-signal-was-linked-to-the-composite.md) walks it |
-| `detached-frame-timer-runs` | 1 | `AbortSignal.timeout(5)` made in an `<iframe>` that is then removed: the signal aborts anyway, because the timer guards on `realm->alive` and a detached document is not a dead realm. HTML stops running a detached document's tasks; the same boundary the two "a removed frame's …" rows want |
+
+`detached-frame-timer-runs` left the table in Phase 1688
+([phase](../../docs/phases/1688-a-detached-frames-timeout-does-not-abort.md),
+[finding 1688](../../docs/findings/1688-a-detached-frames-timeout-still-aborted.md)):
+`AbortSignal.timeout()`'s timer asked `realm->alive`, and a document removed from the
+window's tree is not a dead realm, so the signal aborted after its frame was gone.
+The timer now asks `document_is_detached_frame()` first, which Phase 1498 wrote for
+exactly this boundary, and the family is 36 of 37. The rest of that boundary — every
+other task of a detached document, which the two "a removed frame's …" rows want — is
+still open.
 
 ### `dom/events`: 254 of 869, and what the other 615 are
 
@@ -352,11 +361,10 @@ every `\uXXXX` escape above U+007F and ignoring surrogate pairs, while
 failed **588 subtests in 530 rows** and the suite read **19,001 of 20,137, 0
 unlisted** — measured on the merged tree, and equal to what `--shim-body-json` had
 predicted on the unfixed one, subtest for subtest, which is the diagnostic's whole
-reason for existing. **Phase 1598 left it at 455 failing subtests in 397 rows; Phase 1625 took the family to 5 subtests in 5 rows, and the suite to 20,313 of 20,837.** Four things moved since that 588: Phase 1492 took this family from 7,509
+reason for existing. **Phase 1598 left it at 455 failing subtests in 397 rows; Phase 1625 took the family to 5 subtests in 5 rows, and the suite to 20,314 of 20,837.** Four things moved since that 588: Phase 1492 took this family from 7,509
 subtests to 8,032, Phase 1513 taught the engine to read a `multipart/form-data` body back and
-removed all 70 of the family's `no-body-form-data` rows with it, Phase 1539 retired 36
-rows as a rule instead of a listing, and Phase 1625 retired 392 rows of `failure.html` — `sendBeacon()`
-and `window.open()` now parse the URL they are given and throw before they answer `false` or `null`. **Those 36 held to the subtest across both corpus
+removed all 70 of the family's `no-body-form-data` rows with it, and Phase 1539 retired 36
+rows as a rule instead of a listing. Phase 1625 retired 392 rows more — `sendBeacon()` and `window.open()` now parse the URL they are given and throw before they answer `false` or `null`. **Those 36 held to the subtest across both corpus
 changes**, which is what checking the blob is for: `url/url-setters-stripping.any.js` is the
 same file at `9af3c02fff5c` as at `f2b7b7add0`, so the rows were never an artefact of one
 corpus. The table below is counted from this head.

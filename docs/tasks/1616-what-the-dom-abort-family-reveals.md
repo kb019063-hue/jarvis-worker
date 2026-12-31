@@ -15,13 +15,19 @@ where the standard's steps fire first and run after. The five listeners answer
 — [finding 1616](../findings/1616-a-composite-signal-was-linked-to-the-composite.md)
 walks the order and gives the two wrong answers (`01423`, `12340`).
 
-**2. A detached frame's `AbortSignal.timeout()` still aborts** — one subtest,
+**2. A detached frame's `AbortSignal.timeout()` still aborts** — ~~one subtest~~
+**done in Phase 1688**: the timer asks `document_is_detached_frame()` before it aborts, so a
+signal made in a frame that is then removed never fires
+([phase](../phases/1688-a-detached-frames-timeout-does-not-abort.md),
+[finding](../findings/1688-a-detached-frames-timeout-still-aborted.md)); the family is 36 of 37
+and the listing is one row shorter. As it stood: one subtest,
 listed as `detached-frame-timer-runs`. `timeout` guards its timer on
 `realm->alive`, and a document removed from the window's tree is not a dead realm.
 The boundary the two "a removed frame's …" rows want is the same one: stop running
 a detached document's tasks.
 
-**Still open:** both. `python3 tools/conformance/run_wpt.py --filter dom/abort`
+**Still open:** the `AbortSignal.any()` half only (Phase 1688 mended the other; #1681 has it).
+`python3 tools/conformance/run_wpt.py --filter dom/abort`
 prints them in seconds; each unlists its row when fixed, and `tests/wpt/README.md`
 retires the word with it.
 

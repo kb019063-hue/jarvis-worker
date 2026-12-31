@@ -667,7 +667,7 @@ was when the last watch ended.
 | **Relative links in docs/ are written from the repo root and break on GitHub** ([task](docs/tasks/1404-relative-links-in-docs-are-written-from-the-root.md)) | | | |
 | | | | |
 | ~~**Eleven rows of "Open tasks" are done, and the table still says open**~~ **Done in #1590** ([task](docs/tasks/1574-eleven-rows-of-open-tasks-are-done.md)) | | | |
-| ~~**Five more rows of "Open tasks" are done, and the table still says open**~~ **Done in #1619** ([task](docs/tasks/1619-five-more-rows-of-open-tasks-are-done.md)) | | | |
+| | | | |
 | ~~**Four further rows of "Open tasks" are done, and the table still says open**~~ **Done in #1702** ([task](docs/tasks/1702-four-further-rows-of-open-tasks-are-done.md)) | | | |
 | | | | |
 | ~~**`ARCHITECTURE.md`'s Known gaps contradicts the tree in four clauses**~~ **Done in #1479** ([task](docs/tasks/1443-the-frozen-known-gaps-list-contradicts-the-tree.md)) | | | |
@@ -694,7 +694,7 @@ was when the last watch ended.
 | | | | |
 | **The sanitizer lane's floor quotes a corpus that no longer exists** ([task](docs/tasks/1671-the-sanitizer-lane-s-floor-quotes-a-corpus-that-no-longer-exists.md)) | | | |
 | | | | |
-| **The `dom/abort` family lists two defects now that it is vendored** ([task](docs/tasks/1616-what-the-dom-abort-family-reveals.md)) | | | |
+| **The `dom/abort` family lists two defects now that it is vendored** — the `AbortSignal.timeout()` half is [done in Phase 1688](docs/phases/1688-a-detached-frames-timeout-does-not-abort.md) ([finding](docs/findings/1688-a-detached-frames-timeout-still-aborted.md)), and the family is 36 of 37 ([task](docs/tasks/1616-what-the-dom-abort-family-reveals.md)) | | | |
 | | | | |
 | ~~**The reftest copy (tests/wpt-reftests) has no date, so no run says how old it is**~~ **Done in #1563** ([pull request](https://github.com/kb019063-hue/jarvis-worker/pull/1563), no phase: a check in the runner and a document) ([task](docs/tasks/1563-the-reftest-copy-has-no-date.md)) | | | |
 | | | | |
@@ -782,7 +782,7 @@ was when the last watch ended.
 | | | | |
 | **The harness's evalScript runs a script** ([task](docs/tasks/1532-the-harnesss-evalscript-runs-a-script.md)) | | | |
 | | | | |
-| **The refused `delete` and its message are done since Phase 123** ([task](docs/tasks/the-refused-delete-and-its-message-are-done-since-phase-123.md)) — done in [Phase 1094](docs/phases/1094-a-refused-delete-names-its-object.md) | | | |
+| ~~**The refused `delete` and its message are done since Phase 123**~~ **Done in Phases 123, 249 and 265** ([phase](docs/phases/123-a-strict-delete-refuses.md), [phase](docs/phases/249-array-writes-that-must-refuse.md), [phase](docs/phases/265-a-write-to-an-array-index-asks-the-chain.md)) ([task](docs/tasks/the-refused-delete-and-its-message-are-done-since-phase-123.md)) — done in [Phase 1094](docs/phases/1094-a-refused-delete-names-its-object.md) | | | |
 | | | | |
 | **An array method no longer copies its receiver, since Phase 129** ([task](docs/tasks/an-array-method-no-longer-copies-its-receiver-since-phase.md)) | | | |
 | | | | |
@@ -829,7 +829,7 @@ was when the last watch ended.
 | | | | |
 | **GC leak audit & native-capture tracing** ([task](docs/tasks/gc-leak-audit-native-capture-tracing.md)) | | | |
 | | | | |
-| **HTTPS certificate test coverage remains partial.** ([task](docs/tasks/https-certificate-test-coverage-remains-partial.md)) | | | |
+| **HTTPS certificate test coverage remains partial.** ([task](docs/tasks/https-certificate-test-coverage-remains-partial.md)) ([phase](docs/phases/1689-a-crls-malformed-next-update-is-exercised.md), [finding](docs/findings/1689-the-crls-third-date-had-no-fixture.md)) | | | |
 | | | | |
 | **A built-in constructor refuses a call since Phase 396** ([task](docs/tasks/a-built-in-constructor-refuses-a-call-since-phase-396.md)) | | | |
 | | | | |
@@ -877,7 +877,7 @@ was when the last watch ended.
 | | | | |
 | ~~**Canvas shadows exist since Phase 391; since Phase 677 the capture keeps off-canvas pixels and the blur buffer is the capture's bounding box plus the blur's reach; since Phase 693 the filter reads the same off-canvas sources over a plane covering canvas and every source band.**~~ **Done in Phases 391, 557, 677 and 700** ([phase](docs/phases/391-canvas-shadows.md), [phase](docs/phases/557-canvas-shadow-blur-gaussian.md), [phase](docs/phases/677-canvas-shadow-off-canvas-sources-and-bounding-box-blur.md), [phase](docs/phases/700-canvas-filter-reads-offcanvas-sources.md)) ([task](docs/tasks/canvas-shadows-exist-since-phase-391.md)) | | | |
 | | | | |
-| **Audio/Video (`HTMLMediaElement`, `MediaSource`, Web Audio), WebCodecs and WebGL 1/2 — since Phase 229; MP4/Ogg since 1464, WebM 1505, MP3 1537, MPEG-TS 1566 and MPEG-PS 1591, both graded since 1624/1699, layers I/II decode 1567** ([task](docs/tasks/audio-video-htmlmediaelement-mediasource-web-audio.md)) | `src/render/Mp4Container.cpp`, `src/render/OggContainer.cpp`, `src/render/WebmContainer.cpp`, `src/render/Mp3Container.cpp`, `src/render/MpegTsContainer.cpp`, `src/render/MediaAudioCodecs.cpp`, `src/render/MpegPsContainer.cpp` | [phase 1464](docs/phases/1464-media-container-demux.md) | PCM matches ffmpeg; MPEG audio within s16 step; TS/PS graded three ways; rest refuses with reasons |
+| **Audio/Video (`HTMLMediaElement`, `MediaSource`, Web Audio), WebCodecs and WebGL 1/2 — since Phase 229; MP4/Ogg since 1464, WebM 1505, MP3 1537, MPEG-TS 1566 and MPEG-PS 1591, graded since 1624/1699, layers I/II decode 1567/1704** ([task](docs/tasks/audio-video-htmlmediaelement-mediasource-web-audio.md)) | `src/render/Mp4Container.cpp`, `src/render/OggContainer.cpp`, `src/render/WebmContainer.cpp`, `src/render/Mp3Container.cpp`, `src/render/MpegTsContainer.cpp`, `src/render/MediaAudioCodecs.cpp`, `src/render/MpegPsContainer.cpp` | [phase 1464](docs/phases/1464-media-container-demux.md) | PCM matches ffmpeg; MPEG audio within s16 step; TS/PS graded three ways; rest refuses with reasons |
 | | | | |
 | **WebRTC does not exist** ([task](docs/tasks/1368-webrtc-does-not-exist.md)) | | | |
 | | | | |
@@ -947,9 +947,11 @@ was when the last watch ended.
 | | | | |
 | **A box under `scale`, `translate`, `zoom`, `clip-path`, `clip`, `filter`, `mask-image` or a paused animation is painted as if the rule were not there** ([task](docs/tasks/1123-scale-clip-path-filter-and-mask-change-nothing-in-the-picture.md)) | | | |
 | | | | |
+| **A `clip-path` declaration loses its function name after earlier `clip-path` declarations in one process** ([task](docs/tasks/1684-a-clip-path-declaration-loses-its-function-name-after-earlier-ones.md)) | | | |
+| | | | |
 | **A float, a box with `overflow` other than `visible` and an inline-block grow to their lowest float although they have a height of their own** ([task](docs/tasks/1156-a-box-with-a-height-of-its-own-grows-to-its-lowest-float.md)) | | | |
 | | | | |
-| **A line is only as high as the inline-flex or inline-grid on it** ([task](docs/tasks/1151-a-line-is-only-as-high-as-the-inline-flex-or-grid-on-it.md)) | | | |
+| ~~**A line is only as high as the inline-flex or inline-grid on it**~~ **Done in Phases 1158, 1263 and 1612** ([phase](docs/phases/1158-a-line-is-only-as-high-as-the-inline-flex-or-grid-on-it.md), [phase](docs/phases/1263-a-line-boxs-baseline-is-a-whole-pixel.md), [phase](docs/phases/1612-the-two-remainders-of-a-lines-height-measured.md)) ([task](docs/tasks/1151-a-line-is-only-as-high-as-the-inline-flex-or-grid-on-it.md)) | | | |
 | | | | |
 | **An `inline-flex` box is aligned by its last item's baseline, not its first's** ([task](docs/tasks/1546-an-inline-flex-box-is-aligned-by-its-first-items-baseline.md)) | | | |
 | | | | |
@@ -969,6 +971,8 @@ was when the last watch ended.
 | | | | |
 | ~~**SVG presentation properties do not see the cascade: a `<style>` rule for `letter-spacing`, `font-size` or `fill` reaches no SVG element**~~ **Done in Phase 1700** ([phase](docs/phases/1700-a-nested-svgs-own-diagonal-is-the-percentage-basis-inside-it.md), [finding](docs/findings/1700-the-percentage-basis-was-the-roots-diagonal.md)) ([task](docs/tasks/1352-svg-presentation-properties-do-not-see-the-cascade.md)) | | | |
 | | | | |
+| **A `<use>` instance's viewport is the percentage basis inside it** ([task](docs/tasks/1703-a-use-instances-viewport-is-the-percentage-basis-inside-it.md)) | | | |
+| | | | |
 | | | | |
 | **scrollIntoView: transformed geometry and asynchronous boundaries** ([task](docs/tasks/1373-scroll-into-view-boundaries.md)) | | | |
 | | | | |
@@ -981,5 +985,3 @@ was when the last watch ended.
 | ~~**A private name minted in another realm is the same slot**~~ **Done in Phase 1490** ([phase](docs/phases/1490-private-brand-is-not-shared-between-realms.md)) ([task](docs/tasks/1490-a-private-name-minted-in-another-realm-is-the-same-slot.md)) | include/litebird/js/JsInterpreter.hpp | [phase 1490](docs/phases/1490-private-brand-is-not-shared-between-realms.md), [finding 1490](docs/findings/1490-the-serial-reset-in-every-realm-so-two-realms-minted-one-brand.md) | 10 test262 realm brand-check tests gained; each realm's first class minted serial 1, so two realms' `#m` were one slot and the brand check waved foreign instances through |
 | | | | |
 | **Decorators did not parse at all** ([task](docs/tasks/1571-decorators-did-not-parse.md)) | src/js/JsParser.cpp, src/js/JsLexer.cpp, include/litebird/js/JsParser.hpp, include/litebird/js/JsLexer.hpp | [phase 1571](docs/phases/1571-decorator-syntax-parses.md), [finding 1571](docs/findings/1571-every-at-sign-was-an-invalid-token.md) | 20 test262 decorator syntax tests gained (15,645 → 15,665); the DecoratorList grammar parses and is retained on class/member nodes — evaluating the decorators is the class evaluator's follow-up |
-| | | | |
-| **Accessor fields did not parse** ([task](docs/tasks/accessor-fields-did-not-parse.md)) | | | |

@@ -58,17 +58,17 @@ Only `src/js/DomWindowBindings.cpp`, in three places:
 | :-- | :-- |
 | `url/failure.html` | **1,387 of 1,387** subtests, 0 listed, 0 unlisted |
 | `url/` | **8,027 of 8,032** in 31 files, **5** fail as listed, 0 unlisted — the family listed 548 before Phase 1539 and 455 after Phase 1598 |
-| `make wpt` | **20,313 of 20,837** in 513 files, **524** listed in 518 rows, 0 unlisted; `WPT_FLOOR` 19,863 → 20,313 |
+| `make wpt` | **20,314 of 20,837** in 513 files, **523** listed in 517 rows, 0 unlisted; `WPT_FLOOR` 19,864 → 20,314 |
 | the listing | 392 lines out, none added, none renamed: every line `url/failure.html` had is gone, and the file has none |
 | `tests/suites/1625-…cpp` | 19 sentences; with `src/js/DomWindowBindings.cpp` back at `main` it stops at its `openBad` sentence, so it holds this phase |
 
 The 450 subtests are the whole of both words and no other line moved, which for a corpus this
 size is the sign that the change is the rule and not the measurement: `dom/events` still lists
-254, `dom/abort` 2, `dom/nodes` 1, the CSS suites still list 255, and `domparsing` still lists 7 —
-524 together, counted by `--filter` family by family rather than added up from prose. The figures
+254, `dom/abort` 1 since Phase 1688, `dom/nodes` 1, the CSS suites still list 255, and `domparsing` still lists 7 —
+523 together, counted by `--filter` family by family rather than added up from prose. The figures
 here are from the merged tree: this phase was sent back for conflicts with the six shared
 number files, and `make wpt`, `--filter` per family and `make -j2 test` were all run again after
-Phase 1598's IDNA bucket and Phase 1616's `dom/abort` had landed on it.
+Phase 1598's IDNA bucket, Phase 1616's `dom/abort` family and Phase 1688's detached-frame timer had landed on it.
 
 ## What is left of `url/`, and of the rule
 

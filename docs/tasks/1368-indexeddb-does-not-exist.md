@@ -68,9 +68,27 @@ finding [1692](../findings/1692-the-in-line-key-path-ignored-its-dots.md) and
 `multiEntry` and dotted key paths (the second finding was that a store's in-line
 key path ignored its dots); and `getAll`/`getAllKeys` on the store itself. An
 index keeps no second copy of anything — a query walks the records and asks each
-for its keys — so it cannot disagree with what it indexes. **Cursors are the rest
-of step 4 and are not here**: `openCursor`, `openKeyCursor`, `continue`,
-`advance` and the four directions.
+for its keys — so it cannot disagree with what it indexes.
+
+**Step 4's cursor half is in since Phase 1772** ([phase](../phases/1772-indexeddb-step-4-cursors.md),
+[finding](../findings/1772-a-read-only-transaction-was-not-read-only.md)):
+`openCursor` and `openKeyCursor` on a store and on an index, with `continue`,
+`continue(key)`, `advance`, `continuePrimaryKey`, `update` and `delete`, and the
+four directions (`next`, `nextunique`, `prev`, `prevunique`); a cursor is one
+request answered again, so `null` at the end is the request's answer and not a
+second request. Two things of the standard are still not here: a direction the
+engine does not name is a `TypeError` where it is asked, but a `continue()`
+while the previous step's request is still unanswered is not an
+`InvalidStateError`. And the finding is worth a line of its own — **a `readonly`
+transaction was not read-only**: `put`, `add`, `delete` and `clear` on a store,
+and `update`/`delete` on a cursor, wrote in one, where a browser throws
+`ReadOnlyError`. They are refused now. **Step 4 is done.**
+
+What step 4 does not do, in its own words: a cursor has no "iterating" flag
+(above); `cursor.update()` writes over the record on a task, so a record that
+went out from under the cursor is an `error` event on the request rather than an
+exception; and `IDBCursor` is an illegal constructor whose `instanceof` answers
+only through the prototype, the same shape `IDBIndex` has.
 
 ## The other half of step 3, worked out before it is written
 

@@ -28,7 +28,8 @@ TEST(intl_relativetimeformat_formats_french) {
         eq('canonical tag', new Intl.RelativeTimeFormat('FR-fr').resolvedOptions().locale, 'fr-FR');
         eq('first French tag', new Intl.RelativeTimeFormat(['fr', 'en']).resolvedOptions().locale, 'fr');
         eq('first regional French tag', new Intl.RelativeTimeFormat(['fr-FR', 'en']).resolvedOptions().locale, 'fr-FR');
-        throws('unsupported Japanese remains bounded', RangeError, function () { new Intl.RelativeTimeFormat('ja'); });
+        throws('unsupported Chinese remains bounded', RangeError, function () { new Intl.RelativeTimeFormat('zh'); });
+        eq('accepts Japanese', new Intl.RelativeTimeFormat('ja').format(1, 'day'), '1 日後');
         throws('invalid unit', RangeError, function () { rtf('fr', 'long', 'always').format(1, 'fortnight'); });
         throws('nonfinite value', RangeError, function () { rtf('fr', 'long', 'always').format(Infinity, 'day'); });
         eq('plural unit alias', rtf('fr', 'long', 'always').format(2, 'days'), 'dans 2 jours');

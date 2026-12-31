@@ -8792,9 +8792,13 @@ JsValue CanvasRenderingContext2D::to_js_value(std::shared_ptr<CanvasRenderingCon
         // `isPointInPath(path, x, y, rule)` shifts every argument by one.
         if (auto path = path_arg(args, 0)) {
             if (args.size() >= 3) {
+                // Conversions run before consulting document lifetime: either
+                // valueOf may discard the canvas's frame or throw.
+                const float x = static_cast<float>(js_to_number(args[1]));
+                const float y = static_cast<float>(js_to_number(args[2]));
+                if (get_ctx()->html_document_discarded()) return JsValue::make_boolean(false);
                 return JsValue::make_boolean(get_ctx()->is_point_in_path_object(
-                    static_cast<float>(args[1].to_number()),
-                    static_cast<float>(args[2].to_number()), *path, parse_fill_rule_arg(args, 3)));
+                    x, y, *path, parse_fill_rule_arg(args, 3)));
             }
             return JsValue::make_boolean(false);
         }

@@ -4735,6 +4735,13 @@ JsInterpreter::Flow JsInterpreter::exec_for_each(const ForEachStmt* stmt, const 
             for (auto& key : all) seen.insert(std::move(key));
         }
         for (const auto& key : keys) {
+            // §7.4.9: the enumeration iterator asks HasProperty at each
+            // step, so a key deleted before its turn — own, inherited or
+            // an array index — is passed over, while a deleted-and-
+            // re-added key is there again when asked (Phase 1757). The
+            // ask is existence, not enumerability: a key made
+            // non-enumerable mid-loop is still visited.
+            if (!subject.has_property(key)) continue;
             if (!run_body(JsValue::make_string(key))) break;
         }
         return result;

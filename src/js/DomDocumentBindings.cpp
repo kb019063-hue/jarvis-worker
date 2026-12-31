@@ -190,6 +190,13 @@ void setup_document(Iface& I) {
             return r.make("DOMImplementation", state);
         });
     });
+    // `document.all`: the [[IsHTMLDDA]] exotic object (HTML Standard) --
+    // callable returning null, `typeof` "undefined", falsy. One per
+    // document, cached like `implementation`; each creation takes the
+    // realm current when first read.
+    I.node_getter(doc, "all", [](Realm& r, Node& self) {
+        return cached(wrap(r, self), "all", []() { return JsValue::make_html_dda(); });
+    });
     I.node_getter(doc, "URL", [](Realm&, Node& self) { return str(as_document(self).url()); });
     I.node_getter(doc, "documentURI", [](Realm&, Node& self) { return str(as_document(self).url()); });
     I.node_getter(doc, "compatMode", [](Realm&, Node& self) {

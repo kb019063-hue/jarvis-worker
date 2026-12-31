@@ -68,7 +68,7 @@ browsing context it does not have, and is named below rather than left implied.
 | :-- | :-- |
 | the three files | `Event-dispatch-click.html` **33/33**, `Event-dispatch-click.tentative.html` 6/6, `Event-dispatch-single-activation-behavior.html` **132/132** |
 | `dom/events` | **642 of 868** in 179 files, **226** listed in 220 rows, 0 unlisted — the family's words went from eleven to ten |
-| `make wpt` | **20,341 of 20,836** in 513 files, **495** listed in 489 rows, 0 unlisted; `WPT_FLOOR` 20,314 → 20,341 |
+| `make wpt` | **20,342 of 20,836** in 513 files, **494** listed in 488 rows, 0 unlisted; `WPT_FLOOR` 20,314 → 20,342 |
 | the listing | 28 lines out, none added, none renamed; `form-activation-on-dispatched-click` is retired |
 | `tests/suites/1746-…cpp` | 13 readings; with the four engine files back at `main` it stops at its `disabled` sentence |
 | the other families | css 255, domparsing 7, url 5, encoding/streams/fetch 0 — unchanged, counted by `--filter` |

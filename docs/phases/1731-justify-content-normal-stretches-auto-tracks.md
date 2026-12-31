@@ -1,6 +1,6 @@
-# Phase 1719: `justify-content: normal` stretches auto tracks, `start` does not
+# Phase 1731: `justify-content: normal` stretches auto tracks, `start` does not
 
-[Finding 1719](../findings/1719-justify-content-start-stretched-like-normal.md).
+[Finding 1731](../findings/1731-justify-content-start-stretched-like-normal.md).
 The task is
 [1661-justify-start-and-normal-share-one-value](../tasks/1661-justify-start-and-normal-share-one-value.md).
 
@@ -31,7 +31,7 @@ Chromium keeps an `auto auto` grid's tracks at 30px and 90px under
 
 ## Measured
 
-The new suite, `tests/suites/1719-justify-content-normal-stretches-auto-tracks.cpp`:
+The new suite, `tests/suites/1731-justify-content-normal-stretches-auto-tracks.cpp`:
 a 300px grid of `auto auto` with 30px and 90px items (Chromium 158's
 answers) under `start` (second item x=30), `normal` (x=120, tracks
 stretched 120/180), no declaration (x=120, the initial value),

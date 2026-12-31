@@ -9,13 +9,13 @@ Measured on `main` `956680fe4` (probe `.scratch-next/fg/page4.html` of the phase
 grid of `auto auto` with items of 30 and 90 px and `justify-content: start` puts the second item at
 `x = 30` in Chromium, and at `x = 120` on the engine.
 
-**Done in Phase 1719**
-([phase](../phases/1719-justify-content-normal-stretches-auto-tracks.md),
-[finding](../findings/1719-justify-content-start-stretched-like-normal.md)):
+**Done in Phase 1731**
+([phase](../phases/1731-justify-content-normal-stretches-auto-tracks.md),
+[finding](../findings/1731-justify-content-start-stretched-like-normal.md)):
 `JustifyContent::Normal` is its own value (and the initial value), the
 grid's auto-track stretch is gated on it alone, and flex reads `normal`
 as `flex-start` exactly as before. The suite is
-`tests/suites/1719-justify-content-normal-stretches-auto-tracks.cpp`.
+`tests/suites/1731-justify-content-normal-stretches-auto-tracks.cpp`.
 
 ## Files
 

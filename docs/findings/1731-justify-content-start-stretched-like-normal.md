@@ -1,7 +1,7 @@
-# Finding 1719: `justify-content: start` stretched like `normal`
+# Finding 1731: `justify-content: start` stretched like `normal`
 
-- **Phase:** [1719](../phases/1719-justify-content-normal-stretches-auto-tracks.md)
-- **Suite:** `tests/suites/1719-justify-content-normal-stretches-auto-tracks.cpp`
+- **Phase:** [1731](../phases/1731-justify-content-normal-stretches-auto-tracks.md)
+- **Suite:** `tests/suites/1731-justify-content-normal-stretches-auto-tracks.cpp`
 - **Date:** 2026-12-31
 
 ## What a page saw

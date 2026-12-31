@@ -1,4 +1,4 @@
-// Phase 1719, finding 1719: `justify-content: normal` is its own
+// Phase 1731, finding 1731: `justify-content: normal` is its own
 // value, apart from `start`. In a grid, normal stretches auto tracks
 // with the container's free space (Grid §12.6, Align §10) and start
 // leaves them at content width; sharing one value made the engine

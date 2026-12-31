@@ -58,8 +58,11 @@ engine's own**, each with a word in
 | `no-cross-origin-isolation` | 2 | `self.crossOriginIsolated` is not a global at all |
 | `no-idlharness` | 1 | the copy has no `/resources/idlharness.js`, so the file reports one `(harness)` failure |
 
-No engine file moved. The suite reads **19,875 of 20,856 subtests in 521 files,
-981 listed, 0 failing and unlisted**, which is `WPT_FLOOR`.
+No engine file moved. The suite reads **20,325 of 20,856 subtests in 521 files,
+531 listed in 525 rows, 0 failing and unlisted**, which is `WPT_FLOOR`. Measured
+on the merged tree: this branch is main's own figures plus the family's — main was
+at 20,314 of 20,837 with 523 listed in 517 rows when Phase 1625's `url/` cleanup
+landed, and `hr-time` adds 11 passes, 19 subtests, 8 files and 8 rows.
 
 ## What is worth knowing from it
 

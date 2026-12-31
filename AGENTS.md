@@ -786,7 +786,7 @@ was when the last watch ended.
 | | | | |
 | ~~**A `JSON.parse` reviver is told the text it read, since Phase 405**~~ **Done in Phase 405** ([phase](docs/phases/405-the-reviver-was-never-told-what-it-read.md)) ([task](docs/tasks/a-json-parse-reviver-is-told-the-text-it-read-since-phase-2.md)) | | | |
 | | | | |
-| **The other well-known symbols are still keyed by their names** ([task](docs/tasks/1726-the-other-well-known-symbol-keys-still-spell-their-names.md)) | | | |
+| ~~**The other well-known symbols are still keyed by their names**~~ **Done in Phase 1776** ([phase](docs/phases/1776-the-other-well-known-symbols-keep-keys-of-their-own.md), [finding](docs/findings/1776-thirteen-keys-that-were-still-strings.md)) ([task](docs/tasks/1726-the-other-well-known-symbol-keys-still-spell-their-names.md)) | | | |
 | | | | |
 | **Three text properties keep whatever value they are handed: `text-decoration-style`, `text-underline-position` and `text-overflow` had no grammar** ([task](docs/tasks/three-text-properties-keep-whatever-value-they-are-handed.md)) | | | |
 | | | | |

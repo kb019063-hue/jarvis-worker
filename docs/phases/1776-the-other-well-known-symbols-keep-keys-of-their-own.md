@@ -73,6 +73,13 @@ on both trees:
 | `make verify-bytecode` | 0 failures | 0 failures |
 | `make test` | 1,293 suites pass, then `Killed` (signal 9) at `web_browser_server_and_http11_gzip_chunked_cors_and_gui_e2e` | 1,294 suites pass, then the same suite's own assertion |
 
+After merging `main` (which had moved 108 commits, `2ad04f9a0`), the head was
+measured again: test262 15,669 of 15,686 with the same 17, `js-conformance`
+1,203/1,203, dom 678/678, url 1,188/1,188, xml 1,718/1,718, diff-trees
+1,500/1,500 with 0 differ, diff-xml 3,000/3,000, `verify-bytecode` 0 failures,
+and WPT 20,326 of 20,856 in 521 files with 530 listed and 0 unlisted (the 11
+more subtests are `main`'s own vendoring since this phase's base).
+
 The unit suite's tail is the sandbox's: with suite 906's timing budget raised
 so the run can get past it, `main`'s tree is killed at the browser-server
 end-to-end suite and this head fails that suite's own assertion there, one

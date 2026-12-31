@@ -152,6 +152,108 @@
       }
     },
     {
+      "name": "layer1_lsf_hand.mp3",
+      "path": "tests/media/mp3/layer1_lsf_hand.mp3",
+      "kind": "mp3",
+      "made_by": "hand-built (ISO/IEC 13818-3 Layer I): ten MPEG-2 128 kbps 22.05 kHz mono frames, band 0 allocated at 4 sample bits, the rest silent, scalefactor 0, one padded every second",
+      "pyav_opens": true,
+      "expect": {
+        "container": "mp3",
+        "status": "Ok",
+        "version": "MPEG2",
+        "layer": 1,
+        "bitrate": 128,
+        "rate": 22050,
+        "channels": 1,
+        "frames": 10,
+        "samples_per_frame": 384,
+        "decode": {
+          "layer": 1,
+          "pcm_written": true,
+          "pcm_frames": 3840,
+          "pcm_md5": "fa1ab03b3323983020e0e1e13f0aa09b",
+          "max_diff_bound": 1
+        }
+      }
+    },
+    {
+      "name": "layer2_lsf25_hand.mp3",
+      "path": "tests/media/mp3/layer2_lsf25_hand.mp3",
+      "kind": "mp3",
+      "made_by": "hand-built (ISO/IEC 13818-3 Layer II): ten MPEG-2.5 32 kbps 11.025 kHz mono frames (the LSF fifth allocation table, thirty subbands), band 0 at the grouped three-level class, per-frame scalefactors cycling 0-6",
+      "pyav_opens": true,
+      "expect": {
+        "container": "mp3",
+        "status": "Ok",
+        "version": "MPEG2.5",
+        "layer": 2,
+        "bitrate": 32,
+        "rate": 11025,
+        "channels": 1,
+        "frames": 10,
+        "samples_per_frame": 1152,
+        "decode": {
+          "layer": 2,
+          "pcm_written": true,
+          "pcm_frames": 11520,
+          "pcm_md5": "085049f3398018114892079595cd0da6",
+          "max_diff_bound": 1
+        }
+      }
+    },
+    {
+      "name": "layer2_lsf_encoded.mp3",
+      "path": "tests/media/mp3/layer2_lsf_encoded.mp3",
+      "kind": "mp3",
+      "made_by": "ffmpeg's mp2 encoder (MPEG-2 Layer II, 64 kbps mono 22.05 kHz, one second of a 440 Hz sine) through the PyAV wheel",
+      "pyav_opens": true,
+      "expect": {
+        "container": "mp3",
+        "status": "Ok",
+        "version": "MPEG2",
+        "layer": 2,
+        "bitrate": 64,
+        "rate": 22050,
+        "channels": 1,
+        "frames": 20,
+        "pyav_packets": 21,
+        "samples_per_frame": 1152,
+        "decode": {
+          "layer": 2,
+          "pcm_written": true,
+          "pcm_frames": 23040,
+          "pcm_md5": "fb76509f48d6fb1cd69e81c62dc7b449",
+          "max_diff_bound": 1
+        }
+      }
+    },
+    {
+      "name": "layer2_lsf_stereo_encoded.mp3",
+      "path": "tests/media/mp3/layer2_lsf_stereo_encoded.mp3",
+      "kind": "mp3",
+      "made_by": "ffmpeg's mp2 encoder (MPEG-2 Layer II, 96 kbps stereo 24 kHz, one second of a 440 Hz sine) through the PyAV wheel",
+      "pyav_opens": true,
+      "expect": {
+        "container": "mp3",
+        "status": "Ok",
+        "version": "MPEG2",
+        "layer": 2,
+        "bitrate": 96,
+        "rate": 24000,
+        "channels": 2,
+        "frames": 21,
+        "pyav_packets": 22,
+        "samples_per_frame": 1152,
+        "decode": {
+          "layer": 2,
+          "pcm_written": true,
+          "pcm_frames": 24192,
+          "pcm_md5": "fe3c9e1c1219a9080970f57494b61e7d",
+          "max_diff_bound": 1
+        }
+      }
+    },
+    {
       "name": "refused_free_format.mp3",
       "path": "tests/media/mp3/refused_free_format.mp3",
       "kind": "mp3",

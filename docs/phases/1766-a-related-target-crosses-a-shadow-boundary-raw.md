@@ -54,9 +54,11 @@ inside one tree looked right: the field and the listener were in the same tree.
   (52930192540, job 163870967159) stopped on the same suite for the same reason —
   `218.11 ms` of the `200` it allows beside the other 973 of stretch 0 — which is
   `main`'s own failure in run 52913059398 (`210.392 ms`, same assertion, tree
-  `4383fab`), and no engine suite of this branch failed: the run cannot be
-  re-triggered from here (`gh run rerun` and the API both answer 403), so the
-  head was pushed again and the lane retested.
+  `4383fab`, whose re-run 52925607937 passed), and no engine suite of this branch
+  failed. The run cannot be re-triggered from here (`gh run rerun` and the API
+  both answer 403), so the head was pushed again, and run 52934020100 lost the
+  same race by `203.038 ms` on a suite that reads 16 ms of the 1,700 it allows
+  when it runs alone.
 - Bite proof: taking the block out of `invoke_listeners` again and rebuilding
   fails the suite at its first assertion with **six of the 23 lines** wrong — the
   window and the target of the closed tree (`INPUT#shadowInput` for `DIV#host`),

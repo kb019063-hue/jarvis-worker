@@ -1,10 +1,13 @@
 # Danda loses paragraph context at word and digit boundaries
 
-**Still open:** the shaping/layout boundary does not pass full paragraph
-script context to an isolated word. A danda-only word is shaped without its
-Latin or Indic neighbors. Phase 927 retains the legacy Dev2 plan when there
-is no strong boundary, rather than break the Indic cases main already gets
-right; it does not claim standalone or word-spaced punctuation parity.
+~~**Still open:** the shaping/layout boundary does not pass full paragraph
+script context to an isolated word.~~ **Done in #1650**: the paragraph's
+strong-script endpoints are resolved around each word and passed as a plan
+(`FontRenderer::danda_context_plan`), so an isolated danda takes the browser's
+plan — Dev2 at a Devanagari edge, the shared neighbour script when both sides
+agree, the default plan when the paragraph has none. Isolated dandas and
+spaced Latin pairs now match Chromium; bounded cases and the digit-policy
+cases below are unchanged.
 
 The independent Chromium158/main/PR trial in Phase 927 keeps eight existing
 wrong answers visible after its ten improvements (zero LOST):
@@ -25,7 +28,8 @@ Reproduce after building Phase 927's configured CLI:
 python3 tests/font/927-check-devanagari-script-render.py --diagnostic-context
 ```
 
-Current result **0/2**, exit1, before and after the repair. For the separate
+Current result **0/2**, exit1, before the repair; **2/2** after it (PR #1650).
+For the separate
 209-question browser trial, see the phase's `927-build-browser-trial.py` and
 `tools/watch/try.sh` commands. A future repair must preserve the already-right
 mixed, leading/trailing Indic, doubled and spaced Indic cases. Merely making

@@ -9253,22 +9253,22 @@
           "font": "features",
           "text": "।",
           "start": 0,
-          "script": "Deva"
+          "script": "latn"
         }
       ],
       "rows": [
         {
           "font": "features",
-          "glyph": 281,
-          "advance": 60.0,
+          "glyph": 280,
+          "advance": 20.0,
           "x_offset": 0.0,
           "y_offset": 0.0,
           "cluster": 0
         }
       ],
-      "advance": 60.0,
-      "ink_extent": 30,
-      "black_area": 600
+      "advance": 20.0,
+      "ink_extent": 20,
+      "black_area": 400
     },
     {
       "name": "leading-deva-964",
@@ -10113,22 +10113,22 @@
           "font": "features",
           "text": "॥",
           "start": 0,
-          "script": "Deva"
+          "script": "latn"
         }
       ],
       "rows": [
         {
           "font": "features",
-          "glyph": 281,
-          "advance": 60.0,
+          "glyph": 280,
+          "advance": 20.0,
           "x_offset": 0.0,
           "y_offset": 0.0,
           "cluster": 0
         }
       ],
-      "advance": 60.0,
-      "ink_extent": 30,
-      "black_area": 600
+      "advance": 20.0,
+      "ink_extent": 20,
+      "black_area": 400
     },
     {
       "name": "leading-deva-965",

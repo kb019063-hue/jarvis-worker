@@ -8,8 +8,9 @@ the trial page #1613 put in the tree reported nine of its 296 lines apart from C
 158.0.8127.0 on the landed tree, five of them that shape, and
 `tools/computed/1752-bad-url-token-probe.py`, which asks 45 shapes at 8 doors of jsdom
 31.0.0, Chromium 158 and this engine, found **116 of 346 graded reads where both references
-agree and this engine differs** (measured on main `6ac3139`, and re-measured the same at the base
-of this re-land, `02d7671ad5`). They agree because a url token that is bad takes its declaration
+agree and this engine differs** (measured on main `6ac3139`, re-measured the same at the base of
+this re-land `02d7671ad5`, and **64** at `9552f6f50`, the head main had reached when this branch
+merged it in — main closed fifty-two of those reads on its own while the row stood reverted). They agree because a url token that is bad takes its declaration
 with it.
 
 **This row is a re-land.** It was first landed as #1656 and reverted from main with #1691’s lot in
@@ -71,45 +72,48 @@ and a row has to say what it still leaves the engines disagreeing on before anot
 into the same ground. Run `make -j2 all` first; without a binary every read comes out DEAD and the
 tool still prints a total.
 
-Measured on main `02d7671ad5`, which carried the revert:
+Measured three times, at each tree this branch has stood on:
 
-| Instrument | main as it stands | with this row’s code |
-| --- | --- | --- |
-| row’s own, 45 shapes at 8 doors, 346 reads | 116 disagreeing, 23 split by references | 2 disagreeing, 23 split |
-| wide, 25 shapes at 14 doors, 350 reads | 146 disagreeing, 57 split | 24 disagreeing, 57 split |
+| Instrument | main `02d7671ad5`, cut | main `9552f6f50`, merged | with this row's code on the merge |
+| --- | --- | --- | --- |
+| row's own, 45 shapes at 8 doors, 346 reads | 116 disagreeing, 23 split by references | 64 disagreeing, 23 split | 2 disagreeing, 23 split |
+| wide, 25 shapes at 14 doors, 350 reads | 146 disagreeing, 57 split | 62 disagreeing, 57 split | 20 disagreeing, 57 split |
 
-The row’s code mends 122 of the wide instrument’s 146 and opens none: `comm` between the two
-lists of disagreeing reads found no key that the row added. The 23 splits the row’s own instrument
-reports are the same 23 before and after it, so nothing is lost at the doors it does ask.
+The row's code mends 122 of the wide instrument's 146 at the cut and 42 of its 62 at the merge, and
+opens none at either: `comm` between the two lists of disagreeing reads found no key the row added.
+The 23 splits the row's own instrument reports are the same 23 before and after it, so nothing is
+lost at the doors it does ask. Main closed four of the wide instrument's reads while this row stood
+reverted — Phase 1721's url scan, which is why the branch merges it and says so below — so what is
+left to mend is twenty reads in three families, not twenty-four in four.
 
-**Still open — twenty-four agreement gaps the wide instrument measured (`scratch/wide1752-row.txt`
-against `scratch/wide1752-base.txt`), in four families of door:**
+**Still open — twenty agreement gaps the wide instrument measured on the merged tree
+(`scratch/wide1752-merged.txt` against `scratch/wide1752-mergedbase.txt`), in three families of door:**
 
 | Door | Reads | What the instrument printed |
 | --- | --- | --- |
 | a declaration inside a `@keyframes` block | 8 | ours `urla b`, `urlab`, `var--y`, `calcvar--y`, `rgb1, 1` where both references read `''`, and ours `''` where the references read `url(a\28 b)`, `url("a(b")`, `url("a}}")` — at `url-ws-eof`, `url-paren-eof`, `url-escape`, `url-quoted`, `var-eof`, `calc-eof`, `func-eof`, `mask-eof` |
 | the `CSS.supports(property, value)` function | 7 | ours `true` where the references say `false` for `mask-image`, `background-image`, `list-style-image` with `url(a(b)` and for `image-set(url(a.png) 1x`; ours `false` where they say `true` for `mask-image: url(a`, `margin-top: var(--y`, `margin-top: calc(var(--y` |
-| a rule whose unterminated url swallows its `}` | 4 | `mask-eof` at the sheet read (ours `''`, refs `url("a}")`), at the rule's own `cssText` (ours `#w1 { --k: 1px; }`, refs `#w1 { --k: 1px; mask-image: url("a}"); }`), and inside `@media` and `@supports` (ours `''`, refs `url("a}}")`) |
 | an unclosed call at the end of the input | 5 | ours `2` against `3` for `getPropertyValue().length` and ours `0px` against `5px` computed, at `margin-top: var(--y`, at `margin-top: calc(var(--y`, and `--x: var(--y` read computed |
 
-The third family and the fourth are one missing piece: the rule that consumes the remnants of a
-bad url is not `CssParser::consume_url_token`, it is the component-value loop of
-`css_custom_property`, and without it the engine ends the declaration at the quote instead of at
-the `}`. The fourth is also the shape the trial page still reports: both references keep an
-unclosed `var(` at the end of a **regular** property's value and substitute the name, and this
-engine drops it; the place that knows the shape is #997's EOF recovery
-(`eof_length_math_property` and `unclosed_calc_source` in `src/js/DomStyleBindings.cpp`), which
-covers `calc(` and the math functions and no call of any other name; and the value the references
-would store is itself a split — jsdom writes `var(--y)`, Chromium `var(--y` — so the mending can
-only be graded on the count and the computed read. `--x: var(--y` at a custom property is already
-kept, and `setProperty` on an unclosed call stands in the 23 splits with `width: url(20px)`, which
-jsdom leaves `auto` and Blink computes `784px`.
+The last family is the shape the trial page still reports: both references keep an unclosed `var(`
+at the end of a **regular** property's value and substitute the name, and this engine drops it; the
+place that knows the shape is #997's EOF recovery (`eof_length_math_property` and
+`unclosed_calc_source` in `src/js/DomStyleBindings.cpp`), which covers `calc(` and the math functions
+and no call of any other name; and the value the references would store is itself a split — jsdom
+writes `var(--y)`, Chromium `var(--y` — so the mending can only be graded on the count and the
+computed read. `--x: var(--y` at a custom property is already kept, and `setProperty` on an unclosed
+call stands in the 23 splits with `width: url(20px)`, which jsdom leaves `auto` and Blink makes
+`784px`.
 
 The first family is not url parsing at all: a declaration inside a `@keyframes` block never reaches
 `CssParser::parse_declaration`, so none of this row's doors, and no door of the two rows before it,
-can reach it. The second is a door that answers from another reader: at the `@supports` **rule**
-door, which is `CssParser::supports_declaration`, this row's fix reads as both references do, so it
-is `CSS.supports()` that needs the same question asked of it.
+can reach it. The second is a door that answers from another reader: at the `@supports` **rule** door,
+which is `CssParser::supports_declaration`, this row's fix reads as both references do — the wide
+instrument puts no gap there — so it is `CSS.supports()` that needs the same question asked of it.
+The four reads this row left open at the cut and main closed meanwhile were the rule-body ones:
+`mask-eof` at the sheet read, at the rule's own `cssText`, and inside `@media` and `@supports`, where
+an unterminated url used to swallow its rule's `}`; Phase 1721's url scan is what mended them, and
+this branch merges that scan with this row's mark in the same three scans.
 
 This row is *not* the substitution scanner — Phase 1555 is that, landed.
 
@@ -142,10 +146,13 @@ python3 tools/computed/1752-bad-url-token-page.py
 WATCH_STATE=/tmp/watch TRY_LOT=build/litebird bash tools/watch/try.sh --cases ': ' tests/computed/1752-bad-url-token
 ```
 
-Measured on `02d7671ad5`, the head this re-land was cut from, Chromium 158.0.8127.0 the voice: **346 lines, differ from the browser
-main 119, with it 5, mended 114, LOST 0**; 45 cases read whole, main 23, with it 44, **LOST 0**.
-The five lines left are one shape — `margin-top: var(--y` unclosed at the end of an attribute —
-in the table above. The 1555 page re-run says 9 → 5, mended 4, LOST 0.
+Measured on main's head `9552f6f50`, which this branch merges, Chromium 158.0.8127.0 the voice:
+**346 lines, differ from the browser main 69, with it 5; mended 64, LOST 0**; 45 cases read whole,
+main 21, with it 44, **LOST 0**. At the head this re-land was cut from (`02d7671ad5`) the same two
+runs said 119 → 5, mended 114, and 23 → 44, both LOST 0 — main closed fifty of those lines
+while the row stood reverted. The five lines left are one shape, `margin-top: var(--y` unclosed at
+the end of an attribute, in the table above. The 1555 page re-run says main 7, with it 5, mended 2,
+LOST 0 (at the cut head it was 9 → 5, mended 4, LOST 0).
 
 `tools/watch/try.sh` needs main's binary at `$WATCH_STATE/pm/litebird`
 (`git worktree add --detach /tmp/m origin/main`, built once) and Chromium, which

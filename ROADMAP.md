@@ -203,7 +203,7 @@ task file has them in the order in which they can land.
 | :--- | :--- | :--- |
 | 41 | **WebAssembly** — 2.0 without SIMD runs since Phase 1368 ([phase](docs/phases/1368-webassembly-modules-are-decoded-validated-and-run.md)); **tail calls run since Phase 1606** ([phase](docs/phases/1606-webassembly-tail-calls.md), [finding](docs/findings/1606-a-tail-call-pushed-the-frame-it-could-have-reused.md)): `return_call` and `return_call_indirect` reuse the caller's frame, 100,000 deep is constant stack, and the proposal's own two scripts are vendored and pass 108 of 108 commands; SIMD, threads, exceptions and the rest of 3.0 are open ([task](docs/tasks/1368-webassembly-runs-since-phase-1368.md)). | L |
 | 42 | **Service workers** — the Cache API first, then registration, `fetch` events, updates and the disk ([task](docs/tasks/1368-service-workers-do-not-exist.md)). | XL |
-| 43 | **WebRTC** — offers and answers, ICE, DTLS, data channels; media last ([task](docs/tasks/1368-webrtc-does-not-exist.md)). | XL |
+| 43 | **WebRTC** — signalling, pending/current descriptions, `EventTarget`, and `RTCError`/`RTCErrorEvent` run since Phases 1617 and 1709 ([phase 1617](docs/phases/1617-webrtc-offers-and-answers-without-a-network.md), [phase 1709](docs/phases/1709-webrtc-signalling-descriptions-and-rtcerror.md), [finding 1709](docs/findings/1709-webrtc-signalling-descriptions-and-rtcerror.md)); ICE, DTLS, SCTP data channels and media remain open ([task](docs/tasks/1368-webrtc-does-not-exist.md)). | XL |
 
 ## Deliberate non-goals
 

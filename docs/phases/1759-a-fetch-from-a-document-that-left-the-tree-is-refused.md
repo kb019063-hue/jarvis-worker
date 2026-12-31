@@ -72,5 +72,9 @@ detached realm, the canvas context-loss, the interface-object hiding, the
 32-realm cap, and the `AbortSignal.any()` half of row 1616.
 
 **A note on the sandbox.** The full local `make test` here is subject to the
-rotating worker-startup flake (Phases 1620/1647/1666/1688/1739); CI's
-`Build & unit tests` is where the whole run is judged.
+rotating worker-startup flake (Phases 1620/1647/1666/1688/1739), and a run
+under load fails timing suites too: this branch's full run stopped in
+`906-getcomputedstyle-with-many-container-rules`, whose own control read
+2.13 ms and whose 32 calls then took 222 ms of a 200 ms budget, and which passes
+alone at 14 ms of 1,700. CI's `Build & unit tests` is where the whole run is
+judged.

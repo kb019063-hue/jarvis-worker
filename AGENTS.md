@@ -972,6 +972,8 @@ was when the last watch ended.
 | | | | |
 | ~~**SVG presentation properties do not see the cascade: a `<style>` rule for `letter-spacing`, `font-size` or `fill` reaches no SVG element**~~ **Done in Phase 1700** ([phase](docs/phases/1700-a-nested-svgs-own-diagonal-is-the-percentage-basis-inside-it.md), [finding](docs/findings/1700-the-percentage-basis-was-the-roots-diagonal.md)) ([task](docs/tasks/1352-svg-presentation-properties-do-not-see-the-cascade.md)) | | | |
 | | | | |
+| **A `<use>` instance's viewport is the percentage basis inside it** ([task](docs/tasks/1703-a-use-instances-viewport-is-the-percentage-basis-inside-it.md)) | | | |
+| | | | |
 | | | | |
 | **scrollIntoView: transformed geometry and asynchronous boundaries** ([task](docs/tasks/1373-scroll-into-view-boundaries.md)) | | | |
 | | | | |

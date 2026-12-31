@@ -121,10 +121,11 @@ struct MpegAudioPcm {
     std::vector<std::vector<float>> channels;
 };
 
-/// Decodes an MPEG-1 audio stream's Layers I and II to planar float PCM,
+/// Decodes an MPEG audio stream's Layers I and II to planar float PCM,
 /// the subband synthesis the layers share (Annex B's matrix, ring and
-/// window). Layer III stays refused with its recorded reason — its own
-/// piece — and so does the low-sampling-frequency extension's tables.
+/// window), in MPEG-1 and in the low-sampling-frequency extension
+/// (MPEG-2 and MPEG-2.5: Phase 1704). Layer III stays refused with its
+/// recorded reason — its own piece.
 bool decode_mpeg_audio_layers_1_2(const uint8_t* data, std::size_t size,
                                   MpegAudioPcm& out, std::string& error);
 

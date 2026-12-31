@@ -123,8 +123,10 @@ each of them writes only in a `readwrite` transaction, and still passes.
 
 ## What is still open
 
-- **Step 5, the disk**, is the last of the five: the store is in memory, one
-  table for the process, and gone when the process is.
+- **Step 5, the disk** — in since [Phase 1785](1785-indexeddb-step-5-the-disk.md):
+  a database is a file for each origin, read back when its origin's first
+  database is opened, with a per-origin quota that answers
+  `QuotaExceededError`.
 - A cursor has no "iterating" flag: the standard's `InvalidStateError` for
   `continue()` while the previous step's request is still unanswered is not
   raised, and a second `continue` before the first runs simply queues.

@@ -701,6 +701,8 @@ was when the last watch ended.
 | | | | |
 | **A declaration list, parsed and serialised by three implementations** ([task](docs/tasks/847-a-declaration-list-parsed-and-serialised.md)) | | | |
 | | | | |
+| **A url token that holds a parenthesis ends the declaration that holds it** ([task](docs/tasks/1752-a-url-token-that-holds-a-paren-is-refused.md)) | | | |
+| | | | |
 | **A custom property whose value holds braces ends the enclosing rule early in layout** ([task](docs/tasks/1721-a-custom-property-whose-value-holds-braces-ends-the-enclosing-rule-early-in-layout.md)) | | | |
 | | | | |
 | **Comment token boundaries outside concrete margin separators** ([task](docs/tasks/1315-comment-token-boundaries.md)) | | | |

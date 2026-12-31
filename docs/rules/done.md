@@ -90,7 +90,7 @@ says how a new entry is added.
   wrote "WIP: is off the title and the pull request is ready"; #682 was
   made ready under `WIP:` seven minutes later. Under `WIP:` a pull request is finished to no tool, and one that
   is ready as well is made a draft again by the landing session. The
-  command is `gh api -X PATCH "repos/{owner}/{repo}/pulls/N" -f
+  command is `python3 tools/ci/ghpost.py title N`
   title='...'` (`merge N` prints it whole), and `gh pr view N --json
   title,isDraft` shows whether it took. That night a watch was on, and
   the landing session took the `WIP:` off both. With no watch on, each

@@ -112,8 +112,21 @@ One absence is recorded there: #1636's unbounded-PES spanning merged
 in the morning lot and was taken back when the watch reverted that
 lot at midday, so main refuses an unbounded PES again today and the
 oracle records that refusal; the spanning grading joins the manifest
-when #1636 re-lands. Layer III, the low-sampling-frequency
-extension's tables, and the HTMLMediaElement wiring stay open.
+when #1636 re-lands.
+**#1704** (31 December 2026) lands the low-sampling-frequency
+extension's tables #1567 recorded as their own piece: the Layers
+I/II decoder reads MPEG-2 and MPEG-2.5 headers with the extension's
+bitrate and sample-rate tables and selects Layer II's fifth
+allocation table for every LSF stream, as ISO/IEC 13818-3 and
+FFmpeg's `ff_mpa_l2_select_table` state it — the demux half
+(#1537) had walked those frames for a year while the decode half
+refused them ([`docs/phases/1704-lsf-mpeg-audio-decode.md`](docs/phases/1704-lsf-mpeg-audio-decode.md),
+[finding 1704](docs/findings/1704-the-extension-has-its-own-table.md));
+the mp3 family gains four LSF fixtures (encoded Layer II at
+22.05 kHz mono and 24 kHz stereo, hand-built Layer I at 22.05 kHz
+and MPEG-2.5 Layer II at 11.025 kHz) graded against FFmpeg's own
+decode, and the demux half stands at 565/565. Layer III (in both
+extensions) stays open.
 **#1711** (31 December 2026) wires the element to the demuxed
 containers — the wiring named open since #1464: the element's load
 path sniffs every container the row's demuxers parse and answers what

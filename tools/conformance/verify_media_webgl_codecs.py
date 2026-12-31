@@ -1619,8 +1619,11 @@ def verify_demux(binary: Path, corpus: dict, quiet: bool = False) -> tuple[int, 
                             a = struct.unpack("<%dh" % n, engine_s16[:2 * n])
                             b = struct.unpack("<%dh" % n, pd["bytes"][:2 * n])
                             diff = max((abs(x - y) for x, y in zip(a, b)), default=0)
-                            check(f"{fx['name']} decode frames vs ffmpeg", pd["samples"] == dec["pcm_frames"],
-                                  f"ffmpeg {pd['samples']} vs manifest {dec['pcm_frames']}")
+                            # pcm_frames counts frames per channel (the engine's
+                            # num_frames); ffmpeg's interleaved count spans channels.
+                            check(f"{fx['name']} decode frames vs ffmpeg",
+                                  pd["samples"] // chans == dec["pcm_frames"],
+                                  f"ffmpeg {pd['samples'] // chans} per channel vs manifest {dec['pcm_frames']}")
                             check(f"{fx['name']} decode difference bound",
                                   diff <= dec["max_diff_bound"],
                                   f"engine vs ffmpeg max |s16 diff| {diff}, bound {dec['max_diff_bound']}")

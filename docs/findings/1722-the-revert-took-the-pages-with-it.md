@@ -3,9 +3,10 @@
 `3cd387b45` reverted the merge of pull request #1691 and "restored the tree of
 74a938c", because that merge had carried an unlanded tree into `main` and broken
 the run. The revert was right about what it was fixing. What it also did was
-delete every commit that had landed on top of the merge it undid — Phase 1680
-among them: three canvas pages in `tests/render/reftests.json`, a phase file, a
-finding, a task file, and a clause in `ROADMAP.md` row 8.
+delete every commit that had landed on top of the merge it undid — the three
+canvas pages a first attempt at this row (pull request #1680) had added to
+`tests/render/reftests.json`, its phase file, its finding, its task file, and
+its clause in `ROADMAP.md` row 8.
 
 Nothing failed. `make render-conformance` went from 101 pages to 95 and stayed
 green, because a corpus with fewer pages is a corpus that matches fewer pages;
@@ -24,6 +25,7 @@ Two things worth carrying forward:
   itself in `ROADMAP.md` row 8 as *54 assertions over six pages … 101/101* —
   and the phase file exists so the six pages can be found again.
 
-Phase [1722](../phases/1722-globalalpha-the-blend-modes-and-webgl-drawing.md)
+Phase [1722](../phases/1722-the-canvas-corpus-restored-and-extended.md)
 restores the four things the revert took and adds the three pages this phase
-was claimed for.
+was claimed for, all six under this phase's number, since a file this repository
+adds where every pull request adds its own is called by its own number.

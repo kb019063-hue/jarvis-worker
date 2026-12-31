@@ -328,7 +328,13 @@ WATCH_OFF_TEXT = (
 
 
 def gh(*arguments: str, check: bool = True) -> str:
-    result = subprocess.run(("gh",) + arguments, capture_output=True, text=True)
+    """`gh`, run through tools/ci/ghjson.exec_gh — the fleet's one transport.
+
+    The contract is unchanged, because callers depend on it: a failure still ends this script with
+    the command and gh's stderr. What changed is that there is now a timeout (600 s): without one,
+    a `gh` that hung inside `landed N` left an agent waiting forever with neither an answer nor an
+    error."""
+    result = ghjson.exec_gh(*arguments)
     if check and result.returncode != 0:
         sys.exit(f"gh {' '.join(arguments)}\n{result.stderr.strip()}")
     return result.stdout
@@ -748,7 +754,13 @@ def all_pages(fetch, most: int = COMMENT_PAGES) -> list[dict]:
 
     Half of it would be worse than none: the newest comments are on the
     last page, and what `written_since` shows is what stands after the
-    agent's last word."""
+    agent's last word.
+
+    This is NOT ghjson.read_pages, and the difference is the contract, not an oversight:
+    read_pages raises when a page will not read, and this returns nothing at all, because
+    its callers print "no notes" and must not print a partial thread as if it were a
+    complete one. Anyone tempted to unify them should change `written_since` and the
+    `landed N` output with it, not just this call."""
     found: list[dict] = []
     for page in range(1, most + 1):
         more = fetch(page)

@@ -117,14 +117,39 @@ def lines(text: str) -> list:
     return out
 
 
-def gh(*arguments: str, check: bool = True, timeout: int = 300) -> str:
-    """Run `gh`, and return its stdout. `check=False` returns empty on a failure."""
+MAX_PAGES = 200          # a list walk gives up rather than growing forever
+DEFAULT_TIMEOUT = 600      # seconds; three of the fleet's five callers had no timeout at all
+
+
+def exec_gh(*arguments: str, timeout: int = DEFAULT_TIMEOUT) -> subprocess.CompletedProcess:
+    """The one place that knows how to run `gh`. Returns the process; never exits.
+
+    Five tools call `gh` today, each with its own habit: `check_pr.py` and `vendor.py` and
+    `run_report.py` set no timeout, `gate.py` wants the exit code back rather than an exception,
+    `record.py` prefixes failures with its own name, and `run_report.py` parses with a bare
+    `json.loads` that never got the repair below. Unifying the command is the point; unifying the
+    error handling is not, because those contracts are what their callers depend on and a watch loop
+    that starts raising where it used to see a code will misbehave quietly. So this returns the
+    completed process for each tool to translate, and raises only when `gh` itself cannot run —
+    which is a different fault from the API answering no, and the only one no caller can handle.
+
+    `timeout` is why this exists as much as the shape of the return is: a hung `gh` inside
+    `landed N` is an agent waiting forever with no answer and no error, and inside CI it burns a
+    job until GitHub's own limit. 600 s is generous against the largest call the fleet makes
+    (a board page, a run's job list) and makes "never answered" impossible to sit on.
+    """
     try:
-        done = subprocess.run(("gh",) + tuple(arguments), capture_output=True, text=True, timeout=timeout)
+        return subprocess.run(("gh",) + tuple(arguments), capture_output=True, text=True,
+                              timeout=timeout)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(f"gh {' '.join(arguments[:3])} did not answer within {timeout}s") from None
     except (OSError, subprocess.SubprocessError) as error:
-        if check:
-            raise RuntimeError(f"gh {' '.join(arguments[:3])}: {error}") from None
-        return ""
+        raise RuntimeError(f"gh {' '.join(arguments[:3])}: {error}") from None
+
+
+def gh(*arguments: str, check: bool = True, timeout: int = DEFAULT_TIMEOUT) -> str:
+    """Run `gh`, and return its stdout. `check=False` returns empty on a failure."""
+    done = exec_gh(*arguments, timeout=timeout)
     if done.returncode != 0:
         if check:
             raise RuntimeError(f"gh {' '.join(arguments[:3])}: {(done.stderr or '').strip()[:300]}")
@@ -132,7 +157,39 @@ def gh(*arguments: str, check: bool = True, timeout: int = 300) -> str:
     return done.stdout
 
 
-def gh_json(*arguments: str, check: bool = True, timeout: int = 300):
+def read_pages(path: str, per_page: int = 100, limit: int | None = None) -> list:
+    """Every page of a list endpoint, through `read`.
+
+    `check_pr.py` and `record.py` each walk this loop by hand today, and a hand-rolled page walk
+    has one failure mode that matters: it stops early and returns what it got. A board read that
+    came back short is a note nobody sees, which is the same class of fault as a read that returned
+    empty and was believed. So a page that will not parse raises, and only a short page ends the
+    walk.
+    """
+    out: list = []
+    page = 1
+    while True:
+        joiner = "&" if "?" in path else "?"
+        found = read(f"{path}{joiner}per_page={per_page}&page={page}")
+        if not isinstance(found, list):
+            raise RuntimeError(f"ghjson: {path} page {page} answered with a "
+                               f"{type(found).__name__}, not a list")
+        out += found
+        if limit is not None and len(out) >= limit:
+            return out[:limit]
+        if len(found) < per_page:
+            return out
+        if page >= MAX_PAGES:
+            # An endpoint that ignores `page` would otherwise answer full pages forever. This was
+            # not hypothetical: a first draft of the test fed exactly that, and the suite was
+            # killed by the kernel for growing a list without end.
+            raise RuntimeError(f"ghjson: {path} is still answering full pages after {MAX_PAGES} "
+                               f"pages ({len(out)} items); it is not paging, and returning what "
+                               "we had would read as a complete answer")
+        page += 1
+
+
+def gh_json(*arguments: str, check: bool = True, timeout: int = DEFAULT_TIMEOUT):
     """`gh ...` and parse what it printed."""
     return loads(gh(*arguments, check=check, timeout=timeout))
 
@@ -398,6 +455,82 @@ def self_test() -> int:
 
     finally:
         module.gh, module.raw, module.token, urllib.request.urlopen = real_gh, real_raw, real_token, real_urlopen
+
+    # --- the transport: one place runs gh, and it never decides for the caller.
+    module = sys.modules[__name__]
+    real_run = subprocess.run
+    try:
+        class _Done:
+            def __init__(self, code=0, out="ok", err=""):
+                self.returncode, self.stdout, self.stderr = code, out, err
+
+        # A non-zero answer comes back as a process, not as an exception or an exit:
+        # gate needs the code to tell an empty board from an unreadable one.
+        subprocess.run = lambda *a, **kw: _Done(1, "", "gh: Not Found (HTTP 404)")
+        done = exec_gh("api", "x")
+        good.append(done.returncode == 1 and "404" in done.stderr)
+        print(f"  {'ok  ' if good[-1] else 'FAIL'}  {'a failed call returns the process, it does not raise':52s}")
+
+        # Silence is not an answer: a hung gh now says so.
+        def hang(*a, **kw):
+            raise subprocess.TimeoutExpired(a[0], kw.get("timeout", 1))
+        subprocess.run = hang
+        try:
+            exec_gh("api", "x", timeout=7)
+            good.append(False)
+        except RuntimeError as error:
+            good.append("7s" in str(error))
+        print(f"  {'ok  ' if good[-1] else 'FAIL'}  {'a hung gh raises with the timeout it used':52s}")
+
+        def missing(*a, **kw):
+            raise FileNotFoundError("gh not installed")
+        subprocess.run = missing
+        try:
+            exec_gh("api", "x")
+            good.append(False)
+        except RuntimeError:
+            good.append(True)
+        print(f"  {'ok  ' if good[-1] else 'FAIL'}  {'a gh that cannot run raises rather than returning nothing':52s}")
+
+        # read_pages: full pages keep going, a short page ends it, a limit truncates
+        # deliberately, and a page that will not read is raised rather than dropped.
+        real_read = module.read
+        try:
+            module.read = lambda path: [{"n": i} for i in range(100)] if "&page=1" in path \
+                else [{"n": 100}]
+            good.append(len(read_pages("repos/o/r/issues/1/comments", per_page=100)) == 101)
+            print(f"  {'ok  ' if good[-1] else 'FAIL'}  {'read_pages walks to the short page':52s}")
+            good.append(len(read_pages("repos/o/r/issues/1/comments", per_page=100, limit=50)) == 50)
+            print(f"  {'ok  ' if good[-1] else 'FAIL'}  {'read_pages honours a limit':52s}")
+            def broken_page(path):
+                raise RuntimeError("gh could not read it")
+            module.read = broken_page
+            try:
+                read_pages("repos/o/r/issues/1/comments")
+                good.append(False)
+            except RuntimeError:
+                good.append(True)
+            print(f"  {'ok  ' if good[-1] else 'FAIL'}  {'an unreadable page raises, it is not a short list':52s}")
+            module.read = lambda path: {"unexpected": "object"}
+            try:
+                read_pages("repos/o/r/issues/1/comments")
+                good.append(False)
+            except RuntimeError:
+                good.append(True)
+            print(f"  {'ok  ' if good[-1] else 'FAIL'}  {'a page that is not a list raises':52s}")
+            def always_full(path):
+                return [{"n": i} for i in range(100)]
+            module.read = always_full
+            try:
+                read_pages("repos/o/r/issues/1/comments")
+                good.append(False)
+            except RuntimeError as error:
+                good.append("not paging" in str(error))
+            print(f"  {'ok  ' if good[-1] else 'FAIL'}  {'an endpoint that ignores page is stopped, not looped':52s}")
+        finally:
+            module.read = real_read
+    finally:
+        subprocess.run = real_run
 
     failed = good.count(False)
     print(f"ghjson --self-test: {len(good) - failed}/{len(good)} checks pass")

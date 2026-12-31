@@ -455,3 +455,16 @@ not claim full verification or readiness. Its remaining corpus/differential,
 focused sanitizer and exclusive fuzz checks were not started after the
 full-test blocker. A complete ordinary run remains required before handoff;
 no suite sharding, skips, exclusions or expectation changes stand in for it.
+
+## Next bounded discrimination (claimed, not yet measured)
+
+The person selected **Continue bounded diagnosis**. Compare the existing
+startup wave with eight workers whose message handlers are already installed
+and whose ready messages have all reached the owner **before** applying the
+same synthetic pressure. Then send the numbered messages. This tests whether
+pressure delays allocation/dispatch even without interpreter construction in
+the measured window; it does not remove the protected startup mutex. Add
+read-only per-thread kernel wait-state samples and cgroup memory-pressure
+counters to distinguish reclaim/throttling sleep from CPU-bound work. Keep
+the same dedicated 512 MiB cap, six-second intervention, 30-second watchdog,
+privilege drop, original-window/recovery distinction and no production edits.

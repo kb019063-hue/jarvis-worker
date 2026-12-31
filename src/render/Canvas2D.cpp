@@ -2177,7 +2177,7 @@ CanvasRenderingContext2D::TextLayout CanvasRenderingContext2D::layout_text(const
         if (!has_non_ascii && !has_sep) {
             return FontRenderer::instance().shape_text(
                 text, size_px, parsed.weight, parsed.family, italic, kern, true, false, width_class,
-                lig, 0u, kSyntheticObliqueSkew, caps);
+                lig, 0u, /*script_context_danda=*/0u, kSyntheticObliqueSkew, caps);
         }
 
         const int base_level = text_direction_is_rtl() ? 1 : 0;
@@ -2262,7 +2262,7 @@ CanvasRenderingContext2D::TextLayout CanvasRenderingContext2D::layout_text(const
                 const std::string_view slice(text.data() + b0, b1 - b0);
                 return FontRenderer::instance().shape_text(
                     slice, size_px, parsed.weight, parsed.family, italic, kern, false, false,
-                    width_class, lig, script_ctx, kSyntheticObliqueSkew, caps);
+                    width_class, lig, script_ctx, /*script_context_danda=*/0u, kSyntheticObliqueSkew, caps);
             }
             // Bidi odd-level runs pass codepoints in visual (reversed) order with
             // `pre_reversed=true` so FontRenderer restores logical order for RTL
@@ -2275,7 +2275,7 @@ CanvasRenderingContext2D::TextLayout CanvasRenderingContext2D::layout_text(const
             }
             return FontRenderer::instance().shape_text(
                 rev, size_px, parsed.weight, parsed.family, italic, kern, true, true, width_class,
-                lig, script_ctx, kSyntheticObliqueSkew, caps);
+                lig, script_ctx, /*script_context_danda=*/0u, kSyntheticObliqueSkew, caps);
         };
 
         auto run_script_context = [&](std::size_t cp0, std::size_t cp1) -> uint32_t {

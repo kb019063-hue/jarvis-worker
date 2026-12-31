@@ -48,6 +48,18 @@ the component options — `weekday`, `era`, `year`, `month`, `day`, `hour`,
   **`roundingIncrement`/`roundingPriority`/`trailingZeroDisplay`**. Every one
   is an option Phase 1311 reads and ignores. **`signDisplay` is implemented
   in Phase 1360**, including negative zero after rounding and non-finite values.
+  **`scientific` and `engineering` notation and the two significant-digit
+  options are implemented in [phase 1678](../phases/1678-the-notation-a-number-names.md)**
+  ([finding 1678](../findings/1678-the-notation-was-read-and-ignored.md)): the
+  mantissa carries the fraction digits, the significant digits are ECMA-402
+  1.5's ToRawPrecision, the BigInt door answers both, and `resolvedOptions()`
+  reports `notation` and the significant pair. Two things that phase leaves
+  here: **`compact` notation is read and answers standard notation** (its three
+  widths are CLDR patterns per locale, which this engine does not carry), and
+  the four 2023 rounding options are still refused by name. One measured
+  disagreement is written down there: Chromium 158 drops a currency's own
+  fraction digits under an exponential notation (`€1.235E4`) where Node
+  v22.22.3 keeps them (`€1.23E4`), and the engine follows the browser.
 - **Locale negotiation** — `localeMatcher: "best fit"`, the lookup beyond a
   language's default, and the Unicode extension keywords (`-u-nu-…`,
   `-u-ca-…`) that this phase carries as text. A fifth locale's pattern is a

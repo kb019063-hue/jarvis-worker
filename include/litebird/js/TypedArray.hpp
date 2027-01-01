@@ -67,6 +67,15 @@ JsValue array_buffer_from_bytes(const std::string& bytes);
 JsValue array_buffer_from_bytes(const std::string& bytes, bool resizable,
                                 std::size_t max_byte_length);
 
+/// A `SharedArrayBuffer` copy with the source's fixed/resizable metadata: the
+/// same bytes as `array_buffer_from_bytes` would copy, but the shared brand and
+/// `%SharedArrayBuffer.prototype%`, so the copy answers to the methods of a
+/// shared buffer and to nothing of an ordinary one. A structured clone of a
+/// shared buffer is made with this, so that the type survives the crossing
+/// (HTML §2.7.7's "SharedArrayBuffer" in the serialized value).
+JsValue shared_array_buffer_from_bytes(const std::string& bytes, bool resizable,
+                                       std::size_t max_byte_length);
+
 /// A `Uint8Array` over a copy of `bytes`: the object `new Uint8Array([...])`
 /// makes. This is what `TextEncoder.prototype.encode` answers with, and what a
 /// future `Response` body and `ImageData` want, so it lives beside the
@@ -92,6 +101,8 @@ bool typed_array_write(const JsValue& view, const uint8_t* bytes, std::size_t co
 /// `resizable` and `max_byte_length` describe the buffer itself or a view's
 /// native backing buffer. A detached buffer or out-of-bounds view answers
 /// false: there are no valid bytes/slots to clone.
+/// `shared` is the buffer's brand: true for a `SharedArrayBuffer`, whose
+/// clone has to keep it, and false for an ordinary `ArrayBuffer`.
 inline constexpr int kTypedArrayElementTypeCount = 11;
 
 struct BufferViewInfo {
@@ -102,6 +113,7 @@ struct BufferViewInfo {
     bool length_tracking{false};
     bool resizable{false};
     std::size_t max_byte_length{0};
+    bool shared{false};
     JsValue buffer; // the native [[ViewedArrayBuffer]], never an author Get
 };
 bool buffer_view_info(const JsValue& value, BufferViewInfo& out);
@@ -114,11 +126,18 @@ bool buffer_view_info(const JsValue& value, BufferViewInfo& out);
 const char* js_typed_array_name(const JsValue& value);
 
 /// True when `value` is a live ArrayBuffer a transfer list may move: not
-/// detached, not immutable. `array_buffer_transfer` detaches as it moves,
-/// so a transfer list is validated with this first and the sources detach
-/// only once the packet they are moving into is whole — a failed
-/// `postMessage` leaves the source attached, as Node v22.22.3 answers.
+/// detached, not immutable, and not shared. `array_buffer_transfer` detaches
+/// as it moves, so a transfer list is validated with this first and the
+/// sources detach only once the packet they are moving into is whole — a
+/// failed `postMessage` leaves the source attached, as Node v22.22.3
+/// answers. A `SharedArrayBuffer` is never one of these: the list holds
+/// `ArrayBuffer`s, and a shared buffer has no bytes to move.
 bool array_buffer_is_transferable(const JsValue& value);
+
+/// True when `value` is a `SharedArrayBuffer`: the buffer whose brand a
+/// structured clone has to carry across, and the one a transfer list may not
+/// name.
+bool array_buffer_is_shared(const JsValue& value);
 
 /// True when `value` is an ArrayBuffer at all, detached included (a typed
 /// array, a DataView and everything else are not): the kind question a

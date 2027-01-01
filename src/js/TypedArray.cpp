@@ -3451,6 +3451,23 @@ JsValue array_buffer_from_bytes(const std::string& bytes, bool resizable,
     return make_buffer_object(buffer);
 }
 
+JsValue shared_array_buffer_from_bytes(const std::string& bytes, bool resizable,
+                                       std::size_t max_byte_length) {
+    if (resizable && max_byte_length < bytes.size())
+        js_throw_range_error("SharedArrayBuffer clone maximum is below its byte length");
+    auto buffer = make_fixed_buffer(bytes.size());
+    // The brand is the whole difference here: `allocate_buffer_object` reads
+    // it to choose `%SharedArrayBuffer.prototype%`, and `shared_buffer_of`
+    // reads it to answer the accessors that only a shared buffer has.
+    buffer->shared = true;
+    if (resizable) {
+        buffer->max_byte_length = max_byte_length;
+        buffer->resizable = true;
+    }
+    if (!bytes.empty()) std::memcpy(buffer->bytes.data(), bytes.data(), bytes.size());
+    return make_buffer_object(buffer);
+}
+
 JsValue typed_array_from_bytes(const std::string& bytes) {
     auto data = std::make_shared<TypedArrayData>();
     data->buffer = make_fixed_buffer(bytes.size());
@@ -3479,6 +3496,7 @@ bool buffer_view_info(const JsValue& value, BufferViewInfo& out) {
         out.length_tracking = view->length_tracking;
         out.resizable = view->buffer->resizable;
         out.max_byte_length = view->buffer->max_byte_length;
+        out.shared = view->buffer->shared;
         out.buffer = buffer_object_for(view->buffer);
         return true;
     }
@@ -3490,6 +3508,7 @@ bool buffer_view_info(const JsValue& value, BufferViewInfo& out) {
         out.length_tracking = dv->length_tracking;
         out.resizable = dv->buffer->resizable;
         out.max_byte_length = dv->buffer->max_byte_length;
+        out.shared = dv->buffer->shared;
         out.buffer = buffer_object_for(dv->buffer);
         return true;
     }
@@ -3499,6 +3518,7 @@ bool buffer_view_info(const JsValue& value, BufferViewInfo& out) {
         out.byte_length = buffer->bytes.size();
         out.resizable = buffer->resizable;
         out.max_byte_length = buffer->max_byte_length;
+        out.shared = buffer->shared;
         return true;
     }
     return false;
@@ -3552,7 +3572,12 @@ JsObject* typed_array_prototype_for(int element_type) {
 
 bool array_buffer_is_transferable(const JsValue& value) {
     const auto buffer = buffer_of(value);
-    return buffer && !buffer->detached && !buffer->immutable && !buffer->external;
+    return buffer && !buffer->detached && !buffer->immutable && !buffer->external &&
+           !buffer->shared;
+}
+
+bool array_buffer_is_shared(const JsValue& value) {
+    return shared_buffer_of(value) != nullptr;
 }
 
 bool value_is_array_buffer(const JsValue& value) {

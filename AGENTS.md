@@ -805,7 +805,7 @@ was when the last watch ended.
 | | | | |
 | **`Atomics` is not a name a script knows** ([task](docs/tasks/1376-atomics-does-not-exist.md)) | | | |
 | | | | |
-| **`structuredClone` of a `SharedArrayBuffer` gives back an `ArrayBuffer`** ([task](docs/tasks/1376-a-cloned-shared-buffer-comes-back-ordinary.md)) | | | |
+| ~~**`structuredClone` of a `SharedArrayBuffer` gives back an `ArrayBuffer`**~~ **Done in Phase 1799** ([phase](docs/phases/1799-a-cloned-shared-buffer-keeps-its-brand.md), [finding](docs/findings/1799-the-clone-of-a-shared-buffer-was-an-ordinary-one.md)) ([task](docs/tasks/1376-a-cloned-shared-buffer-comes-back-ordinary.md)) | | | |
 | | | | |
 | **A canvas has an origin-clean flag since Phase 237, and `drawImage` is what can taint it; since Phase 720 the `<img>` source fetches on demand (a draw before layout paints) and the four unusable sources — no `src`, a failed fetch, undecodable bytes, a closed `ImageBitmap` — return without drawing instead of throwing, while a wrong-kind argument keeps its `TypeError`; `OffscreenCanvas` transfer is still open.** ([task](docs/tasks/a-canvas-has-an-origin-clean-flag-since-phase-237-and.md)) | | | |
 | | | | |

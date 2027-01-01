@@ -1705,7 +1705,13 @@ JsValue structured_clone(const JsValue& value, CloneState& state) {
         std::string bytes;
         if (!typed_array_bytes(value, bytes)) throw_data_clone("a detached ArrayBuffer");
         if (info.kind == 1) {
-            JsValue copy = array_buffer_from_bytes(bytes, info.resizable, info.max_byte_length);
+            // A shared buffer keeps its brand across the crossing: the clone
+            // is a `SharedArrayBuffer`, not an ordinary `ArrayBuffer` (HTML
+            // §2.7.7's "SharedArrayBuffer" in the serialized value).
+            JsValue copy = info.shared
+                ? shared_array_buffer_from_bytes(bytes, info.resizable,
+                                                 info.max_byte_length)
+                : array_buffer_from_bytes(bytes, info.resizable, info.max_byte_length);
             state.seen.emplace(value.identity(), copy);
             return copy;
         }
@@ -1846,7 +1852,10 @@ void reserve_transfer_buffers(const JsValue& list, CloneState& state) {
             port = std::dynamic_pointer_cast<MessagePortState>(item.object_val->exotic);
         }
         if (!port) {
-            if (!value_is_array_buffer(item)) {
+            // A `SharedArrayBuffer` is not a transferable: the list holds
+            // `ArrayBuffer`s, and Node v22.22.3 refuses a shared one as an
+            // invalid value, the same as anything else that is not a buffer.
+            if (!value_is_array_buffer(item) || array_buffer_is_shared(item)) {
                 throw_data_clone_plain("Found invalid value in transferList.");
             }
             if (!array_buffer_is_transferable(item)) {

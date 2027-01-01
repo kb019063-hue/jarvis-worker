@@ -507,11 +507,11 @@ bool js_is_symbol_key(const std::string& key);
 // 252): ECMAScript primitives (except symbols), ordinary objects, arrays, the
 // keyed collections, `RegExp`, `Date`, the eight error kinds, `DOMException`,
 // `ArrayBuffer` and the views over one. Repeated references and cycles are
-// represented by node indexes; a buffer node records fixed/resizable metadata,
-// and views point at the one buffer node with their fixed/length-tracking
-// geometry intact, so a message keeps the graph's shape. Host/exotic objects,
-// functions, symbols, and transferables are deliberately rejected by the
-// writer rather than being JSON-coerced.
+// represented by node indexes; a buffer node records fixed/resizable metadata
+// and whether the buffer is shared, and views point at the one buffer node
+// with their fixed/length-tracking geometry intact, so a message keeps the
+// graph's shape. Host/exotic objects, functions, symbols, and transferables
+// are deliberately rejected by the writer rather than being JSON-coerced.
 struct JsStructuredClone {
     enum class Kind : uint8_t {
         Undefined,
@@ -552,6 +552,7 @@ struct JsStructuredClone {
         std::size_t aux2{0};           // Array length; TypedArray/DataView byte offset
         std::size_t aux3{0};           // TypedArray/DataView byte length
         bool resizable{false};         // ArrayBuffer
+        bool shared{false};            // ArrayBuffer: a SharedArrayBuffer
         bool length_tracking{false};   // TypedArray/DataView
         std::vector<std::pair<std::string, std::size_t>> properties;  // Object, Error
         std::vector<std::pair<std::size_t, std::size_t>> entries;     // Map

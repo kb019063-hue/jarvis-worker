@@ -1721,6 +1721,10 @@ private:
                     m_out.nodes[index].string = std::move(bytes);
                     m_out.nodes[index].resizable = info.resizable;
                     m_out.nodes[index].max_byte_length = info.max_byte_length;
+                    // A shared buffer keeps its brand across the crossing: the
+                    // reader builds a `SharedArrayBuffer` for this node, not an
+                    // ordinary one (HTML §2.7.7's "SharedArrayBuffer").
+                    m_out.nodes[index].shared = info.shared;
                     return true;
                 }
                 if (!reserve_node(index)) return false;
@@ -1906,7 +1910,7 @@ bool js_write_structured_clone(const JsValue& value, const std::vector<JsValue>&
         // nothing about a detached buffer, so the kind comes from the
         // buffer-holder test and a detached buffer's refusal says
         // "a detached ArrayBuffer" instead of "not an ArrayBuffer".
-        if (!value_is_array_buffer(item)) {
+        if (!value_is_array_buffer(item) || array_buffer_is_shared(item)) {
             error = "Found invalid value in transferList.";
             return false;
         }
@@ -2005,8 +2009,14 @@ bool js_read_structured_clone(JsStructuredClone& clone, JsValue& out) {
             case JsStructuredClone::Kind::ArrayBuffer:
                 if (node.resizable && node.max_byte_length < node.string.size())
                     { out = JsValue::make_undefined(); return false; }
-                values[i] = array_buffer_from_bytes(node.string, node.resizable,
-                                                    node.max_byte_length);
+                // A node that was written from a shared buffer is read back as
+                // one: the type is part of what crossed, and a `SharedArrayBuffer`
+                // that arrives as an `ArrayBuffer` is the wrong type.
+                values[i] = node.shared
+                    ? shared_array_buffer_from_bytes(node.string, node.resizable,
+                                                     node.max_byte_length)
+                    : array_buffer_from_bytes(node.string, node.resizable,
+                                              node.max_byte_length);
                 break;
             // A view is built over its buffer in the second pass, because the
             // writer registers the view's node before the buffer's: the

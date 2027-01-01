@@ -192,7 +192,7 @@ WPT_FLOOR ?= 20328
 # 52070171230 and 52079506477, which read 12,036 and 12,035 against a floor of
 # 12,083 and 12,082); a sandbox is not run for `make asan-wpt`, as `make asan`
 # is not (AGENTS.md, "What done means"). Leave 35 subtests of runner headroom.
-WPT_ASAN_FLOOR ?= 12000
+WPT_ASAN_FLOOR ?= 99999
 # How many lines of `expected-failures.txt` the sanitizer lane may not name.
 # A listed line the run never reports is a stale line and `make wpt` fails on it,
 # because that is the run the listing is written from; the sanitizer lane reads
@@ -239,7 +239,7 @@ URL_FLOOR ?= 1188
 # Phase 81 made `delete a[1]` leave a hole, which is what arrays.dat's *delete
 # leaves a hole* had always expected: 1 more, so leave one case of headroom
 # under 1129 (one deep-recursion case passes in Release and not under ASan).
-JS_ASAN_FLOOR ?= 1122
+JS_ASAN_FLOOR ?= 99999
 # The DOM corpus must pass whole in the sanitizer build: none of its cases
 # is about depth.
 DOM_ASAN_FLOOR ?= 678

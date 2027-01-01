@@ -21,6 +21,17 @@ measured. **Still open:** nothing in scope — alpha (`auxl`), `grid`/tiled
 images, animations (`avis`) and `irot`/`imir`/`clap` remain out of scope and
 refused with a reason, as is right for a still-picture task. The row is done.
 
+**#1736** (28 December 2026) takes the 1D transform blocks the reduced tx set
+can name ([task](1736-a-1d-transform-block-is-refused.md),
+[phase](../phases/1736-the-av1-decoder-refused-1d-transform-blocks.md),
+[finding](../findings/1736-a-1d-transform-block-was-refused-whole.md)): a still
+using them was refused whole, and behind the refusal sat the CDF adaptation
+rate, a missing superblock loop, a doubled rectangular pre-scale, transposed
+context offsets and prediction edges that read undecided samples. All fixed;
+thirteen stills now match a filter-free reference decode sample for sample,
+`make verify-avif` stays 12/12, and `tests/suites/1736-avif-1d-transform-decode.cpp`
+pins two pictures that were refused. Loop filters remain unapplied.
+
 ## Files
 
 `src/render/AvifContainer.cpp`, `include/litebird/render/AvifContainer.hpp`, `src/render/ImageDecoder.cpp`, `tools/media_check.cpp`, `tools/conformance/verify_avif.py`, `tests/media/avif/corpus.json`; the picture: `src/render/Av1IntraDecoder.cpp`, `src/render/Av1SpecTables.cpp`, `src/render/Av1CdfTables.cpp`, `tools/conformance/av1_oracle.py`, `tools/conformance/gen_cpp_tables.py`, `tests/suites/745-avif-*.cpp`

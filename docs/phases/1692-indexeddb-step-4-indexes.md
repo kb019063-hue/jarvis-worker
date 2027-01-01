@@ -89,10 +89,11 @@ The four suites of the earlier steps still pass
 
 ## What is still open
 
-- **Cursors**, the other half of step 4: `openCursor` and `openKeyCursor` on a
-  store and an index, `continue`, `continuePrimaryKey`, `advance`, `update`,
-  `delete`, and the four directions (`next`, `nextunique`, `prev`,
-  `prevunique`).
+- **Cursors**, the other half of step 4 — in since
+  [Phase 1772](1772-indexeddb-step-4-cursors.md): `openCursor` and
+  `openKeyCursor` on a store and an index, `continue`, `continuePrimaryKey`,
+  `advance`, `update`, `delete`, and the four directions (`next`,
+  `nextunique`, `prev`, `prevunique`).
 - A `unique` index refused over clashing records throws where it was asked.
   A browser aborts the version change transaction with the same error instead,
   which needs the upgrade's abort to fail its open request — the piece of the

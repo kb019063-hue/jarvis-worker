@@ -701,7 +701,7 @@ static JsValue to_primitive(const JsValue& value, JsPrimitiveHint hint, JsObject
     if (!value.is_object_like()) return value;
 
     // An object can take over its own conversion with Symbol.toPrimitive.
-    JsValue exotic = value.get_property("@@toPrimitive");
+    JsValue exotic = value.get_property("@@\x01toPrimitive");
     // GetMethod permits ordinary fallback only when the hook is nullish.
     if (!exotic.is_nullish() && !exotic.is_function()) {
         js_throw_type_error("Symbol.toPrimitive is not callable", error_prototype);
@@ -1097,9 +1097,9 @@ bool holds_installed_has_instance(const JsValue& function) {
     const JsObject* cell = function.property_cell();
     if (cell) {
         if (cell->exotic || cell->has_legacy_getters) return false;
-        if (cell->properties.find("@@hasInstance") != cell->properties.end()) return false;
+        if (cell->properties.find("@@\x01hasInstance") != cell->properties.end()) return false;
     }
-    auto it = realm.function_proto->properties.find("@@hasInstance");
+    auto it = realm.function_proto->properties.find("@@\x01hasInstance");
     return it != realm.function_proto->properties.end() && !(it->flags & PropertyMap::Accessor) &&
            it->second.is_function() && it->second.identity() == realm.function_has_instance_method.identity();
 }
@@ -1119,7 +1119,7 @@ bool js_instance_of(const JsValue& value, const JsValue& constructor) {
         return js_instance_of(value, constructor.bound_target());
     }
     if (holds_installed_has_instance(constructor)) return js_ordinary_has_instance(constructor, value);
-    JsValue method = constructor.get_property("@@hasInstance");
+    JsValue method = constructor.get_property("@@\x01hasInstance");
     if (method.is_nullish()) {
         // No method anywhere: an object that is not a function cannot be the
         // right-hand side of `instanceof`.
@@ -2897,7 +2897,7 @@ JsIntrinsics::JsIntrinsics() {
     // value — and carries `Symbol.toStringTag` so that Object.prototype's
     // brand answers "[object Symbol]".
     {
-        auto& tag = symbol_proto->properties.entry("@@toStringTag");
+        auto& tag = symbol_proto->properties.entry("@@\x01toStringTag");
         tag.second = JsValue::make_string("Symbol");
         // §20.5.1.2's table: non-writable, non-enumerable, configurable.
         tag.flags = PropertyMap::Configurable;
@@ -2907,7 +2907,7 @@ JsIntrinsics::JsIntrinsics() {
     // tag that answers Object.prototype.toString's brand.
     bigint_proto = make(object_proto);
     {
-        auto& tag = bigint_proto->properties.entry("@@toStringTag");
+        auto& tag = bigint_proto->properties.entry("@@\x01toStringTag");
         tag.second = JsValue::make_string("BigInt");
         tag.flags = PropertyMap::Configurable;
     }

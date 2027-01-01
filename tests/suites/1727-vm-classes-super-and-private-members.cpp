@@ -360,8 +360,10 @@ TEST(vm_classes_super_and_private_members) {
         assert(page.js.eval_bytecode("this.v1727 + ',' + (typeof this.VmSub1727)").to_string() == "4:9:3,undefined");
     }
 
+    // Phase 1771 moved `with` statements into agreement.
+    agree("with ({ x: 9 }) { String(x) }", "9");
+
     // 8. Retained refusal boundaries stay explicitly refused.
-    refuse("with ({}) {}");
     refuse("function* g() { yield 1; }");
     refuse("async function a() { await 1; }");
     refuse("async function f() { for await (var x of [1]) {} }");

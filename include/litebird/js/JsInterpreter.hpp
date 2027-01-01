@@ -808,6 +808,15 @@ public:
     /// ECMA-262 §9.4.1 GetActiveScriptOrModule(): walks down the active script
     /// and function execution stack to the nearest non-null ScriptOrModule.
     ScriptOrModuleRecord active_script_or_module() const;
+    bool push_script_or_module(const ScriptOrModuleRecord& record);
+    void pop_script_or_module();
+    JsValue finish_dynamic_import(const std::string& specifier, bool has_options,
+                                  const JsValue& options,
+                                  const ScriptOrModuleRecord& referrer) const;
+    static JsValue finish_dynamic_import_with(const std::string& specifier, bool has_options,
+                                              const JsValue& options,
+                                              const ScriptOrModuleRecord& referrer,
+                                              const DynamicImportHandler& handler);
 
     /// RAII guard pushing a ScriptOrModuleRecord for the duration of a classic
     /// script, module body, function call, or resumed generator/coroutine step.

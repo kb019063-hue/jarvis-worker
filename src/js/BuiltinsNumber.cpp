@@ -697,7 +697,7 @@ void install_number_builtins(JsIntrinsics& realm) {
         uint64_t bits = random_engine()() >> 11;
         return JsValue::make_number(static_cast<double>(bits) * (1.0 / 9007199254740992.0));
     }));
-    math.define_property("@@toStringTag", JsValue::make_string("Math"), PropertyMap::Configurable);
+    math.define_property("@@\x01toStringTag", JsValue::make_string("Math"), PropertyMap::Configurable);
     realm.add_global("Math", math);
 }
 

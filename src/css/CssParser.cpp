@@ -1407,6 +1407,36 @@ std::string supports_clean_condition(std::string_view text) {
             out += c;
             continue;
         }
+        // A comment inside an unquoted `url()` is content of that url token,
+        // not a comment of the condition (CSS Syntax 3 §4.3.6):
+        // `(display: var(--x, url(a/*q*/b)))` holds in Chromium 158, where
+        // turning the comment into a space would make `url(a b)` a bad url
+        // token and the declaration none. Copy the token whole, escapes and
+        // its own comments included, as `strip_css_comments` already does for
+        // the two-argument door; the validator asks the bad-url question of
+        // the text this hands it.
+        if ((c | 0x20) == 'u' && i + 3 < text.size() && text[i + 3] == '(' &&
+            css_ends_in_url_function(std::string_view(text.data(), i + 3))) {
+            std::size_t j = i + 4;
+            int depth = 1;
+            char inner_quote = '\0';
+            while (j < text.size() && depth > 0) {
+                const char d = text[j];
+                if (inner_quote) {
+                    if (d == '\\' && j + 1 < text.size()) { j += 2; continue; }
+                    if (d == inner_quote) inner_quote = '\0';
+                    ++j;
+                    continue;
+                }
+                if (d == '"' || d == '\'') { inner_quote = d; ++j; continue; }
+                if (d == '(') ++depth;
+                else if (d == ')') --depth;
+                ++j;
+            }
+            out.append(text.substr(i, j - i));
+            i = j - 1;
+            continue;
+        }
         if (c == '/' && i + 1 < text.size() && text[i + 1] == '*') {
             i += 2;
             while (i + 1 < text.size() && !(text[i] == '*' && text[i + 1] == '/')) ++i;
@@ -1691,6 +1721,7 @@ bool CssParser::supports_declaration(std::string_view decl) const {
     if (prop.starts_with("--")) {
         if (!is_custom_property_name(prop)) return false;
         if (css_scan_var_functions(val) == CssVarScan::Broken) return false;
+        if (css_holds_bad_url_token(val)) return false;  // §4.3.6, §5.4.1 (#1656)
         return true;
     }
     if (val.empty()) return false;
@@ -3750,18 +3781,20 @@ Declaration CssParser::parse_declaration() {
     // `parse_declarations` already did (row 8, finding 1453).
     int block_depth = 0;
     int url_depth = 0;
+    // Whether the url token open at `url_depth` is a `<bad-url-token>`: §4.3.6 says a
+    // `(`, a quote or whitespace-before-a-non-`)` inside an unquoted url makes it one,
+    // and §4.3.7 consumes its remnants to the next `)`, which is then *reconsumed* as
+    // the closer of whatever the url stood in. The frame count has to follow that, or
+    // a `;` the remnant ran past is read as still inside the value:
+    // `--x: var(--nope, url(a(b)); margin-top: var(--x)` is two declarations to both
+    // references, and `--x: url(a(b); color: red` is two as well (#1656).
+    bool url_bad = false;
     char quote = '\0';
     // Whether the text so far ends in the function name `url`, an ident of its
     // own: `url(`'s text is one token, and a comment inside it is part of that
     // text rather than whitespace the value reads (`url(a/*q*/b)` is a url
     // token whose text is `a/*q*/b`, and Chromium 158 keeps the declaration).
-    const auto ends_with_url = [&] {
-        const std::size_t size = decl.value.size();
-        if (size < 3) return false;
-        const std::string tail = ascii_lower(decl.value.substr(size - 3));
-        if (tail != "url") return false;
-        return size == 3 || !css_is_ident_char(decl.value[size - 4]);
-    };
+    const auto ends_with_url = [&] { return css_ends_in_url_function(decl.value); };
     while (m_cursor < m_css.size()) {
         char c = peek();
         if (quote) {
@@ -3805,8 +3838,12 @@ Declaration CssParser::parse_declaration() {
             // Inside an unquoted url( token a `(` is text, not a nest: the
             // first `)` closes the token, braces and brackets inside it
             // included (`--x: url(a{b); width: 40px` is two declarations
-            // in Chromium 158, Phase 1721).
-            if (url_depth == 0) {
+            // in Chromium 158, Phase 1721). It is also the first character
+            // §4.3.6 gives a bad url token, which is why this scan marks the
+            // value with it and closes the outer frame at the remnant (1752).
+            if (url_depth > 0) {
+                url_bad = true;            // content of the address, not a frame
+            } else {
                 ++paren_depth;
                 if (ends_with_url()) ++url_depth;
             }
@@ -3815,8 +3852,15 @@ Declaration CssParser::parse_declaration() {
         }
         if (c == ')' && paren_depth > 0) {
             --paren_depth;
-            if (url_depth > 0) --url_depth;
+            const bool closes_url = url_depth > 0;
+            if (closes_url) --url_depth;
             decl.value += advance();
+            if (closes_url && url_bad) {
+                // The remnant's `)` is reconsumed, so it closes the frame outside
+                // the url too, and the value is over where the references say it is.
+                url_bad = false;
+                if (paren_depth > 0) --paren_depth;
+            }
             continue;
         }
         if (c == '[') { if (url_depth == 0) ++bracket_depth; decl.value += advance(); continue; }
@@ -3884,7 +3928,8 @@ Declaration CssParser::parse_declaration() {
     // `width: var(--y, 1px; 2px)` computes the width the page has without it,
     // and the substitution never happens (the cascade painted `1px` here while
     // it read nothing at all). Finding N.
-    if (!decl.property.empty() && variable_call_invalid(decl.value)) {
+    if (!decl.property.empty() && (variable_call_invalid(decl.value) ||
+                                   css_holds_bad_url_token(decl.value))) {
         decl.property.clear();
         decl.value.clear();
         decl.important = false;

@@ -3384,7 +3384,7 @@ void make_ws_prototype(JsObject* cell, const JsValue& ctor) {
     define_ws_constant(cell, "CLOSING", 2);
     define_ws_constant(cell, "CLOSED", 3);
 
-    auto& tag = cell->properties.entry("@@toStringTag");
+    auto& tag = cell->properties.entry("@@\x01toStringTag");
     tag.second = JsValue::make_string("WebSocket");
     tag.setter.reset();
     tag.flags = PropertyMap::Configurable;

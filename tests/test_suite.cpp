@@ -1,3 +1,4 @@
+#include "litebird/common/Base64.hpp"
 #include "litebird/common/Color.hpp"
 #include "litebird/common/Geometry.hpp"
 #include "litebird/dom/Document.hpp"
@@ -68,6 +69,8 @@ static inline std::shared_ptr<litebird::LayoutBox> unwrap_root_for_test(const st
 #include "litebird/js/Json.hpp"
 #include "litebird/js/Promise.hpp"
 #include "litebird/js/Storage.hpp"
+#include "litebird/js/IndexedDb.hpp"
+#include "litebird/kernel/Kernel.hpp"
 #include "litebird/render/Canvas2D.hpp"
 #include "litebird/render/RasterBudget.hpp"
 #include "litebird/render/SvgRenderer.hpp"

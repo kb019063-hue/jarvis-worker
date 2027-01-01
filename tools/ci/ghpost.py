@@ -45,13 +45,17 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ghsanity  # the shape and the mender live there: one rule, not two
+import ghjson   # the transport: exec_gh is the only place that runs gh
 
 USAGE = __doc__
 
 
 def gh(*arguments: str, check: bool = True) -> subprocess.CompletedProcess:
-    """Run `gh`. Everything this tool sends leaves through here, so the test can watch it."""
-    return subprocess.run(("gh",) + tuple(arguments), capture_output=True, text=True)
+    """Run `gh`. Everything this tool sends leaves through here, so the test can watch it.
+
+    It is the shared transport underneath, so the timeout and the single place that knows how `gh`
+    is invoked apply to a post as well as to a read."""
+    return ghjson.exec_gh(*arguments)
 
 
 def repo_slug() -> str:

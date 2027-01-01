@@ -892,6 +892,87 @@ print(json.dumps({"packets": n, "rate": int(r.streams[0].codec_context.sample_ra
     }
 
 
+def build_lsf_cbr_mp3(tmpdir: str, name: str, rate: int, layout: str,
+                      bitrate: int, version: str) -> dict:
+    """One LSF (MPEG-2/2.5) Layer III CBR fixture: a second of gated
+    sines in 576-sample chunks, so the encoder's window switching and
+    the extension's 576-sample granules are both exercised."""
+    script = r'''
+import av, numpy as np, json, sys
+out = av.open(sys.argv[1], 'w', format='mp3')
+st = out.add_stream('libmp3lame', rate=__RATE__)
+st.bit_rate = __BITRATE__
+st.layout = '__LAYOUT__'
+pos = 0
+gate = __RATE__ // 20
+while pos < __RATE__:
+    t = np.arange(576) + pos
+    g = np.where((t // gate) % 2 == 0, 1.0, 0.12)
+    w1 = (14000 * np.sin(2*np.pi*440*t/__RATE__) * g).astype(np.int16)
+    if '__LAYOUT__' == 'mono':
+        arr = w1.reshape(1, -1)
+    else:
+        g2 = np.where(((t + gate//2) // gate) % 2 == 0, 1.0, 0.12)
+        w2 = (12000 * np.sin(2*np.pi*554*t/__RATE__) * g2).astype(np.int16)
+        arr = np.empty((1, 1152), dtype=np.int16)
+        arr[0, 0::2] = w1
+        arr[0, 1::2] = w2
+    f = av.AudioFrame.from_ndarray(arr, format='s16', layout='__LAYOUT__')
+    f.sample_rate = __RATE__
+    for p in st.encode(f): out.mux(p)
+    pos += 576
+for p in st.encode(None): out.mux(p)
+out.close()
+r = av.open(sys.argv[1])
+n = sum(1 for _ in r.demux(audio=0))
+print(json.dumps({"packets": n, "rate": int(r.streams[0].codec_context.sample_rate),
+                  "duration_us": int(r.duration or 0)}))
+'''
+    script = (script.replace("__RATE__", str(rate))
+                    .replace("__BITRATE__", str(bitrate))
+                    .replace("__LAYOUT__", layout))
+    path = os.path.join(tmpdir, name)
+    out = subprocess.run([VENV, "-c", script, path], capture_output=True, text=True)
+    if out.returncode != 0:
+        raise AssertionError(f"PyAV mux failed: {out.stderr[-400:]}")
+    truth = json.loads(out.stdout.strip().splitlines()[-1])
+    dest = os.path.join(ROOT, "tests", "media", "mp3", name)
+    if os.path.exists(dest):
+        raise AssertionError(f"{name} already exists; the generator never overwrites")
+    os.replace(path, dest)
+    data = open(dest, "rb").read()
+    xing = scan_xing(data)
+    channels = 1 if layout == "mono" else 2
+    expect = {"container": "mp3", "status": "Ok", "version": version, "layer": 3,
+              "bitrate": bitrate // 1000, "rate": rate, "channels": channels,
+              "frames": truth["packets"],
+              "pyav_packets": truth["packets"],
+              "samples_per_frame": 576,
+              "has_xing": xing is not None,
+              "duration_ns_at_least": 40000000,
+              "pyav_duration_us": truth["duration_us"]}
+    if xing is not None:
+        expect["xing_frames"] = xing[0]
+        expect["xing_bytes"] = xing[1]
+    dec = decode_truth(dest)
+    expect["decode"] = {"layer": 3, "pcm_written": True,
+                        "pcm_frames": dec["samples"] // channels,
+                        "pcm_md5": dec["md5"], "max_diff_bound": 1}
+    return {
+        "name": name,
+        "path": f"tests/media/mp3/{name}",
+        "kind": "mp3",
+        "made_by": (f"PyAV (ffmpeg) mux of libmp3lame CBR {bitrate // 1000} kbps "
+                    f"{layout} {rate} Hz, 1 s of gated sines (the gating forces "
+                    f"window switching); the frame walk and the {version} Layer III "
+                    "decode are graded against ffmpeg"),
+        "pyav_opens": True,
+        "expect": expect,
+        "note": "the container's duration is frames times samples per frame; ffmpeg's "
+                "is shorter by the encoder's delay, which is its own fact",
+    }
+
+
 def build_xing_hand_mp3(tmpdir: str) -> dict:
     """Hand-built: ID3v2.4 preamble, ten MPEG-1 Layer III frames by the
     tables (128 kbps, 44.1 kHz, one padded), a Xing header in the first.
@@ -999,6 +1080,9 @@ DECODE_TRUTH_SCRIPT = (
     "    interleaved = np.concatenate([a.T.reshape(-1) for a in arrays])\n"
     "else:\n"
     "    interleaved = np.concatenate([fr.to_ndarray().reshape(-1) for fr in frames])\n"
+    "if interleaved.dtype != np.int16:\n"
+    "    interleaved = np.clip(np.rint(interleaved.astype(np.float64)*32768),\n"
+    "                          -32768, 32767).astype('<i2')\n"
     "print(json.dumps({'frames': len(frames), 'samples': int(len(interleaved)),\n"
     "                  'demux': n,\n"
     "                  'md5': hashlib.md5(interleaved.tobytes()).hexdigest()}))\n"
@@ -2125,6 +2209,18 @@ def main() -> int:
         with tempfile.TemporaryDirectory(prefix="litebird_media_demux_") as tmpdir:
             fixtures.append(build_cbr_mp3(tmpdir))
             fixtures.append(build_vbr_mp3(tmpdir))
+            fixtures.append(build_lsf_cbr_mp3(
+                tmpdir, "cbr_22050.mp3", 22050, "mono", 64000, "MPEG2"))
+            fixtures.append(build_lsf_cbr_mp3(
+                tmpdir, "cbr_24000.mp3", 24000, "stereo", 64000, "MPEG2"))
+            fixtures.append(build_lsf_cbr_mp3(
+                tmpdir, "cbr_16000.mp3", 16000, "mono", 64000, "MPEG2"))
+            fixtures.append(build_lsf_cbr_mp3(
+                tmpdir, "cbr_11025.mp3", 11025, "mono", 64000, "MPEG2.5"))
+            fixtures.append(build_lsf_cbr_mp3(
+                tmpdir, "cbr_12000.mp3", 12000, "stereo", 64000, "MPEG2.5"))
+            fixtures.append(build_lsf_cbr_mp3(
+                tmpdir, "cbr_8000.mp3", 8000, "mono", 64000, "MPEG2.5"))
             fixtures.append(build_xing_hand_mp3(tmpdir))
             fixtures.append(build_layer1_hand(tmpdir))
             fixtures.append(build_layer2_hand(tmpdir))

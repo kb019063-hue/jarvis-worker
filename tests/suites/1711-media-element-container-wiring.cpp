@@ -5,9 +5,10 @@
 // that sniffs every container the row's demuxers parse (#1464 MP4/Ogg,
 // #1505 WebM, #1537 MP3, #1566 MPEG-TS, #1591 MPEG-PS) and answers what the
 // engine can honestly answer: files whose audio decodes (WAV PCM, an MP4's
-// PCM tracks, MPEG audio's layers I and II, MPEG-1 layer III since #1728)
-// load metadata with the container arithmetic's duration; files whose codecs
-// stay refused (vorbis, opus, the extension's layer III, AAC, avc1) answer
+// PCM tracks, MPEG audio's layers I and II, MPEG-1 layer III since #1728,
+// the extension's layer III since #1806) load metadata with the container
+// arithmetic's duration; files whose codecs stay refused (vorbis, opus,
+// AAC, avc1) answer
 // the resource-selection failure the HTML specification answers for codecs
 // the user agent cannot decode, with the codec's recorded refusal reason -
 // so play() rejects instead of resolving into silence. The fixtures are the
@@ -294,7 +295,7 @@ function answer(name, uri, want) {
     js += "answer('mp4 avc1', '" + avc1_uri + "', {expected: [0, 3, true, 4, true], needle: 'avc1', currentSrcSet: false, bufferedOne: false});\n";
     js += "answer('mp3 layer 2', '" + l2_uri + "', {expected: [4, 1, false, null], needle: '', currentSrcSet: true, bufferedOne: true, errorNull: true, duration: 0.2612, tolerance: 0.01});\n";
     js += "answer('mp3 layer 3 mpeg1', '" + l3_mpeg1_uri + "', {expected: [4, 1, false, null], needle: '', currentSrcSet: true, bufferedOne: true, errorNull: true, duration: 0.10449, tolerance: 0.005});\n";
-    js += "answer('mp3 layer 3 extension', '" + l3_uri + "', {expected: [0, 3, true, 4, true], needle: 'layer III', currentSrcSet: false, bufferedOne: false});\n";
+    js += "answer('mp3 layer 3 extension', '" + l3_uri + "', {expected: [4, 1, false, null], needle: '', currentSrcSet: true, bufferedOne: true, errorNull: true, duration: 0.209, tolerance: 0.005});\n";
     js += "answer('ogg vorbis', '" + vorbis_uri + "', {expected: [0, 3, true, 4, true], needle: 'vorbis', currentSrcSet: false, bufferedOne: false});\n";
     js += "answer('ogg opus', '" + opus_uri + "', {expected: [0, 3, true, 4, true], needle: 'opus', currentSrcSet: false, bufferedOne: false});\n";
     js += "answer('webm opus', '" + webm_uri + "', {expected: [0, 3, true, 4, true], needle: 'opus', currentSrcSet: false, bufferedOne: false});\n";

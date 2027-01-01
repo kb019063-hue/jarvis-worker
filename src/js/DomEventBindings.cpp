@@ -1695,11 +1695,29 @@ bool dispatch(Realm& realm, const JsValue& target, const JsValue& event, bool tr
         detached_target = doc && document_is_detached_frame(*doc);
     } else if (target.is_object() && target.object_val) {
         for (Realm* owner : live_realms()) {
-            if (owner->window.is_object() && owner->window.object_val.get() == target.object_val.get()
-                && owner->document && document_is_detached_frame(*owner->document)) {
+            if (!owner->window.is_object() || !owner->document) continue;
+            if (!document_is_detached_frame(*owner->document)) continue;
+            if (owner->window.object_val.get() == target.object_val.get()) {
                 detached_target = true;
                 break;
             }
+            // Any other object that realm made -- a plain `EventTarget`, an
+            // `AbortSignal`, a `MessagePort` -- is a target of the same
+            // detached realm, and Chromium 158 runs no listener of one either:
+            // measured, `target.dispatchEvent(new Event('ping'))` from the page
+            // fires nothing, and neither does `signal.abort()`, whichever realm
+            // the listener function itself was made in. The object is known by
+            // its realm from its prototype chain, the realm's own
+            // `EventTarget.prototype` being one of its links (Phase 1803).
+            if (!owner->has_proto("EventTarget")) continue;
+            JsObject* event_target_proto = owner->proto("EventTarget");
+            for (JsObject* at = target.object_val->prototype; at; at = at->prototype) {
+                if (at == event_target_proto) {
+                    detached_target = true;
+                    break;
+                }
+            }
+            if (detached_target) break;
         }
     }
 

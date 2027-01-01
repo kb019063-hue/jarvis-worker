@@ -23,9 +23,15 @@ ROADMAP.md, Wave 6 row 34, says accessibility is "approximately zero".
 
 ## Still open, in an order where each can land alone and be measured
 
-3. **The role of an element (context-sensitive defaults)**: `header`/`footer`
-   are banner/contentinfo only outside a sectioning root, `listitem` only in a
-   list, and so on — HTML-AAM's ancestor-sensitive defaults. Not yet computed.
+3. **The role of an element (context-sensitive defaults)** — done in Phase
+   1714 (this pull request, #1714): `header`/`footer` are banner/contentinfo
+   only outside a sectioning root, `li` is a listitem only in a list,
+   `section`/`form` take their landmark role only when named, `th` is a
+   rowheader only with `scope="row"`, and `img` with an empty `alt` is
+   presentation. `docs/phases/1714-context-sensitive-roles.md`,
+   `docs/findings/1714-context-sensitive-roles.md`,
+   `src/dom/AccessibleRole.cpp`,
+   `tests/suites/1714-context-sensitive-roles.cpp`.
    web-platform-tests `html-aam/` and `wai-aria/role/`.
 4. **The name and the description** (Accessible Name and Description
    Computation 1.2): `aria-labelledby`, `aria-label`, the element's own

@@ -62,6 +62,9 @@ node has a `shared` flag beside its `resizable` one, and both readers build a
 - **A shared buffer was transferable.** The transfer list holds
   `ArrayBuffer`s; a `SharedArrayBuffer` is not one, and Node v22.22.3
   refuses one as an invalid value ("Found invalid value in transferList.").
-  The engine's `array_buffer_is_transferable` did not say so, and Phase 1799
-  fixed it with the rest, because a clone that is a shared buffer must be
-  refused the way a shared buffer made with `new` is.
+  The engine's `array_buffer_is_transferable` did not say so: measured on
+  the tree without Phase 1799, `structuredClone(sab, {transfer: [sab]})`
+  **succeeded** — the clone came back as an ordinary `[object ArrayBuffer]`
+  with the bytes, and the source was detached (`sab.byteLength` 0). Phase
+  1799 fixed it with the rest, because a clone that is a shared buffer must
+  be refused the way a shared buffer made with `new` is.

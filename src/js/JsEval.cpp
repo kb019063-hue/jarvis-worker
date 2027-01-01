@@ -168,6 +168,26 @@ void copy_data_properties(JsValue& target, const JsValue& source,
         return;
     }
 
+    // A Proxy answers `[[OwnPropertyKeys]]`, `[[GetOwnProperty]]` and `[[Get]]`
+    // through its traps (§10.5.11, §10.5.5, §10.5.8), and its cell's property
+    // map belongs to its target, which is not the map §7.3.24 asks about: a
+    // proxy over `{}` whose `ownKeys` names two keys spread to nothing, and a
+    // proxy over `{x: 1}` whose `ownKeys` names only `x` copied the target's
+    // `x` without asking either trap. The six `object-spread`/`object-rest`
+    // cases of test262's `language/expressions/object` measured it. (Phase
+    // 1812)
+    if (js_proxy_data_of(source)) {
+        for (const auto& key : js_proxy_own_keys(source)) {
+            if (is_excluded(key)) continue;
+            JsValue descriptor = js_proxy_get_own_property_descriptor(source, key);
+            if (descriptor.is_nullish()) continue;
+            if (!descriptor.get_property("enumerable").is_truthy()) continue;
+            JsValue prop_val = js_proxy_get_with_receiver(source, key, source);
+            target.define_property(key, std::move(prop_val), PropertyMap::Default);
+        }
+        return;
+    }
+
     // Snapshot every own key (string keys first, then symbol keys in creation
     // order), including non-enumerable ones so a getter that flips a later
     // key's enumerability is observed when that key is reached.

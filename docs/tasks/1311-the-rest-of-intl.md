@@ -41,8 +41,14 @@ the component options — `weekday`, `era`, `year`, `month`, `day`, `hour`,
   with the component options in
   [phase 1364](../phases/1364-the-component-options-answer-their-own-patterns.md);
   no `dateStyle` pattern carries it.
-- **`formatRange` and `formatRangeToParts`**; `formatToParts` exists on
-  `DateTimeFormat` since phase 1321 and on `NumberFormat` not yet.
+- **`formatRange` and `formatRangeToParts`** — the last two names the
+  prototype lacks. `formatToParts` landed in
+  [phase 1795](../phases/1795-the-parts-a-number-is-written-in.md)
+  ([finding 1795](../findings/1795-the-parts-were-all-there-and-the-list-was-not.md)):
+  every part of a number the engine prints, named as ECMA-402 names it, over the
+  four locales and all three notations, with the compact pattern's separator as
+  its own `literal` and a compact percent sign typed `unit` because both
+  references type it so; it had existed on `DateTimeFormat` since phase 1321.
 - **Notation** (`scientific`, `engineering`, `compact`), **significant
   digits**, **`unit`** and **`currencySign`**, and
   **`roundingIncrement`/`roundingPriority`/`trailingZeroDisplay`**. Every one
@@ -116,6 +122,15 @@ the component options — `weekday`, `era`, `year`, `month`, `day`, `hour`,
   a French `compactDisplay: "long"` form above 10^14 shows as `billions` against
   `billion` ([phase 1750](../phases/1750-the-compact-form-of-a-number.md),
   [finding 1750](../findings/1750-compact-was-standard-under-another-name.md)).
+- **A percent style refuses a minimum the standard accepts**, found by phase
+  1795's page and outside its code path: `{style: "percent",
+  minimumFractionDigits: 2}` is a `RangeError` here (`Value minimumFractionDigits
+  is greater than maximumFractionDigits`) where Chromium 158 and Node v22.22.3
+  both accept it and round at two (`12,34 %` of `0.1234`). ECMA-402 1.5's
+  SetNumberFormatDigitOptions takes `max(mnfd, 0)` for the maximum when only the
+  minimum is named, and this engine compares the minimum against the default
+  maximum instead. The same line is wrong without any `Intl` object of phase
+  1795's in it.
 - **`Number.prototype.toLocaleString`, `BigInt.prototype.toLocaleString`,
   `Date.prototype.toLocale{,Date,Time}String`, and `Array` / `%TypedArray%`
   `toLocaleString` 2-arg forwarding** — done in

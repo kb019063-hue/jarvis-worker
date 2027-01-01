@@ -703,6 +703,20 @@ struct SplitText {
     std::string fraction;
 };
 
+/// One part of a formatted number, as ECMA-402's `formatToParts` answers it:
+/// the type of the text and the text itself (`integer`, `group`, `decimal`,
+/// `compact`, ...). `format()` is these parts written one after another.
+struct NumberText {
+    std::string type;
+    std::string value;
+};
+
+std::string parts_text(const std::vector<NumberText>& parts) {
+    std::string out;
+    for (const NumberText& part : parts) out += part.value;
+    return out;
+}
+
 /// The fraction as it reads: its trailing zeros dropped, then zeros added
 /// until it is `min_keep` long. What the zeros meant is in the exponent.
 std::string trim_fraction(std::string fraction, int min_keep) {
@@ -775,12 +789,37 @@ SplitText exponent_split(const std::string& fixed, const NumberFormatState& stat
 
 /// The text of a split number: the integer part padded to the minimum and
 /// grouped, then the locale's decimal point and the fraction.
-std::string split_text(const SplitText& split, int min_integer, const LocaleData& locale, Grouping grouping) {
+/// The same split as `formatToParts` reads it: the integer digits in the
+/// groups the locale's separator makes, then the locale's decimal point and
+/// the fraction. The grouped text is split where `grouped_integer` put the
+/// separators, so the parts and `format()` cannot disagree.
+std::vector<NumberText> split_parts(const SplitText& split, int min_integer, const LocaleData& locale,
+                                    Grouping grouping) {
+    std::vector<NumberText> out;
     std::string integer = split.integer;
     while (static_cast<int>(integer.size()) < min_integer) integer.insert(integer.begin(), '0');
-    integer = grouped_integer(integer, locale, grouping);
-    if (split.fraction.empty()) return integer;
-    return integer + std::string(locale.decimal) + split.fraction;
+    const std::string grouped = grouped_integer(integer, locale, grouping);
+    const std::string separator = locale.group;
+    std::size_t start = 0;
+    while (!grouped.empty()) {
+        const std::size_t at = grouped.find(separator, start);
+        if (at == std::string::npos) {
+            out.push_back(NumberText{"integer", grouped.substr(start)});
+            break;
+        }
+        out.push_back(NumberText{"integer", grouped.substr(start, at - start)});
+        out.push_back(NumberText{"group", separator});
+        start = at + separator.size();
+    }
+    if (!split.fraction.empty()) {
+        out.push_back(NumberText{"decimal", locale.decimal});
+        out.push_back(NumberText{"fraction", split.fraction});
+    }
+    return out;
+}
+
+std::string split_text(const SplitText& split, int min_integer, const LocaleData& locale, Grouping grouping) {
+    return parts_text(split_parts(split, min_integer, locale, grouping));
 }
 
 // ---------------------------------------------------------------------------
@@ -920,17 +959,40 @@ bool compact_one(const std::string& locale, const SplitText& split) {
     return split.integer == "1" && split.fraction.empty();
 }
 
+/// What the compact patterns decide for a value: the digits as they are
+/// rounded, whether they are written plainly because CLDR carries no compact
+/// form for this magnitude, and the pattern's own text after them, which is a
+/// separator (a space, or a no-break space in the short forms) and a word.
+struct CompactBuilt {
+    SplitText split;
+    bool plain{false};
+    bool exact_one{false};
+    std::string separator;
+    std::string word;
+    std::string exact;
+};
+
+/// How many bytes of a compact pattern's text are its separator.
+std::size_t compact_separator_size(const std::string& text) {
+    if (text.compare(0, 2, "\xC2\xA0") == 0) return 2;   // no-break space
+    if (text.compare(0, 3, "\xE2\x80\xAF") == 0) return 3;  // narrow no-break space
+    if (!text.empty() && text[0] == ' ') return 1;
+    return 0;
+}
+
 /// The compact form of a finite, non-negative value: the pattern whose
 /// magnitude the value falls in, the digits rounded the way the notation rounds
 /// them, and the pattern's text after them.
-std::string compact_text(const NumberFormatState& state, const LocaleData& locale, const std::string& fixed) {
-    const Grouping grouping = state.grouping == Grouping::Auto ? Grouping::Min2 : state.grouping;
+CompactBuilt compact_build(const NumberFormatState& state, const std::string& fixed) {
+    CompactBuilt built;
     RawDigits raw = raw_digits_of(fixed);
     if (raw.digits == "0") {
-        SplitText split;
-        split.integer = "0";
-        if (state.min_fraction > 0) split.fraction = std::string(static_cast<std::size_t>(state.min_fraction), '0');
-        return split_text(split, state.min_integer, locale, grouping);
+        built.split.integer = "0";
+        if (state.min_fraction > 0) {
+            built.split.fraction = std::string(static_cast<std::size_t>(state.min_fraction), '0');
+        }
+        built.plain = true;
+        return built;
     }
 
     int magnitude = raw.exp - 1;
@@ -975,43 +1037,105 @@ std::string compact_text(const NumberFormatState& state, const LocaleData& local
         divisor = plain ? 0 : std::min(magnitude, 14) - (pattern.digits - 1);
     }
 
-    if (plain) return split_text(rounded.split, state.min_integer, locale, grouping);
+    built.split = rounded.split;
+    built.plain = plain;
+    if (plain) return built;
 
     const bool one = compact_one(state.locale, rounded.split);
     const bool exact_one = entry.exact_one && rounded.split.integer == "1" && rounded.split.fraction.empty();
-    if (exact_one) return entry.exact_one;
+    if (exact_one) {
+        // French writes `mille` for a thousand long, with no digits at all.
+        built.exact_one = true;
+        built.exact = entry.exact_one;
+        return built;
+    }
     const CompactPattern chosen = compact_pattern((one && entry.one) ? entry.one : entry.other);
-    return split_text(rounded.split, state.min_integer, locale, grouping) + chosen.suffix;
+    const std::size_t size = compact_separator_size(chosen.suffix);
+    built.separator = chosen.suffix.substr(0, size);
+    built.word = chosen.suffix.substr(size);
+    return built;
 }
 
-std::string apply_number_affixes(const NumberFormatState& state, const LocaleData& locale,
-                                 const std::string& number, bool negative, bool zero, bool nan) {
+/// The compact form as `formatToParts` reads it: the digits, the separator the
+/// pattern writes as a `literal`, and the word it writes as the `compact` part.
+/// A pattern that is one word (`mille`) is a single `compact` part.
+std::vector<NumberText> compact_parts(const NumberFormatState& state, const LocaleData& locale,
+                                      const std::string& fixed) {
+    const Grouping grouping = state.grouping == Grouping::Auto ? Grouping::Min2 : state.grouping;
+    const CompactBuilt built = compact_build(state, fixed);
+    if (built.exact_one) return {NumberText{"compact", built.exact}};
+    std::vector<NumberText> out = split_parts(built.split, state.min_integer, locale, grouping);
+    if (built.plain) return out;
+    if (!built.separator.empty()) out.push_back(NumberText{"literal", built.separator});
+    out.push_back(NumberText{"compact", built.word});
+    return out;
+}
+
+std::string compact_text(const NumberFormatState& state, const LocaleData& locale, const std::string& fixed) {
+    return parts_text(compact_parts(state, locale, fixed));
+}
+
+std::vector<NumberText> apply_number_affixes(const NumberFormatState& state, const LocaleData& locale,
+                                            std::vector<NumberText> number, bool negative, bool zero, bool nan) {
     // NaN has no sign category even if its floating-point sign bit is set.
     // `always` still supplies a plus; `exceptZero` does not.
-    std::string out;
+    std::vector<NumberText> out;
     switch (state.sign_display) {
-    case SignDisplay::Auto: if (negative) out = "-"; break;
-    case SignDisplay::Always: out = negative ? "-" : "+"; break;
+    case SignDisplay::Auto:
+        if (negative) out.push_back(NumberText{"minusSign", "-"});
+        break;
+    case SignDisplay::Always:
+        out.push_back(negative ? NumberText{"minusSign", "-"} : NumberText{"plusSign", "+"});
+        break;
     case SignDisplay::Never: break;
-    case SignDisplay::ExceptZero: if (!zero && !nan) out = negative ? "-" : "+"; break;
-    case SignDisplay::Negative: if (negative && !zero) out = "-"; break;
+    case SignDisplay::ExceptZero:
+        if (!zero && !nan) out.push_back(negative ? NumberText{"minusSign", "-"} : NumberText{"plusSign", "+"});
+        break;
+    case SignDisplay::Negative:
+        if (negative && !zero) out.push_back(NumberText{"minusSign", "-"});
+        break;
     }
-    std::string suffix;
+    // A currency before the amount, and the gap its code is written with, come
+    // first; one written after it is held back for the end.
+    std::vector<NumberText> suffix;
     if (state.style == NumberStyle::Currency) {
         const std::string text = currency_text(state.locale, state.currency, state.currency_as_code);
         const char* gap = state.currency_as_code ? locale.currency_gap : "";
         if (locale.currency_before) {
-            out += text + std::string(gap);
+            out.push_back(NumberText{"currency", text});
+            if (*gap) out.push_back(NumberText{"literal", gap});
         } else {
-            suffix = std::string(locale.currency_gap) + text;
+            suffix.push_back(NumberText{"literal", locale.currency_gap});
+            suffix.push_back(NumberText{"currency", text});
         }
     }
-    out += number + suffix;
-    if (state.style == NumberStyle::Percent) out += std::string(locale.percent_gap) + "%";
+    out.insert(out.end(), number.begin(), number.end());
+    out.insert(out.end(), suffix.begin(), suffix.end());
+    if (state.style == NumberStyle::Percent) {
+        // A compact pattern writes its percent sign as `unit` with a plain
+        // space before it, where the four locales write `percentSign` after a
+        // no-break space: Chromium 158 and Node v22.22.3 both answer
+        // `{notation: "compact", style: "percent"}` so, and only there.
+        const bool compact = state.notation == Notation::Compact;
+        if (*locale.percent_gap) out.push_back(NumberText{"literal", compact ? " " : locale.percent_gap});
+        out.push_back(NumberText{compact ? "unit" : "percentSign", "%"});
+    }
     return out;
 }
 
-std::string format_number(const NumberFormatState& state, const JsValue& argument) {
+/// The exponent of a scientific or engineering mantissa, as `formatToParts`
+/// names it: the `E`, a minus sign when the exponent is negative, and the
+/// digits.
+void append_exponent(std::vector<NumberText>& parts, int exponent) {
+    parts.push_back(NumberText{"exponentSeparator", "E"});
+    if (exponent < 0) parts.push_back(NumberText{"exponentMinusSign", "-"});
+    parts.push_back(NumberText{"exponentInteger",
+                               std::to_string(exponent < 0 ? -static_cast<long long>(exponent) : exponent)});
+}
+
+/// The parts of a formatted number, which `format()` writes one after another
+/// and `formatToParts` answers as they are.
+std::vector<NumberText> number_parts(const NumberFormatState& state, const JsValue& argument) {
     const LocaleData& locale = locale_data(state.locale);
     JsValue prim = argument.is_object_like() ? js_to_primitive(argument, JsPrimitiveHint::Number) : argument;
     if (prim.type == JsType::BigInt) {
@@ -1021,56 +1145,57 @@ std::string format_number(const NumberFormatState& state, const JsValue& argumen
         std::string integer = bigint_to_string(data);
         if (negative) integer.erase(0, 1);
         if (state.style == NumberStyle::Percent && !zero) integer += "00";
-        std::string number;
         if (state.notation == Notation::Compact) {
-            return apply_number_affixes(state, locale, compact_text(state, locale, integer), negative, zero, false);
+            return apply_number_affixes(state, locale, compact_parts(state, locale, integer), negative, zero, false);
         }
         if (!state.sig_digits && state.notation == Notation::Standard) {
-            while (static_cast<int>(integer.size()) < state.min_integer) integer.insert(integer.begin(), '0');
-            integer = grouped_integer(integer, locale, state.grouping);
-            number = integer;
+            SplitText split;
+            split.integer = integer;
+            std::vector<NumberText> parts = split_parts(split, state.min_integer, locale, state.grouping);
             if (state.min_fraction > 0) {
-                number += std::string(locale.decimal) + std::string(static_cast<std::size_t>(state.min_fraction), '0');
+                parts.push_back(NumberText{"decimal", locale.decimal});
+                parts.push_back(
+                    NumberText{"fraction", std::string(static_cast<std::size_t>(state.min_fraction), '0')});
             }
-            return apply_number_affixes(state, locale, number, negative, zero, false);
+            return apply_number_affixes(state, locale, std::move(parts), negative, zero, false);
         }
         // A BigInt has no fraction, and the same two doors answer it: so many
         // significant digits (Node v22.22.3 rounds 123456789012345678901234567890n
         // at three to `123,000,000,000,000,000,000,000,000,000`), and the
         // exponential notations.
-        std::string text;
+        std::vector<NumberText> parts;
         if (state.notation == Notation::Standard) {
-            text = split_text(precision_split(integer, state.min_sig, state.max_sig), state.min_integer, locale,
-                              state.grouping);
+            parts = split_parts(precision_split(integer, state.min_sig, state.max_sig), state.min_integer, locale,
+                                state.grouping);
         } else {
             int exponent = 0;
             const SplitText split = exponent_split(integer, state, exponent);
-            text = split_text(split, state.min_integer, locale, state.grouping) + "E" + std::to_string(exponent);
+            parts = split_parts(split, state.min_integer, locale, state.grouping);
+            append_exponent(parts, exponent);
         }
-        return apply_number_affixes(state, locale, text, negative, zero, false);
+        return apply_number_affixes(state, locale, std::move(parts), negative, zero, false);
     }
 
     double value = js_to_number(prim);
     const bool nan = std::isnan(value);
     const bool negative = !nan && std::signbit(value);
     const bool infinity = std::isinf(value);
-    std::string number;
+    std::vector<NumberText> number;
     bool zero = false;
     if (nan) {
-        number = "NaN";
+        number.push_back(NumberText{"nan", "NaN"});
     } else if (infinity) {
-        number = "\xE2\x88\x9E";
+        number.push_back(NumberText{"infinity", "\xE2\x88\x9E"});
     } else {
         value = std::fabs(value);
         if (state.style == NumberStyle::Percent) value *= 100.0;
 
         // The digits, rounded where the options say, and written either as a
         // plain number or as a mantissa and an exponent (ECMA-402 1.5).
-        std::string text;
         if (state.notation == Notation::Compact) {
             zero = value == 0.0;
-            number = compact_text(state, locale, shortest_decimal(value));
-            return apply_number_affixes(state, locale, number, negative, zero, nan);
+            return apply_number_affixes(state, locale, compact_parts(state, locale, shortest_decimal(value)), negative,
+                                        zero, nan);
         }
         if (state.notation == Notation::Standard && !state.sig_digits) {
             // The plain path keeps the rounding it had: a fixed-point text
@@ -1082,7 +1207,7 @@ std::string format_number(const NumberFormatState& state, const JsValue& argumen
             SplitText split;
             split.integer = point == std::string::npos ? digits : digits.substr(0, point);
             split.fraction = point == std::string::npos ? std::string() : digits.substr(point + 1);
-            text = split_text(split, state.min_integer, locale, state.grouping);
+            number = split_parts(split, state.min_integer, locale, state.grouping);
         } else {
             SplitText split;
             int exponent = 0;
@@ -1093,12 +1218,15 @@ std::string format_number(const NumberFormatState& state, const JsValue& argumen
             }
             const std::string all = split.integer + split.fraction;
             zero = all.find_first_not_of('0') == std::string::npos;
-            text = split_text(split, state.min_integer, locale, state.grouping);
-            if (state.notation != Notation::Standard) text += "E" + std::to_string(exponent);
+            number = split_parts(split, state.min_integer, locale, state.grouping);
+            if (state.notation != Notation::Standard) append_exponent(number, exponent);
         }
-        number = text;
     }
-    return apply_number_affixes(state, locale, number, negative, zero, nan);
+    return apply_number_affixes(state, locale, std::move(number), negative, zero, nan);
+}
+
+std::string format_number(const NumberFormatState& state, const JsValue& argument) {
+    return parts_text(number_parts(state, argument));
 }
 
 // ---------------------------------------------------------------------------
@@ -4556,6 +4684,23 @@ void install_intl_builtins(JsEnvironment& global) {
         return js_make_native("", 1, [state](Args args) {
             return JsValue::make_string(format_number(state, args.empty() ? JsValue::make_undefined() : args[0]));
         });
+    });
+
+    // `formatToParts(value)`: the parts `format` writes, as the standard names
+    // them. ECMA-402 makes this a method of the prototype, not an accessor.
+    js_define_method(proto, "formatToParts", 1, [](Args args) {
+        const NumberFormatState state = *number_format_of("formatToParts");
+        const std::vector<NumberText> parts =
+            number_parts(state, args.empty() ? JsValue::make_undefined() : args[0]);
+        std::vector<JsValue> elements;
+        elements.reserve(parts.size());
+        for (const NumberText& part : parts) {
+            JsValue element = JsValue::make_object();
+            element.define_property("type", JsValue::make_string(part.type), PropertyMap::Default);
+            element.define_property("value", JsValue::make_string(part.value), PropertyMap::Default);
+            elements.push_back(element);
+        }
+        return JsValue::make_array(elements);
     });
 
     proto->properties.entry("@@\x01toStringTag").second = JsValue::make_string("Intl.NumberFormat");

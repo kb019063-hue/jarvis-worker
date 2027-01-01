@@ -669,6 +669,7 @@ was when the last watch ended.
 | ~~**Eleven rows of "Open tasks" are done, and the table still says open**~~ **Done in #1590** ([task](docs/tasks/1574-eleven-rows-of-open-tasks-are-done.md)) | | | |
 | | | | |
 | ~~**Four rows of "Open tasks" are done: a dispatch, a form, a refusal and an inline background**~~ **Done in #1743** ([task](docs/tasks/1743-four-rows-of-open-tasks-are-done-dispatch-forms-refusals-inline.md)) | | | |
+| ~~**Five rows of "Open tasks" are done: backgrounds, text properties, a rectangle, generated boxes, canvas ops**~~ **Done in #1783** ([task](docs/tasks/1783-five-rows-of-open-tasks-are-done-backgrounds-properties-rectangle-pseudo-canvas.md)) | | | |
 | ~~**`ARCHITECTURE.md`'s Known gaps contradicts the tree in four clauses**~~ **Done in #1479** ([task](docs/tasks/1443-the-frozen-known-gaps-list-contradicts-the-tree.md)) | | | |
 | | | | |
 | **Two of three defects left; one was taken in Phase 1572** ([task](docs/tasks/1492-what-the-newer-tests-reveal.md)) | | | |
@@ -796,7 +797,7 @@ was when the last watch ended.
 | | | | |
 | ~~**The other well-known symbols are still keyed by their names**~~ **Done in Phase 1776** ([phase](docs/phases/1776-the-other-well-known-symbols-keep-keys-of-their-own.md), [finding](docs/findings/1776-thirteen-keys-that-were-still-strings.md)) ([task](docs/tasks/1726-the-other-well-known-symbol-keys-still-spell-their-names.md)) | | | |
 | | | | |
-| **Three text properties keep whatever value they are handed: `text-decoration-style`, `text-underline-position` and `text-overflow` had no grammar** ([task](docs/tasks/three-text-properties-keep-whatever-value-they-are-handed.md)) | | | |
+| ~~**Three text properties keep whatever value they are handed: `text-decoration-style`, `text-underline-position` and `text-overflow` had no grammar**~~ **Done in Phase 1423** ([phase](docs/phases/1423-three-text-properties-keep-what-they-are-given.md)) ([task](docs/tasks/three-text-properties-keep-whatever-value-they-are-handed.md)) | | | |
 | | | | |
 | **All three `text-decoration` lines are painted since Phase 217** ([task](docs/tasks/all-three-text-decoration-lines-are-painted-since-phase-217.md)) | | | |
 | | | | |
@@ -818,11 +819,11 @@ was when the last watch ended.
 | | | | |
 | **A sheet's rule list has no `@import`, `@namespace` or `@layer` statement, `insertRule` refuses the ones a browser takes, and with no index it appends** ([task](docs/tasks/947-a-sheets-rule-list-has-no-import-namespace-or-layer-statement.md)) | | | |
 | | | | |
-| **A generated box is always an inline run: `display: block`, a height, a vertical margin and `clear` do nothing on `::before` and `::after`, and a clearfix does not contain its floats — laid out as its rule says since Phase 1305, its floated box measured from its text since Phase 1575** ([task](docs/tasks/972-a-generated-box-is-always-an-inline-run.md)) | | | |
+| ~~**A generated box is always an inline run: `display: block`, a height, a vertical margin and `clear` do nothing on `::before` and `::after`, and a clearfix does not contain its floats — laid out as its rule says since Phase 1305, its floated box measured from its text since Phase 1575**~~ **Done in Phases 1263, 1305 and 1575** ([phase](docs/phases/1263-a-line-boxs-baseline-is-a-whole-pixel.md), [phase](docs/phases/1305-a-generated-box-is-laid-out-as-what-its-rule-says.md), [phase](docs/phases/1575-a-generated-box-is-measured-in-the-face-it-is-laid-out-in.md)) ([task](docs/tasks/972-a-generated-box-is-always-an-inline-run.md)) | | | |
 | | | | |
 | **The computed `content` of an element is its text as written: a list of strings is not one string, `attr()` is not the attribute's text, `none` is not `normal`; and a `content` that is none is kept** ([task](docs/tasks/972-the-computed-content-of-an-element-is-its-text-as-written.md)) | | | |
 | | | | |
-| **An inline element that is a flex item has no rectangle: `getBoundingClientRect` is empty, `offsetWidth` is 0 and the computed `display` is `inline`, for a `span` or an `a` in a flex container** ([task](docs/tasks/980-an-inline-element-that-is-a-flex-item-has-no-rectangle.md)) | | | |
+| ~~**An inline element that is a flex item has no rectangle: `getBoundingClientRect` is empty, `offsetWidth` is 0 and the computed `display` is `inline`, for a `span` or an `a` in a flex container**~~ **Done in Phase 1276** ([phase](docs/phases/1276-an-inline-element-that-is-a-flex-item-has-a-rectangle.md)) ([task](docs/tasks/980-an-inline-element-that-is-a-flex-item-has-no-rectangle.md)) | | | |
 | | | | |
 | **The tree a rule comes from, after Phase 909: `:host-context()` is painted over the document's rule, an inline `!important` over the tree's, a host inside a shadow tree is not styled by its own tree, a `::slotted()` rule paints nothing, and `:host(.c) span` loses to `span`** ([task](docs/tasks/999-the-tree-a-rule-comes-from-what-phase-909-left.md)) | | | |
 | | | | |
@@ -836,7 +837,7 @@ was when the last watch ended.
 | | | | |
 | **HTML canvas restore rewrites translucent colours and author-defined shadows** ([task](docs/tasks/1043-html-restore-rewrites-colours-and-own-shadows.md)) | | | |
 | | | | |
-| **A canvas operation that reads the destination stops at the shape: `copy` leaves what the shape misses, and `source-in`, `source-out`, `destination-in`, `destination-atop` do the same** ([task](docs/tasks/a-canvas-operation-that-reads-the-destination-stops-at-the.md)) | | | |
+| ~~**A canvas operation that reads the destination stops at the shape: `copy` leaves what the shape misses, and `source-in`, `source-out`, `destination-in`, `destination-atop` do the same**~~ **Done in Phases 1380, 1550, 1583, 1629 and 1654** ([phase](docs/phases/1380-a-destination-reading-operation-covers-the-clip.md), [phase](docs/phases/1550-shadow-composites-cover-the-clip.md), [phase](docs/phases/1583-opacity-filtered-shadows-cover-the-clip.md), [phase](docs/phases/1629-color-filtered-shadows-cover-the-clip.md), [phase](docs/phases/1654-chained-color-filtered-shadows-cover-the-clip.md)) ([task](docs/tasks/a-canvas-operation-that-reads-the-destination-stops-at-the.md)) | | | |
 | | | | |
 | **Offscreen restore leaves stale colour, width and composite mirrors** — an invalid drawing-state assignment is ignored since Phase 1246 ([phase](docs/phases/1246-an-invalid-canvas-assignment-is-ignored.md), [finding](docs/findings/1246-an-invalid-assignment-corrupted-the-drawing-state.md)), so the state a `save()` copies is one the browser could have had; the width-conversion, `currentColor` and prototype pieces stay open ([task](docs/tasks/1043-offscreen-colour-mirrors-remain-stale.md)) | | | |
 | | | | |
@@ -930,7 +931,7 @@ was when the last watch ended.
 | | | | |
 | **A flex container paints its items in document order: `order` moves their place, not their paint** ([task](docs/tasks/1696-a-flex-container-paints-its-items-in-order.md)) | | | |
 | | | | |
-| **A layered `background`'s computed position is out of order, and a one-layer `background` drops a later longhand's list** ([task](docs/tasks/1155-a-layered-backgrounds-computed-position-is-out-of-order.md)) | | | |
+| ~~**A layered `background`'s computed position is out of order, and a one-layer `background` drops a later longhand's list**~~ **Done in Phase 1556** ([phase](docs/phases/1556-a-background-position-keeps-its-four-values.md)) ([task](docs/tasks/1155-a-layered-backgrounds-computed-position-is-out-of-order.md)) | | | |
 | | | | |
 | **A `calc()` in an `<integer>` slot is refused where the browser keeps it: `z-index: calc(1 + 2)`, `order: calc(2 + 3)` and `column-count: calc(1 + 1)` are no declaration here, and their computed value is the integer the calculation makes, rounded half up and clamped to the property's range** ([task](docs/tasks/1237-a-calc-that-makes-an-integer.md)) | | | |
 | | | | |

@@ -950,6 +950,7 @@ void setup_element(Iface& I) {
         if (!can_host_shadow(el)) throw_dom(r, "NotSupportedError", "This element does not support attachShadow.");
         if (el.shadow_root()) throw_dom(r, "NotSupportedError", "Shadow root cannot be created on a host which already hosts a shadow tree.");
         auto shadow = el.attach_shadow(mode);
+        shadow->set_available_to_element_internals(custom_element_has_internals_state(r, el));
         if (auto document = document_of(r, el)) shadow->set_owner_document(document);
         return wrap(r, shadow);
     });

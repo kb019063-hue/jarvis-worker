@@ -247,6 +247,23 @@ private:
         std::vector<Edge>& edges_out
     ) const;
 
+    // 26.6 device-space outline points for the FreeType-exact rasterizer
+    // (Phase 1773). Real points only: implied midpoints are computed while
+    // walking, as FT_Outline_Decompose does.
+    struct GlyphPt26 {
+        int64_t x{0};
+        int64_t y{0};
+        bool on_curve{false};
+    };
+    using GlyphContour26 = std::vector<GlyphPt26>;
+    bool append_glyph_contours26(
+        uint16_t glyph_id,
+        int64_t scale16,
+        int depth,
+        std::vector<GlyphContour26>& contours_out,
+        std::vector<GlyphPt26>& flat_points_out
+    ) const;
+
     std::vector<uint8_t> m_data;
     bool m_loaded{false};
     uint16_t m_units_per_em{2048};
@@ -362,6 +379,7 @@ private:
 
 
     std::vector<uint16_t> m_advance_widths;
+    std::vector<int16_t> m_left_side_bearings;
     uint16_t m_ascii_glyphs[128]{};
 
     /// One ligature a lookup can make: the glyph it produces, and the glyphs

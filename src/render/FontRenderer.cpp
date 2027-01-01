@@ -738,12 +738,16 @@ bool TrueTypeFont::load_memory(std::vector<uint8_t> data) {
     if (static_cast<std::size_t>(m_num_hmetrics) * 4u > hmtx_len) return false;
 
     m_advance_widths.resize(m_num_glyphs);
+    m_left_side_bearings.resize(m_num_glyphs);
     uint16_t last_adv = 0;
+    int16_t last_lsb = 0;
     for (uint16_t i = 0; i < m_num_glyphs; ++i) {
         if (i < m_num_hmetrics) {
             last_adv = read_u16_be(m_data, hmtx_off + static_cast<std::size_t>(i) * 4u);
+            last_lsb = read_i16_be(m_data, hmtx_off + static_cast<std::size_t>(i) * 4u + 2u);
         }
         m_advance_widths[i] = last_adv;
+        m_left_side_bearings[i] = last_lsb;
     }
 
     // CFF outlines: parse the table once, against its own bounds, now that
@@ -7602,6 +7606,552 @@ float TrueTypeFont::glyph_ink_top(uint32_t codepoint, float font_size_px) const 
     return std::round(top * 64.0f) / 64.0f;
 }
 
+// ---------------------------------------------------------------------------
+// FreeType-compatible glyph rasterization (Phase 1773)
+//
+// The glyf rasterizer below mirrors FreeType 2.13's smooth renderer
+// (src/smooth/ftgrays.c, FT_INT64+DDA paths) and the loader's fixed-point
+// scaling/transform arithmetic (FT_MulFix/FT_DivFix in ftcalc.c), so that
+// coverage bytes match FreeType's unhinted grayscale masks exactly at
+// integer pixel sizes and integer pen positions. Chromium 131's masks for
+// DejaVu Sans match the same FreeType setup byte-for-byte (finding 517),
+// which is what the H3 dialog gate compares against. CFF outlines keep the
+// pre-existing edge rasterizer above.
+
+namespace {
+
+constexpr int64_t kFtOnePixel = 256;  // internal units per pixel (PIXEL_BITS=8, input upscaled x4 from 26.6)
+
+// FT_MulFix(a, b) = ((a*b) + 0x8000 - (ab < 0)) >> 16, arithmetic shift.
+inline int64_t ft_mulfix(int64_t a, int64_t b) {
+    const int64_t ab = a * b;
+    return (ab + 0x8000 - (ab < 0 ? 1 : 0)) >> 16;
+}
+
+// FT_DivFix(a, b) for a, b > 0: ((a << 16) + (b >> 1)) / b.
+inline int64_t ft_divfix(int64_t a, int64_t b) {
+    return ((a << 16) + (b >> 1)) / b;
+}
+
+// Exact integer hypot in 16.16 (floor). FreeType's FT_Vector_Length uses a
+// trig pseudo-polarize approximation; for identity/uniform matrices the two
+// agree exactly, which covers the scaled-component offsets real fonts use.
+inline int64_t ft_hypot16(int64_t x, int64_t y) {
+    const unsigned __int128 ux = static_cast<unsigned __int128>(x < 0 ? -x : x);
+    const unsigned __int128 uy = static_cast<unsigned __int128>(y < 0 ? -y : y);
+    const unsigned __int128 s = ux * ux + uy * uy;
+    unsigned __int128 lo = 0;
+    unsigned __int128 hi = static_cast<unsigned __int128>(1) << 64;
+    while (lo + 1 < hi) {
+        const unsigned __int128 mid = (lo + hi) >> 1;
+        if (mid * mid <= s) {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    return static_cast<int64_t>(lo);
+}
+
+// FT_FILL_RULE for the non-zero fill rule: coverage = area >> 9, negated
+// when negative, clamped to 255.
+inline uint8_t ft_fill_rule(int64_t area) {
+    int64_t coverage = area >> 9;
+    if (coverage < 0) {
+        coverage = ~coverage;
+    }
+    if (coverage > 255) {
+        coverage = 255;
+    }
+    return static_cast<uint8_t>(coverage);
+}
+
+struct FtCell {
+    int64_t cover{0};
+    int64_t area{0};
+};
+
+class FtGrayRaster {
+  public:
+    FtGrayRaster(int min_ex, int min_ey, int max_ex, int max_ey)
+        : min_ex_(min_ex), min_ey_(min_ey), max_ex_(max_ex), max_ey_(max_ey) {}
+
+    void move_to(int64_t x26, int64_t y26) {
+        x_ = x26 * 4;
+        y_ = y26 * 4;
+        set_cell(trunc(x_), trunc(y_));
+    }
+
+    void line_to26(int64_t x26, int64_t y26) { line_to(x26 * 4, y26 * 4); }
+
+    void conic_to26(int64_t cx26, int64_t cy26, int64_t x26, int64_t y26) {
+        const int64_t p0x = x_, p0y = y_;
+        const int64_t p1x = cx26 * 4, p1y = cy26 * 4;
+        const int64_t p2x = x26 * 4, p2y = y26 * 4;
+        const int64_t bx = p1x - p0x, by = p1y - p0y;
+        const int64_t ax = p2x - p1x - bx, ay = p2y - p1y - by;
+        int64_t dx = ax < 0 ? -ax : ax;
+        const int64_t dy_abs = ay < 0 ? -ay : ay;
+        if (dy_abs > dx) {
+            dx = dy_abs;
+        }
+        if (dx <= kFtOnePixel / 4) {
+            line_to(p2x, p2y);
+            return;
+        }
+        int shift = 0;
+        while (dx > kFtOnePixel / 4) {
+            dx >>= 2;
+            ++shift;
+        }
+        const int64_t rx = ax << (33 - 2 * shift);
+        const int64_t ry = ay << (33 - 2 * shift);
+        int64_t qx = (bx << (33 - shift)) + (ax << (32 - 2 * shift));
+        int64_t qy = (by << (33 - shift)) + (ay << (32 - 2 * shift));
+        int64_t px = p0x << 32;
+        int64_t py = p0y << 32;
+        for (uint32_t count = 1u << shift; count > 0; --count) {
+            px += qx;
+            py += qy;
+            qx += rx;
+            qy += ry;
+            line_to(px >> 32, py >> 32);
+        }
+    }
+
+    // Sweep cells into `coverage` (width*height, row-major, top row first).
+    void sweep(std::vector<uint8_t>& coverage, int width, int height) const {
+        coverage.assign(static_cast<size_t>(width) * static_cast<size_t>(height), 0);
+        auto put = [&](int ex, int ey, uint8_t v) {
+            const int col = ex - min_ex_;
+            const int row = (max_ey_ - 1) - ey;
+            if (col >= 0 && col < width && row >= 0 && row < height && v != 0) {
+                coverage[static_cast<size_t>(row * width + col)] = v;
+            }
+        };
+        for (int ey = min_ey_; ey < max_ey_; ++ey) {
+            const auto row_it = rows_.find(ey);
+            if (row_it == rows_.end()) {
+                continue;
+            }
+            int x = min_ex_;
+            int64_t cover = 0;
+            for (const auto& [ex, cell] : row_it->second) {
+                if (cover != 0 && ex > x) {
+                    const uint8_t b = ft_fill_rule(cover);
+                    for (int xx = x; xx < ex; ++xx) {
+                        put(xx, ey, b);
+                    }
+                }
+                cover += cell.cover * (kFtOnePixel * 2);
+                const int64_t area = cover - cell.area;
+                if (area != 0 && ex >= min_ex_) {
+                    put(ex, ey, ft_fill_rule(area));
+                }
+                x = ex + 1;
+            }
+            if (cover != 0) {
+                const uint8_t b = ft_fill_rule(cover);
+                for (int xx = x; xx < max_ex_; ++xx) {
+                    put(xx, ey, b);
+                }
+            }
+        }
+    }
+
+  private:
+    static int trunc(int64_t v) { return static_cast<int>(v >> 8); }
+    static int fract(int64_t v) { return static_cast<int>(v & (kFtOnePixel - 1)); }
+
+    // FT_UDIV reciprocal multiply: ((uint64)a * (uint64)b_r) >> 32.
+    static int64_t udiv(int64_t a, int64_t br) {
+        return static_cast<int64_t>((static_cast<uint64_t>(a) * static_cast<uint64_t>(br)) >> 32);
+    }
+
+    void set_cell(int ex, int ey) {
+        if (ey < min_ey_ || ey >= max_ey_ || ex >= max_ex_) {
+            cell_ = nullptr;
+            return;
+        }
+        if (ex < min_ex_ - 1) {
+            ex = min_ex_ - 1;
+        }
+        cell_ = &rows_[ey][ex];
+    }
+
+    void integrate(int64_t a, int64_t b) {
+        if (cell_ != nullptr) {
+            cell_->cover += a;
+            cell_->area += a * b;
+        }
+    }
+
+    void line_to(int64_t to_x, int64_t to_y) {
+        int ey1 = trunc(y_);
+        const int ey2 = trunc(to_y);
+        if ((ey1 >= max_ey_ && ey2 >= max_ey_) || (ey1 < min_ey_ && ey2 < min_ey_)) {
+            x_ = to_x;
+            y_ = to_y;
+            return;
+        }
+        int ex1 = trunc(x_);
+        const int ex2 = trunc(to_x);
+        int fx1 = fract(x_);
+        int fy1 = fract(y_);
+        const int64_t dx = to_x - x_;
+        const int64_t dy = to_y - y_;
+        if (ex1 == ex2 && ey1 == ey2) {
+            // inside one cell: fall through to the final integrate
+        } else if (dy == 0) {
+            set_cell(ex2, ey2);
+            x_ = to_x;
+            y_ = to_y;
+            return;
+        } else if (dx == 0) {
+            const int two_fx = fx1 * 2;
+            if (dy > 0) {
+                for (;;) {
+                    integrate(kFtOnePixel - fy1, two_fx);
+                    fy1 = 0;
+                    ++ey1;
+                    set_cell(ex1, ey1);
+                    if (ey1 == ey2) {
+                        break;
+                    }
+                }
+            } else {
+                for (;;) {
+                    integrate(0 - fy1, two_fx);
+                    fy1 = static_cast<int>(kFtOnePixel);
+                    --ey1;
+                    set_cell(ex1, ey1);
+                    if (ey1 == ey2) {
+                        break;
+                    }
+                }
+            }
+        } else {
+            int64_t prod = dx * fy1 - dy * fx1;
+            const int64_t dx_r = (ex1 != ex2) ? static_cast<int64_t>(0xFFFFFFFFull) / dx : 0;
+            const int64_t dy_r = (ey1 != ey2) ? static_cast<int64_t>(0xFFFFFFFFull) / dy : 0;
+            for (;;) {
+                if (prod - dx * kFtOnePixel > 0 && prod <= 0) {  // left
+                    const int fx2 = 0;
+                    const int fy2 = static_cast<int>(udiv(-prod, -dx_r));
+                    prod -= dy * kFtOnePixel;
+                    integrate(fy2 - fy1, fx1 + fx2);
+                    fx1 = static_cast<int>(kFtOnePixel);
+                    fy1 = fy2;
+                    --ex1;
+                } else if (prod - dx * kFtOnePixel + dy * kFtOnePixel > 0 &&
+                           prod - dx * kFtOnePixel <= 0) {  // up
+                    prod -= dx * kFtOnePixel;
+                    const int fx2 = static_cast<int>(udiv(-prod, dy_r));
+                    integrate(static_cast<int>(kFtOnePixel) - fy1, fx1 + fx2);
+                    fx1 = fx2;
+                    fy1 = 0;
+                    ++ey1;
+                } else if (prod + dy * kFtOnePixel >= 0 &&
+                           prod - dx * kFtOnePixel + dy * kFtOnePixel <= 0) {  // right
+                    prod += dy * kFtOnePixel;
+                    const int fx2 = static_cast<int>(kFtOnePixel);
+                    const int fy2 = static_cast<int>(udiv(prod, dx_r));
+                    integrate(fy2 - fy1, fx1 + fx2);
+                    fx1 = 0;
+                    fy1 = fy2;
+                    ++ex1;
+                } else {  // down
+                    const int fx2 = static_cast<int>(udiv(prod, -dy_r));
+                    prod += dx * kFtOnePixel;
+                    integrate(0 - fy1, fx1 + fx2);
+                    fx1 = fx2;
+                    fy1 = static_cast<int>(kFtOnePixel);
+                    --ey1;
+                }
+                set_cell(ex1, ey1);
+                if (ex1 == ex2 && ey1 == ey2) {
+                    break;
+                }
+            }
+        }
+        const int fx2 = fract(to_x);
+        const int fy2 = fract(to_y);
+        integrate(fy2 - fy1, fx1 + fx2);
+        x_ = to_x;
+        y_ = to_y;
+    }
+
+    int min_ex_, min_ey_, max_ex_, max_ey_;
+    std::map<int, std::map<int, FtCell>> rows_;
+    FtCell* cell_{nullptr};
+    int64_t x_{0};
+    int64_t y_{0};
+};
+
+}  // namespace
+
+// ---------------------------------------------------------------------------
+// glyf loading into 26.6 device space for the rasterizer above (Phase 1773)
+//
+// Mirrors FreeType's loader arithmetic: points scaled by FT_MulFix with the
+// DivFix size scale, component matrices applied with FT_Vector_Transform,
+// component offsets scaled like TT_Process_Composite_Component (hypot only
+// under SCALED_COMPONENT_OFFSET, otherwise the plain size scale), point
+// matching against already-loaded points, and no phantom translation here
+// (the caller applies it for a top-level simple glyph, as FT_Load_Glyph
+// does). Implied on-curve midpoints are NOT inserted: FT_Outline_Decompose
+// computes them while walking, which the rasterizer path below reproduces.
+
+bool TrueTypeFont::append_glyph_contours26(
+    uint16_t glyph_id,
+    int64_t scale16,
+    int depth,
+    std::vector<GlyphContour26>& contours_out,
+    std::vector<GlyphPt26>& flat_out
+) const {
+    if (depth > 8) {
+        return false;
+    }
+    uint32_t g_start = 0, g_end = 0;
+    if (!glyph_data_range(glyph_id, g_start, g_end) || g_start == g_end) {
+        return true;  // empty glyph
+    }
+    if (g_start + 10 > g_end) {
+        return false;
+    }
+    const int16_t num_contours = read_i16_be(m_data, g_start);
+    if (num_contours == 0) {
+        return true;
+    }
+
+    if (num_contours > 0) {
+        const std::size_t contours_pos = g_start + 10u;
+        const std::size_t ins_len_pos = contours_pos + static_cast<std::size_t>(num_contours) * 2u;
+        if (ins_len_pos + 2 > g_end) {
+            return false;
+        }
+        const uint16_t num_pts = static_cast<uint16_t>(read_u16_be(m_data, ins_len_pos - 2) + 1u);
+        if (num_pts == 0 || num_pts > 4096) {
+            return false;
+        }
+        const uint16_t ins_len = read_u16_be(m_data, ins_len_pos);
+        std::size_t cur = ins_len_pos + 2u + ins_len;
+        if (cur > g_end) {
+            return false;
+        }
+
+        std::vector<uint8_t> flags(num_pts);
+        for (uint16_t i = 0; i < num_pts;) {
+            if (cur >= g_end) {
+                return false;
+            }
+            const uint8_t f = m_data[cur++];
+            flags[i++] = f;
+            if (f & 0x08u) {
+                if (cur >= g_end) {
+                    return false;
+                }
+                uint8_t repeat = m_data[cur++];
+                while (repeat-- > 0 && i < num_pts) {
+                    flags[i++] = f;
+                }
+            }
+        }
+
+        std::vector<int32_t> xs(num_pts, 0);
+        std::vector<int32_t> ys(num_pts, 0);
+        int32_t acc_x = 0;
+        for (uint16_t i = 0; i < num_pts; ++i) {
+            const uint8_t f = flags[i];
+            if (f & 0x02u) {
+                if (cur >= g_end) {
+                    return false;
+                }
+                const int32_t dx = m_data[cur++];
+                acc_x += (f & 0x10u) ? dx : -dx;
+            } else if (!(f & 0x10u)) {
+                if (cur + 2 > g_end) {
+                    return false;
+                }
+                acc_x += read_i16_be(m_data, cur);
+                cur += 2;
+            }
+            xs[i] = acc_x;
+        }
+        int32_t acc_y = 0;
+        for (uint16_t i = 0; i < num_pts; ++i) {
+            const uint8_t f = flags[i];
+            if (f & 0x04u) {
+                if (cur >= g_end) {
+                    return false;
+                }
+                const int32_t dy = m_data[cur++];
+                acc_y += (f & 0x20u) ? dy : -dy;
+            } else if (!(f & 0x20u)) {
+                if (cur + 2 > g_end) {
+                    return false;
+                }
+                acc_y += read_i16_be(m_data, cur);
+                cur += 2;
+            }
+            ys[i] = acc_y;
+        }
+
+        uint16_t c_start = 0;
+        for (int16_t ci = 0; ci < num_contours; ++ci) {
+            const uint16_t c_end = read_u16_be(m_data, contours_pos + static_cast<std::size_t>(ci) * 2u);
+            if (c_end >= num_pts || c_end < c_start) {
+                return false;
+            }
+            GlyphContour26 contour;
+            contour.reserve(static_cast<std::size_t>(c_end - c_start + 1u));
+            for (uint16_t k = c_start; k <= c_end; ++k) {
+                GlyphPt26 p;
+                p.x = ft_mulfix(xs[k], scale16);
+                p.y = ft_mulfix(ys[k], scale16);
+                p.on_curve = (flags[k] & 0x01u) != 0;
+                contour.push_back(p);
+                flat_out.push_back(p);
+            }
+            contours_out.push_back(std::move(contour));
+            c_start = static_cast<uint16_t>(c_end + 1u);
+        }
+        return true;
+    }
+
+    // Composite glyph: load each component, transform, then place it.
+    const std::size_t start_point = flat_out.size();
+    std::size_t cur = g_start + 10u;
+    uint16_t comp_flags = 0x0020u;
+    while ((comp_flags & 0x0020u) && cur + 4 <= g_end) {
+        comp_flags = read_u16_be(m_data, cur);
+        const uint16_t sub_gid = read_u16_be(m_data, cur + 2);
+        cur += 4;
+
+        const bool xy_values = (comp_flags & 0x0002u) != 0;
+        const bool words = (comp_flags & 0x0001u) != 0;
+        int64_t arg1 = 0, arg2 = 0;
+        if (words) {
+            if (cur + 4 > g_end) {
+                return false;
+            }
+            if (xy_values) {
+                arg1 = read_i16_be(m_data, cur);
+                arg2 = read_i16_be(m_data, cur + 2);
+            } else {
+                arg1 = read_u16_be(m_data, cur);
+                arg2 = read_u16_be(m_data, cur + 2);
+            }
+            cur += 4;
+        } else {
+            if (cur + 2 > g_end) {
+                return false;
+            }
+            if (xy_values) {
+                arg1 = static_cast<int8_t>(m_data[cur]);
+                arg2 = static_cast<int8_t>(m_data[cur + 1]);
+            } else {
+                arg1 = m_data[cur];
+                arg2 = m_data[cur + 1];
+            }
+            cur += 2;
+        }
+
+        int64_t xx = 65536, xy = 0, yx = 0, yy = 65536;
+        const bool have_scale = (comp_flags & (0x0008u | 0x0040u | 0x0080u)) != 0;
+        if (comp_flags & 0x0008u) {
+            if (cur + 2 > g_end) {
+                return false;
+            }
+            xx = yy = static_cast<int64_t>(read_i16_be(m_data, cur)) * 4;
+            cur += 2;
+        } else if (comp_flags & 0x0040u) {
+            if (cur + 4 > g_end) {
+                return false;
+            }
+            xx = static_cast<int64_t>(read_i16_be(m_data, cur)) * 4;
+            yy = static_cast<int64_t>(read_i16_be(m_data, cur + 2)) * 4;
+            cur += 4;
+        } else if (comp_flags & 0x0080u) {
+            if (cur + 8 > g_end) {
+                return false;
+            }
+            xx = static_cast<int64_t>(read_i16_be(m_data, cur)) * 4;
+            yx = static_cast<int64_t>(read_i16_be(m_data, cur + 2)) * 4;
+            xy = static_cast<int64_t>(read_i16_be(m_data, cur + 4)) * 4;
+            yy = static_cast<int64_t>(read_i16_be(m_data, cur + 6)) * 4;
+            cur += 8;
+        }
+
+        std::vector<GlyphContour26> sub_contours;
+        std::vector<GlyphPt26> sub_flat;
+        if (!append_glyph_contours26(sub_gid, scale16, depth + 1, sub_contours, sub_flat)) {
+            return false;
+        }
+        if (sub_flat.empty()) {
+            continue;
+        }
+
+        auto transform_pt = [&](GlyphPt26& p) {
+            const int64_t ox = p.x, oy = p.y;
+            p.x = ft_mulfix(ox, xx) + ft_mulfix(oy, xy);
+            p.y = ft_mulfix(ox, yx) + ft_mulfix(oy, yy);
+        };
+        if (have_scale) {
+            for (auto& contour : sub_contours) {
+                for (auto& p : contour) {
+                    transform_pt(p);
+                }
+            }
+            for (auto& p : sub_flat) {
+                transform_pt(p);
+            }
+        }
+
+        int64_t off_x = 0, off_y = 0;
+        if (xy_values) {
+            off_x = arg1;
+            off_y = arg2;
+            if (off_x != 0 || off_y != 0) {
+                if (have_scale && (comp_flags & 0x0800u)) {
+                    off_x = ft_mulfix(off_x, ft_hypot16(xx, xy));
+                    off_y = ft_mulfix(off_y, ft_hypot16(yy, yx));
+                }
+                off_x = ft_mulfix(off_x, scale16);
+                off_y = ft_mulfix(off_y, scale16);
+            }
+        } else {
+            const std::size_t k = start_point + static_cast<std::size_t>(arg1);
+            if (arg1 < 0 || arg2 < 0 || k >= flat_out.size() ||
+                static_cast<std::size_t>(arg2) >= sub_flat.size()) {
+                return false;
+            }
+            off_x = flat_out[k].x - sub_flat[static_cast<std::size_t>(arg2)].x;
+            off_y = flat_out[k].y - sub_flat[static_cast<std::size_t>(arg2)].y;
+        }
+        if (off_x != 0 || off_y != 0) {
+            for (auto& contour : sub_contours) {
+                for (auto& p : contour) {
+                    p.x += off_x;
+                    p.y += off_y;
+                }
+            }
+            for (auto& p : sub_flat) {
+                p.x += off_x;
+                p.y += off_y;
+            }
+        }
+
+        for (auto& contour : sub_contours) {
+            contours_out.push_back(std::move(contour));
+        }
+        for (auto& p : sub_flat) {
+            flat_out.push_back(p);
+        }
+    }
+    return true;
+}
+
 GlyphBitmap TrueTypeFont::rasterize_glyph(uint32_t codepoint, int pixel_size) const {
     const int px = std::clamp(pixel_size, 6, 160);
     if (!m_loaded) {
@@ -7621,6 +8171,117 @@ GlyphBitmap TrueTypeFont::rasterize_glyph_index(uint16_t gid, int pixel_size) co
     const float scale = static_cast<float>(px) / static_cast<float>(m_units_per_em);
     const uint16_t adv = (gid < m_advance_widths.size()) ? m_advance_widths[gid] : m_advance_widths[0];
     bmp.advance = static_cast<float>(adv) * scale;
+    if (!m_cff_loaded) {
+        // FreeType-exact glyf rasterization (Phase 1773): DivFix scaling,
+        // MulFix component transforms, ftgrays scan conversion. CFF faces
+        // keep the edge rasterizer below.
+        const int64_t scale16 = ft_divfix(static_cast<int64_t>(px) * 64, m_units_per_em);
+        std::vector<GlyphContour26> contours;
+        std::vector<GlyphPt26> flat_points;
+        if (append_glyph_contours26(gid, scale16, 0, contours, flat_points) && !flat_points.empty()) {
+            // Phantom-point translation for a top-level simple glyph
+            // (FT_Load_Glyph): shift x by -(xmin - lsb) scaled.
+            uint32_t gs = 0, ge = 0;
+            if (glyph_data_range(gid, gs, ge) && ge >= gs + 2 && read_i16_be(m_data, gs) >= 0) {
+                const int64_t xmin = read_i16_be(m_data, gs + 2);
+                const int64_t lsb = (gid < m_left_side_bearings.size()) ? m_left_side_bearings[gid] : 0;
+                const int64_t shift = -ft_mulfix(xmin - lsb, scale16);
+                if (shift != 0) {
+                    for (auto& contour : contours) {
+                        for (auto& p : contour) {
+                            p.x += shift;
+                        }
+                    }
+                    for (auto& p : flat_points) {
+                        p.x += shift;
+                    }
+                }
+            }
+
+            int64_t cbox_xmin = flat_points[0].x, cbox_xmax = flat_points[0].x;
+            int64_t cbox_ymin = flat_points[0].y, cbox_ymax = flat_points[0].y;
+            for (const auto& p : flat_points) {
+                cbox_xmin = std::min(cbox_xmin, p.x);
+                cbox_xmax = std::max(cbox_xmax, p.x);
+                cbox_ymin = std::min(cbox_ymin, p.y);
+                cbox_ymax = std::max(cbox_ymax, p.y);
+            }
+            const int bitmap_left = static_cast<int>(cbox_xmin >> 6);
+            const int bitmap_top = static_cast<int>((cbox_ymax + 63) >> 6);
+            const int width = std::clamp(static_cast<int>((cbox_xmax + 63) >> 6) - bitmap_left, 0, 256);
+            const int rows = std::clamp(bitmap_top - static_cast<int>(cbox_ymin >> 6), 0, 256);
+            if (width > 0 && rows > 0) {
+                FtGrayRaster raster(bitmap_left, static_cast<int>(cbox_ymin >> 6),
+                                    bitmap_left + width, bitmap_top);
+                for (const auto& contour : contours) {
+                    const auto& pts = contour;
+                    const std::size_t n = pts.size();
+                    if (n == 0) {
+                        continue;
+                    }
+                    std::size_t start = n;
+                    for (std::size_t ii = 0; ii < n; ++ii) {
+                        if (pts[ii].on_curve) {
+                            start = ii;
+                            break;
+                        }
+                    }
+                    std::vector<GlyphPt26> seq;
+                    seq.reserve(n + 1);
+                    int64_t cur_x = 0, cur_y = 0;
+                    std::size_t i = 0;
+                    if (start == n) {
+                        cur_x = (pts.back().x + pts[0].x) >> 1;
+                        cur_y = (pts.back().y + pts[0].y) >> 1;
+                        seq = pts;
+                        seq.push_back(GlyphPt26{cur_x, cur_y, true});
+                    } else {
+                        for (std::size_t k = start; k < n; ++k) {
+                            seq.push_back(pts[k]);
+                        }
+                        for (std::size_t k = 0; k < start; ++k) {
+                            seq.push_back(pts[k]);
+                        }
+                        cur_x = seq[0].x;
+                        cur_y = seq[0].y;
+                        seq.push_back(seq[0]);
+                        i = 1;
+                    }
+                    raster.move_to(cur_x, cur_y);
+                    while (i < seq.size()) {
+                        const GlyphPt26& p = seq[i];
+                        if (p.on_curve) {
+                            raster.line_to26(p.x, p.y);
+                            cur_x = p.x;
+                            cur_y = p.y;
+                            ++i;
+                        } else {
+                            const GlyphPt26& nx = seq[i + 1];
+                            int64_t ex = 0, ey = 0;
+                            if (nx.on_curve) {
+                                ex = nx.x;
+                                ey = nx.y;
+                                i += 2;
+                            } else {
+                                ex = (p.x + nx.x) >> 1;
+                                ey = (p.y + nx.y) >> 1;
+                                i += 1;
+                            }
+                            raster.conic_to26(p.x, p.y, ex, ey);
+                            cur_x = ex;
+                            cur_y = ey;
+                        }
+                    }
+                }
+                bmp.width = width;
+                bmp.height = rows;
+                bmp.bearing_x = bitmap_left;
+                bmp.bearing_y = bitmap_top;
+                raster.sweep(bmp.coverage, width, rows);
+            }
+        }
+        return bmp;
+    }
 
     std::vector<Edge> edges;
     append_glyph_edges(gid, scale, 0.0f, 1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0, edges);

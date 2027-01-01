@@ -1407,6 +1407,36 @@ std::string supports_clean_condition(std::string_view text) {
             out += c;
             continue;
         }
+        // A comment inside an unquoted `url()` is content of that url token,
+        // not a comment of the condition (CSS Syntax 3 §4.3.6):
+        // `(display: var(--x, url(a/*q*/b)))` holds in Chromium 158, where
+        // turning the comment into a space would make `url(a b)` a bad url
+        // token and the declaration none. Copy the token whole, escapes and
+        // its own comments included, as `strip_css_comments` already does for
+        // the two-argument door; the validator asks the bad-url question of
+        // the text this hands it.
+        if ((c | 0x20) == 'u' && i + 3 < text.size() && text[i + 3] == '(' &&
+            css_ends_in_url_function(std::string_view(text.data(), i + 3))) {
+            std::size_t j = i + 4;
+            int depth = 1;
+            char inner_quote = '\0';
+            while (j < text.size() && depth > 0) {
+                const char d = text[j];
+                if (inner_quote) {
+                    if (d == '\\' && j + 1 < text.size()) { j += 2; continue; }
+                    if (d == inner_quote) inner_quote = '\0';
+                    ++j;
+                    continue;
+                }
+                if (d == '"' || d == '\'') { inner_quote = d; ++j; continue; }
+                if (d == '(') ++depth;
+                else if (d == ')') --depth;
+                ++j;
+            }
+            out.append(text.substr(i, j - i));
+            i = j - 1;
+            continue;
+        }
         if (c == '/' && i + 1 < text.size() && text[i + 1] == '*') {
             i += 2;
             while (i + 1 < text.size() && !(text[i] == '*' && text[i + 1] == '/')) ++i;

@@ -541,6 +541,62 @@ std::size_t raw_declaration_colon(const std::string& text) {
     return std::string::npos;
 }
 
+// CSS Syntax 3 §4.3.7: EOF consumes a function token's block and closes it.
+// A declaration's value is an input of its own, so `var(--y` at its end is
+// `var(--y)` to the readers that parse it, and `calc(var(--y` is
+// `calc(var(--y))`. The declaration the CSSOM keeps is the text that was
+// written (Chromium 158's `var(--y`; jsdom 31.0.0 writes `var(--y)` and the
+// row records that split), so these frames are closed for the grammar and for
+// substitution only, never for the store. Only `(` frames are recovered: a
+// sheet's `}`, `;` and unclosed string are not the end of a CSSOM value.
+bool close_eof_parens(std::string_view text, std::string& out, std::size_t& last_open) {
+    int depth = 0;
+    char quote = 0;
+    last_open = std::string_view::npos;
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        const char c = text[i];
+        if (quote) {
+            if (c == '\\' && i + 1 < text.size()) ++i;
+            else if (c == quote) quote = 0;
+            continue;
+        }
+        if (c == '/' && i + 1 < text.size() && text[i + 1] == '*') {
+            const std::size_t end = text.find("*/", i + 2);
+            if (end == std::string_view::npos) return false;
+            i = end + 1;
+            continue;
+        }
+        if (c == '\'' || c == '"') { quote = c; continue; }
+        if (c == '\\' && i + 1 < text.size()) { ++i; continue; }
+        if (c == '(') { ++depth; last_open = i; }
+        else if (c == ')') { if (--depth < 0) return false; }
+        else if (c == '[' || c == ']' || c == '{' || c == '}') return false;
+    }
+    if (depth <= 0 || quote) return false;
+    out = std::string(text);
+    out.append(static_cast<std::size_t>(depth), ')');
+    return true;
+}
+
+// The narrow form: the innermost frame EOF closes must itself be a `var(`
+// call, and the closed text must still be a declaration value with a name to
+// substitute. So `var(--y` and `calc(var(--y` are recovered, while `var()`,
+// `var(--y, 1px; 2px)` and an escaped delimiter (Phases 865 and 1204) are
+// not, and `calc(var(--u) !important` — whose innermost open frame is the
+// `calc(` of Phase 998's deferred case — stays where #997 left it.
+bool eof_var_recovery(std::string_view text, std::string& out) {
+    std::size_t last_open = std::string_view::npos;
+    if (!close_eof_parens(text, out, last_open)) return false;
+    std::size_t named = 0, open = 0, from = 0;
+    while (css_variable_call_at(text, from, named, open)) {
+        if (open == last_open && !css_paren_closes(text, open))
+            return out.find('\\') == std::string::npos &&
+                   !variable_call_invalid(out) && css_is_declaration_value(out);
+        from = open + 1;
+    }
+    return false;
+}
+
 bool eof_length_math_property(const std::string& property) {
     return property == "width" || property == "height" || property == "min-width" || property == "max-width" ||
            property == "min-height" || property == "max-height" || property == "margin-top" ||
@@ -3756,6 +3812,18 @@ bool normalize_value(const std::string& property, const std::string& text, std::
         return true;
     }
     if (value.empty()) return false;
+    // An unclosed `var(` at the declaration's EOF is closed by the tokenizer
+    // (§4.3.7), so the grammars see `var(--y)` and `calc(var(--y))`. The
+    // declaration keeps the text that was written, as Chromium 158's CSSOM
+    // does; the substitution below is what reads the closed form. A bare
+    // unclosed `calc(` is the older recovery at this function's end.
+    if (at_declaration_eof) {
+        std::string recovered;
+        if (eof_var_recovery(value, recovered)) {
+            out = value;
+            return true;
+        }
+    }
     // CSS Variables 1 §3.1: a declaration whose value carries a `var()` is
     // valid when it is parsed -- the grammar is the one after substitution.
     // Chromium 158 keeps `color: url("x") var(--x)`, and a theme's token may
@@ -13831,6 +13899,15 @@ constexpr std::size_t kSubstitutionLimit = (std::size_t{1} << 21) - 1;
 /// is written back as it stands.
 bool substitute_vars(Realm& realm, const Element& subject, const Block& block,
                      const std::string& text, int depth, std::string& out, bool parsed, bool in_custom) {
+    // CSS Syntax 3 §4.3.7 closes every `(` frame a value left open at its
+    // EOF, so a `var(` whose `)` is the end of the input is still a reference:
+    // `--x: var(--y` and `margin-top: calc(var(--y` compute `5px` when `--y`
+    // is 5px in Chromium 158. Ask the narrow recovery of `close_eof_parens`
+    // and substitute the token stream the tokenizer made, not the authored
+    // text. The recursive call sees no open frame, so it cannot loop.
+    std::string recovered;
+    if (text.find("var(") != std::string::npos && eof_var_recovery(text, recovered))
+        return substitute_vars(realm, subject, block, recovered, depth, out, parsed, in_custom);
     out.clear();
     std::size_t at = 0;
     // Every piece of the answer goes through `app`, substitution or not, so a

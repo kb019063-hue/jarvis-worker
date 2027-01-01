@@ -23,8 +23,13 @@ with a recorded reason. `irot`/`imir`/`clap` are not this row's — they are
 another open pull request's piece, and this row's files must not read or
 apply them. The trailing-bit defect
 (`src/render/Av1EntropyDecoder.cpp`, `finish()`: stricter than dav1d, so
-honest libavif streams are refused) is written up in the phase file for a
-future pull request to fix; nothing here changed the check.
+honest libavif streams are refused) is **fixed**: since Phase 1786
+([`docs/phases/1786-av1-entropy-decoder-trailing-bits.md`](docs/phases/1786-av1-entropy-decoder-trailing-bits.md),
+[finding 1786](docs/findings/1786-av1-entropy-decoder-trailing-bits.md))
+`finish()` closes a valid decoder without refusing it over its trailing bits,
+and every pillow-encoded solid AVIF at speeds 0–10 decodes. A separate
+reconstruction-layer defect (pillow AVIFs with coded variation decode to grey
+noise) is written up in the phase file for a future pull request.
 
 ## Files
 

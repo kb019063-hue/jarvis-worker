@@ -24,6 +24,9 @@ function setup(kind, removed) {
       ask(pre+'ordered coercion',function(){var seen='';var a={valueOf:function(){seen+='x';return 3;}},b={valueOf:function(){seen+='y';return 3;}},r={toString:function(){seen+='r';return 'nonzero';}};var v=hit(a,b,r);return seen+','+v;});
       ask(pre+'invalid after nonfinite',function(){var seen='';var a={valueOf:function(){seen+='x';return NaN;}},b={valueOf:function(){seen+='y';return 3;}},r={toString:function(){seen+='r';return 'invalid';}};try{hit(a,b,r);}catch(e){return seen+','+e.name;}return seen+',none';});
       ask(pre+'throws from rule',function(){var seen='',marker={};var r={toString:function(){seen+='r';throw marker;}};try{hit(3,3,r);}catch(e){return seen+','+(e===marker);}return seen+',none';});
+      ask(pre+'throw in x skips y and rule',function(){var seen='',marker={};try{hit({valueOf:function(){seen+='x';throw marker;}},{valueOf:function(){seen+='y';return 3;}},{toString:function(){seen+='r';return 'nonzero';}});}catch(e){return seen+','+(e===marker);}return seen+',none';});
+      ask(pre+'throw in y skips rule',function(){var seen='',marker={};try{hit({valueOf:function(){seen+='x';return 3;}},{valueOf:function(){seen+='y';throw marker;}},{toString:function(){seen+='r';return 'nonzero';}});}catch(e){return seen+','+(e===marker);}return seen+',none';});
+      ask(pre+'removal during rule',function(){var r={toString:function(){h.frame.remove();return 'nonzero';}};return hit(3,3,r);});
     });
   });
 });

@@ -796,6 +796,15 @@ std::string round_fixed(const std::string& text, int place, int increment, Round
     return result;
 }
 
+/// Which of the two roundings a priority keeps: the finer one under
+/// `morePrecision` and the coarser one under `lessPrecision`, the position of
+/// their last digit deciding. A tie — both round at the same digit — goes to
+/// the significant one under `morePrecision` and to the fraction one under
+/// `lessPrecision`, which is Node v22.22.3's answer.
+bool significant_answer_wins(int sig_last, int fraction_last, RoundingPriority priority) {
+    return priority == RoundingPriority::MorePrecision ? sig_last <= fraction_last : sig_last > fraction_last;
+}
+
 /// Rounds a fixed-point string to `keep` fraction digits the way the format's
 /// `roundingMode` and `roundingIncrement` say — ties away from zero by default,
 /// which is `halfExpand` — and then to at least `min_fraction` of them.
@@ -953,15 +962,34 @@ SplitText precision_split(const std::string& fixed, int min_sig, int max_sig, co
 /// or of one to three integer digits (engineering), rounded at the fraction
 /// digits the options asked for, and the exponent written after an `E`.
 SplitText exponent_split(const std::string& fixed, const NumberFormatState& state, int& exponent, bool negative) {
-    RawDigits raw = raw_digits_of(fixed);
-    exponent = state.notation == Notation::Scientific ? raw.exp - 1 : 3 * floor_div(raw.exp - 1, 3);
-    int width = raw.exp - exponent;
-    round_at(raw, state.sig_digits ? state.max_sig : width + state.max_fraction, state, negative);
+    const RawDigits raw = raw_digits_of(fixed);
+    // The exponent the mantissa is written against: one digit before the point
+    // for `scientific`, three for `engineering`.
+    const auto exponent_of = [&state](const RawDigits& digits) {
+        return state.notation == Notation::Scientific ? digits.exp - 1 : 3 * floor_div(digits.exp - 1, 3);
+    };
+    exponent = exponent_of(raw);
+    RawDigits chosen = raw;
+    bool by_sig = state.sig_digits;
+    if (state.rounding_priority != RoundingPriority::Auto) {
+        // Both pairs round the mantissa, and the priority keeps one of them:
+        // the fraction rounding writes its last digit at `-max_fraction` of the
+        // exponent, the significant one at `exp - max_sig`.
+        RawDigits by_fraction = raw;
+        RawDigits by_significant = raw;
+        round_at(by_fraction, raw.exp - exponent + state.max_fraction, state, negative);
+        round_at(by_significant, state.max_sig, state, negative);
+        by_sig = significant_answer_wins(raw.exp - state.max_sig, exponent - state.max_fraction,
+                                         state.rounding_priority);
+        chosen = by_sig ? by_significant : by_fraction;
+    } else {
+        round_at(chosen, by_sig ? state.max_sig : raw.exp - exponent + state.max_fraction, state, negative);
+    }
     // A carry moves the exponent, and with it the width the mantissa keeps.
-    exponent = state.notation == Notation::Scientific ? raw.exp - 1 : 3 * floor_div(raw.exp - 1, 3);
-    width = raw.exp - exponent;
-    SplitText out = split_at_exponent(raw, width);
-    out.fraction = trim_fraction(out.fraction, state.sig_digits ? state.min_sig - width : state.min_fraction);
+    exponent = exponent_of(chosen);
+    const int width = chosen.exp - exponent;
+    SplitText out = split_at_exponent(chosen, width);
+    out.fraction = trim_fraction(out.fraction, by_sig ? state.min_sig - width : state.min_fraction);
     return out;
 }
 
@@ -975,14 +1003,6 @@ std::string split_text(const SplitText& split, int min_integer, const LocaleData
     return integer + std::string(locale.decimal) + split.fraction;
 }
 
-/// Which of the two roundings a priority keeps: the finer one under
-/// `morePrecision` and the coarser one under `lessPrecision`, the position of
-/// their last digit deciding. A tie — both round at the same digit — goes to
-/// the significant one under `morePrecision` and to the fraction one under
-/// `lessPrecision`, which is Node v22.22.3's answer.
-bool significant_answer_wins(int sig_last, int fraction_last, RoundingPriority priority) {
-    return priority == RoundingPriority::MorePrecision ? sig_last <= fraction_last : sig_last > fraction_last;
-}
 
 /// The answer both digit pairs give, the finer one kept under `morePrecision`
 /// and the coarser one under `lessPrecision` (ECMA-402 1.5): the fraction

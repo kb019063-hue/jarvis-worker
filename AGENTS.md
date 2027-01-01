@@ -670,7 +670,7 @@ was when the last watch ended.
 | | | | |
 | ~~**Four rows of "Open tasks" are done: a dispatch, a form, a refusal and an inline background**~~ **Done in #1743** ([task](docs/tasks/1743-four-rows-of-open-tasks-are-done-dispatch-forms-refusals-inline.md)) | | | |
 | ~~**Five rows of "Open tasks" are done: backgrounds, text properties, a rectangle, generated boxes, canvas ops**~~ **Done in #1783** ([task](docs/tasks/1783-five-rows-of-open-tasks-are-done-backgrounds-properties-rectangle-pseudo-canvas.md)) | | | |
-| **Three rows of "Open tasks" are done: a selection, a wall clock and an offscreen canvas** ([task](docs/tasks/1807-three-rows-of-open-tasks-are-done-selection-wall-clock-offscreen.md)) | | | |
+| ~~**Three rows of "Open tasks" are done: a selection, a wall clock and an offscreen canvas**~~ **Done in #1807** ([task](docs/tasks/1807-three-rows-of-open-tasks-are-done-selection-wall-clock-offscreen.md)) | | | |
 | ~~**`ARCHITECTURE.md`'s Known gaps contradicts the tree in four clauses**~~ **Done in #1479** ([task](docs/tasks/1443-the-frozen-known-gaps-list-contradicts-the-tree.md)) | | | |
 | | | | |
 | **Two of three defects left; one was taken in Phase 1572** ([task](docs/tasks/1492-what-the-newer-tests-reveal.md)) | | | |
@@ -708,7 +708,7 @@ was when the last watch ended.
 | **`::part()` styles a shadow tree's parts from the outer document** ([task](docs/tasks/1569-part-styles-a-shadow-tree-from-the-outer-document.md)) | | | |
 | | | | |
 | | | | |
-| **A selection, its anchor and its focus, by three implementations** ([task](docs/tasks/894-a-selection-its-anchor-and-its-focus.md)) | | | |
+| ~~**A selection, its anchor and its focus, by three implementations**~~ **Done in Phases 894, 911 and 918** ([phase](docs/phases/894-a-selection-its-anchor-and-its-focus.md), [phase](docs/phases/911-backwards-selection.md), [phase](docs/phases/918-selection-extend-moves-the-focus.md)) ([task](docs/tasks/894-a-selection-its-anchor-and-its-focus.md)) | | | |
 | | | | |
 | [Accessibility beyond Element’s ARIA string reflection](docs/tasks/1421-accessibility-beyond-aria-strings.md) | `src/js/DomElementBindings.cpp`, `src/js/DomHtmlBindings.cpp`, `include/litebird/dom/Element.hpp` | Phase 1421 | L |
 | | | | |
@@ -784,7 +784,7 @@ was when the last watch ended.
 | **What a function is, in small** ([task](docs/tasks/what-a-function-is-in-small.md)) | | | |
 | | | | |
 | | | | |
-| **A local Date wall clock the zone skips or repeats takes the offset from before the transition since Phase 615** ([task](docs/tasks/a-local-date-wall-clock-the-zone-skips-or-repeats-takes-the.md)) | | | |
+| ~~**A local Date wall clock the zone skips or repeats takes the offset from before the transition since Phase 615**~~ **Done in Phases 615 and 1377** ([phase](docs/phases/615-local-wall-clock-disambiguation.md), [phase](docs/phases/1377-date-tostring-prints-the-long-zone-name.md)) ([task](docs/tasks/a-local-date-wall-clock-the-zone-skips-or-repeats-takes-the.md)) | | | |
 | | | | |
 | ~~**A `JSON.parse` reviver is told the text it read, since Phase 405**~~ **Done in Phase 405** ([phase](docs/phases/405-the-reviver-was-never-told-what-it-read.md)) ([task](docs/tasks/a-json-parse-reviver-is-told-the-text-it-read-since-phase-2.md)) | | | |
 | | | | |
@@ -832,7 +832,7 @@ was when the last watch ended.
 | | | | |
 | ~~**A canvas operation that reads the destination stops at the shape: `copy` leaves what the shape misses, and `source-in`, `source-out`, `destination-in`, `destination-atop` do the same**~~ **Done in Phases 1380, 1550, 1583, 1629 and 1654** ([phase](docs/phases/1380-a-destination-reading-operation-covers-the-clip.md), [phase](docs/phases/1550-shadow-composites-cover-the-clip.md), [phase](docs/phases/1583-opacity-filtered-shadows-cover-the-clip.md), [phase](docs/phases/1629-color-filtered-shadows-cover-the-clip.md), [phase](docs/phases/1654-chained-color-filtered-shadows-cover-the-clip.md)) ([task](docs/tasks/a-canvas-operation-that-reads-the-destination-stops-at-the.md)) | | | |
 | | | | |
-| **Offscreen restore leaves stale colour, width and composite mirrors** — an invalid drawing-state assignment is ignored since Phase 1246 ([phase](docs/phases/1246-an-invalid-canvas-assignment-is-ignored.md), [finding](docs/findings/1246-an-invalid-assignment-corrupted-the-drawing-state.md)), so the state a `save()` copies is one the browser could have had; the width-conversion, `currentColor` and prototype pieces stay open ([task](docs/tasks/1043-offscreen-colour-mirrors-remain-stale.md)) | | | |
+| ~~**Offscreen restore leaves stale colour, width and composite mirrors**~~ **Done in Phases 1043 and 1209** ([phase](docs/phases/1043-offscreen-restores-its-paint.md), [phase](docs/phases/1209-offscreen-state-mirrors.md)) — an invalid drawing-state assignment is ignored since Phase 1246 ([phase](docs/phases/1246-an-invalid-canvas-assignment-is-ignored.md), [finding](docs/findings/1246-an-invalid-assignment-corrupted-the-drawing-state.md)), so the state a `save()` copies is one the browser could have had; the width-conversion, `currentColor` and prototype pieces stay open ([task](docs/tasks/1043-offscreen-colour-mirrors-remain-stale.md)) | | | |
 | | | | |
 | **A float that comes after text on its line stands a line down and the text after it wraps, and since Phase 940 that reaches a floated `span`, link or inline-block too; an absolutely positioned element with no offsets stands at the start of its line** ([task](docs/tasks/957-a-float-after-text-on-its-line-stands-a-line-down.md)) | | | |
 | | | | |

@@ -183,3 +183,41 @@ Only `make -j1 asan-build` (CLI, ASAN_BUILD_ALSO empty) is now building,
 after the implementation push. No other heavy operation or timing runs
 beside it. Exclusive fuzz and final CI remain pending. The known combined
 unit-translation-unit headroom failure is not retried or called a pass.
+
+## Sanitizer CLI evidence and full normal native failure
+
+On the same implementation, serial normal `make -j1 asan-build` completes,
+without compiling `test_suite.cpp`. Then exclusive `make -j1 asan-fuzz`
+completes with exit 0, all seven existing parts:
+
+- Parser: 400 mutations, zero findings.
+- Pipeline: 400 runs, zero findings.
+- XML: 1927 originals and 600 mutations of the 3074-document pool,
+  zero findings; 1554 parsed originals round-trip identically.
+- Media: JPEG/GIF/WebP/SVG 600 cases each, all 2400 clean.
+- CSS color: 5009 inputs, 1122 valid / 3887 rejected, zero crashes.
+- Brotli: existing sanitizer target's skip-node mode, 11 valid,
+  8 bomb-cap, 6 invalid and 2000 mutations clean. Do not report the larger
+  Node-compressed set as run.
+- Network: 57 curated plus 150 mutations, zero findings / zero KNOWN;
+  all four planted controls caught.
+
+The sanitizer **CLI** separately runs the new page: all 105 Chromium
+snapshots match and stderr is empty. Binary SHA256
+`d89dc4bfc2565ddbdd78da0184f9f6ed482e31efda674b3de95a49ea7ba54f6b`.
+This is not sanitizer-unit/native lifetime coverage: the own native suite's
+combined sanitizer test translation unit remains uncompiled locally because
+of the existing headroom defect. Full sanitizer-unit/deep coverage is still
+required from the established larger CI landing environment.
+
+After fuzz finishes, exclusive normal `make -j1 test` **fails**: unchanged
+906's two-rule window is 243.498 ms / 200 ms (control 2.12969 ms, scale 1),
+after 1033 PASSED markers / 1034 started tests. Make exits 2; the target's
+later cross-origin checks did not run. The single isolated unchanged 906
+wrapper then passes, including the 2-rule window at 4.5517 ms / 506.7 ms
+(control 25.335 ms, scale 2.5335). This is not proof of harmless runner noise
+or a causal exoneration of this branch. Recorded with all original budgets,
+order and scaling intact in the [existing causal task](../tasks/1638-container-rule-timing-exceeds-budget-late-in-unit-ci.md).
+No unsafe whole-local-run repeat; final normal CI and full landing-lot
+unit/sanitizer/deep coverage are pending, not implied by isolated or fuzz
+passes. No self merge.

@@ -71,3 +71,25 @@ A later green run would show a pass, not retroactively explain this failure.
 Generated detailed logs: `/tmp/bramble1638-final-ci-report.log`,
 `/tmp/bramble1638-merged-906.log`, `/tmp/bramble1638-main-906.log`. The numbers
 above preserve the evidence if those ignored logs disappear.
+
+### Recurrence while verifying Phase 1804
+
+On source `14738ba` (documentation-only checkpoint `9438f9c`), based on main
+`01681e5b8a10eaee19db07d944896bc3eae82234`, exclusive ordinary `make -j1 test`
+stops at the same assertion after **1033 PASSED markers / 1034 started tests**:
+32 calls with 2 rules take **243.498 ms / 200 ms**, control **2.12969 ms**,
+scale **1**, make exit **2**. This is a failed/aborted full normal native run,
+not a pass; cross-origin checks later in the target did not run. The exact
+906 source still matches main. The relevant production change in 1804 is only
+the Internals default accessor, not StyleResolver or the timing harness, but
+that fact alone is not a causal exoneration.
+
+A single isolated rerun of the exact original normal suite wrapper passes:
+task windows 2/4/8/16/32 rules **4.5517 / 5.58562 / 7.14523 / 9.79103 /
+13.1462 ms**, control **25.335 ms**, scale **2.5335**; nested 4/8/16/32
+**4.78991 / 27.6975 / 8.91564 / 14.596 ms**, control **1.34994 ms**, scale
+**1**. This passing process history does not explain the whole-run failure.
+No current-main whole-run reproduction, forced collection, allocator setting,
+threshold change, suite reorder, skipped case or new process policy is added.
+Phase 1804's independent browser/native API checks, normal corpora and
+exclusive CLI sanitizer fuzz pass; none substitutes for full unit CI.

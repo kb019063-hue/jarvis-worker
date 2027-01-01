@@ -161,6 +161,17 @@ stay with a mended comment
 ([`docs/phases/1711-media-element-container-wiring.md`](docs/phases/1711-media-element-container-wiring.md),
 [finding 1711](docs/findings/1711-the-demuxers-facts-are-not-the-elements-facts.md)).
 The compressed codecs themselves stay open.
+within one s16 step of FFmpeg, exact frame counts.
+**#1767** (31 December 2026) lands the extension's Layer III on
+the same machinery: the 8-bit main_data_begin side information
+with one granule per frame, the 9-bit scalefac_compress expansion
+and its band-count tables, six new rate tables (mixed blocks
+with six long bands), the start/stop blocks' wider first region,
+and the extension's power-of-two intensity ratios
+([`docs/phases/1767-lsf-layer-iii-decode.md`](docs/phases/1767-lsf-layer-iii-decode.md),
+[finding 1767](docs/findings/1767-twenty-seven-pairs-in-region-zero.md));
+the mp3 family gains six LSF fixtures, every rate covered, and
+the demux half stands at 760/760.
 
 ## Files
 

@@ -6,8 +6,8 @@
 // unit suites read no files. The suite grades the decode the same
 // rules the make verify-media-webgl-codecs demux half grades the
 // corpus with — the header frame skipped into the reservoir, the
-// LAME/Lavf tag's delay trimmed through the synthesis priming, and
-// the low-sampling-frequency extension's Layer III still refused.
+// LAME/Lavf tag's delay trimmed through the synthesis priming. The
+// extension's Layer III has its own suite (phase 1767).
 namespace {
 
 std::vector<uint8_t> unhex_l3dec(const char* hex) {
@@ -78,8 +78,8 @@ static const char kL3VbrHead[] =
     "30d3c7da35833ce8355e47ae30c20235362a58cac6936eae0e317135f1bcc520047171a779bd73ff9ffff711e9fb3ee46517"
     "feadd4eaff6fdffe8ee55d4394eef6fd99342100024608df6b6495ec4376b8986a086719880a47ac24818705ec44658e020a"
     "ec0f670bc472c3e7657c9abae9fb96fb7276374757d3446d9fffeafffa3ffd461d0586589566a32a872fd7";
-// two minimal MPEG-2 Layer III frames: the parse locates
-// them, the decode refuses the extension.
+// two minimal MPEG-2 Layer III frames: silent granules, decoding
+// to silence at 576 samples per frame.
 static const char kL3LsfTiny[] =
     "fff350c000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
     "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
@@ -160,14 +160,18 @@ TEST(mpeg1_layer_three_decodes_to_pcm) {
     }
 
     // The low-sampling-frequency extension's Layer III (one granule
-    // per frame, its own scalefactor scheme) stays refused on its
-    // own piece, as the extension's decode promised.
+    // per frame, its own scalefactor scheme) decodes since phase
+    // 1767, which carries the full grading; here the two minimal
+    // frames answer two frames of silence.
     const auto lsf = unhex_l3dec(kL3LsfTiny);
     MpegAudioPcm pcm3;
-    err.clear();
-    const bool refused = decode_mpeg_audio_layers_1_2(lsf.data(), lsf.size(), pcm3, err);
-    assert(!refused);
-    assert(pcm3.status == MpegAudioPcm::Status::Unsupported);
+    assert(decode_mpeg_audio_layers_1_2(lsf.data(), lsf.size(), pcm3, err));
+    assert(pcm3.status == MpegAudioPcm::Status::Ok);
     assert(pcm3.layer == 3);
-    assert(err.find("low-sampling-frequency") != std::string::npos);
+    assert(pcm3.sample_rate == 22050);
+    assert(pcm3.num_channels == 1);
+    assert(pcm3.mpeg_frames == 2);
+    assert(pcm3.num_frames == 1152);
+    assert(pcm3.channels.size() == 1 && pcm3.channels[0].size() == 1152);
+    for (const float v : pcm3.channels[0]) assert(v == 0.0f);
 }

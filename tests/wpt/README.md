@@ -197,8 +197,8 @@ with `--quiet`.
 The runner fails when a subtest fails that is not listed, and when a listed
 one passes, so the list stays what is true today.
 
-**20,328 of 20,856 subtests pass in 521 files. 528 are listed in 522 rows:** the 7 below from the DOM
-suites, the 1 of `dom/nodes`, the 8 in the section on `hr-time` above them, these 255 from the CSS parsing suites (247 grid and 8 flexbox), the 252 in the section on `dom/events` below,
+**20,355 of 20,855 subtests pass in 521 files. 500 are listed in 494 rows:** the 7 below from the DOM
+suites, none left in the section on `dom/abort` (Phase 1681 took the last), the 1 of `dom/nodes`, the 8 in the section on `hr-time` above them, these 255 from the CSS parsing suites (247 grid and 8 flexbox), the 224 in the section on `dom/events` below,
 and the 5 in the section on `url/` after it (Phase 1457 vendored it, Phase 1539 took 36 of its rows out as a rule). The 73 rows that waited for `formData()` are gone from the list in Phase 1513, which
 taught the engine to read a `multipart/form-data` body back: the 3 of `fetch/api/response`
 (`no-body-form-data`) and the 70 of `url/urlencoded-parser.any.js` (35 inputs, each through a
@@ -273,22 +273,26 @@ builds a *dependent signal* of the signals that abort on their own, and
 marking the dependent closure first. The five listeners answered `41230` against
 `01234`, and either rule alone still failed.
 
-### `dom/events`: 252 of 869, and what the other 617 are
+### `dom/events`: 224 of 868, and what the other 644 are
 
 Phase 1440 vendored the family — 205 files under `dom/events/` at the pin, of
 which the copy keeps 201 (four were taken out again, named below), plus the six
 support files some of them load — and the runner takes 179 of them as test files, of which 868
 subtests are reported at the default sixty-second wall clock (860 at the copy of 14 November,
-9 more at the copy re-pinned in December: the family's own files grew). 617 pass. The 252
-that do not are 246 lines below, four of them a `glob:` for a name the harness
+9 more at the copy re-pinned in December: the family's own files grew, and one fewer now — the
+`(harness)` row `Event-dispatch-click.html` carried beside its 27 subtests was the harness
+reporting that the page had gone wrong, and it went with Phase 1746). 644 pass. The 224
+that do not are 218 lines below, four of them a `glob:` for a name the harness
 only writes when it gets that far, and every one of them names something the
 engine does not have rather than a rule it gets wrong, which is why they can be
-said in ten words. Two of the fourteen it landed with are now engine rules:
-`body-handler-own-attribute`, taken by Phase 1525, and the seven rows of
+said in nine words. Four of the fourteen it landed with are now engine rules:
+`body-handler-own-attribute`, taken by Phase 1525, the seven rows of
 `no-performance-interface` beside the one row of `unclamped-event-timestamp`, which were one
 absent clock and are gone together — Phase 1549 bound `Performance` as the interface it is,
 made `performance.now()` and `Event.timeStamp` one reading, and put that reading on the 5 µs
-grid the timestamp tests measure — and the 28 rows of `form-activation-on-dispatched-click`, which
+grid the timestamp tests measure, `shadow-retarget-related-target`, which Phase 1766 took by
+retargeting `relatedTarget` against the target each listener sees — and the 28 rows of
+`form-activation-on-dispatched-click`, which
 Phase 1746 found were not one absent behaviour but four separate ones: DOM's dispatch does not
 read the `disabled` attribute, a cancellation belongs to the type the click was made against, a
 `<details>` that toggles must queue its `toggle` event, and a form nested in a form keeps its
@@ -353,7 +357,8 @@ nodding through a listing that has rotted.
 
 Three rules of the family shipped with Phase 1440 and are the reason the count was 569
 and not 522; a fourth, `body-handler-own-attribute`, came with Phase 1525, and Phase 1766
-retired a fifth, `shadow-retarget-related-target`, which is why the ten below are the 252
+retired a fifth, `shadow-retarget-related-target`, and Phase 1746 a sixth,
+`form-activation-on-dispatched-click`, which is why the nine below are the 224
 subtests that are left:
 
 | Reason | Subtests | What it is |

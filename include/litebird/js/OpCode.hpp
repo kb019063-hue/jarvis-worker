@@ -189,7 +189,18 @@ enum class OpCode : uint8_t {
     OpClassAddInstanceField, // operand: flags, const_idx; [ctor, proto, key_val?, display?, init_fn?] -> [ctor, proto]
     OpClassSetName,      // operands: flags, const_idx; [ctor, proto, stack_hint?] -> [ctor, proto]
     OpClassDefineStaticField, // operand: flags, const_idx; [ctor, proto, key_val?, display?, init_fn?] -> [ctor, proto]
-    OpClassRunStaticBlock // [ctor, proto, block_fn] -> [ctor, proto]
+    OpClassRunStaticBlock, // [ctor, proto, block_fn] -> [ctor, proto]
+
+    // RegExp literals, dynamic import(), and `with` environments
+    OpRegExp,            // operands: pattern_const_idx, flags_const_idx; pushes fresh RegExp
+    OpToString,          // coerces top of stack via js_to_string (preserving root during coercion)
+    OpImportCall,        // operand: has_options (0 or 1); [spec_str, options?] -> [Promise]
+    OpToObject,          // pops top of stack, pushes js_to_object (throws TypeError on nullish)
+    OpResolveWithRead,   // operands: name_idx, count, (is_local, idx)*; pushes [val, true] or [false]
+    OpResolveWithCall,   // operands: name_idx, count, (is_local, idx)*; pushes [this_base, fn, true] or [false]
+    OpResolveWithRef,    // operands: name_idx, count, (is_local, idx)*; pushes [with_obj] or [undefined]
+    OpSetPropertyWith,   // operand: name_idx; [val, with_obj] -> [val], with strict §9.1.1.2.5 check
+    OpDeleteWith         // operands: name_idx, count, (is_local, idx)*; pushes [ok, true] or [false]
 };
 
 inline std::string_view opcode_name(OpCode op) {
@@ -332,6 +343,15 @@ inline std::string_view opcode_name(OpCode op) {
         case OpCode::OpClassSetName:      return "OP_CLASS_SET_NAME";
         case OpCode::OpClassDefineStaticField: return "OP_CLASS_DEFINE_STATIC_FIELD";
         case OpCode::OpClassRunStaticBlock: return "OP_CLASS_RUN_STATIC_BLOCK";
+        case OpCode::OpRegExp:            return "OP_REGEXP";
+        case OpCode::OpToString:          return "OP_TO_STRING";
+        case OpCode::OpImportCall:        return "OP_IMPORT_CALL";
+        case OpCode::OpToObject:          return "OP_TO_OBJECT";
+        case OpCode::OpResolveWithRead:   return "OP_RESOLVE_WITH_READ";
+        case OpCode::OpResolveWithCall:   return "OP_RESOLVE_WITH_CALL";
+        case OpCode::OpResolveWithRef:    return "OP_RESOLVE_WITH_REF";
+        case OpCode::OpSetPropertyWith:   return "OP_SET_PROPERTY_WITH";
+        case OpCode::OpDeleteWith:        return "OP_DELETE_WITH";
     }
     return "UNKNOWN_OPCODE";
 }

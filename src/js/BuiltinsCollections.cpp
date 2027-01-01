@@ -386,7 +386,7 @@ void require_weak_key(const JsValue& key, const char* what) {
 /// non-writable, non-enumerable and configurable (`js_define_hidden` sets
 /// Writable through PropertyMap::Hidden).
 void define_collection_tag(JsObject* proto, const char* tag) {
-    auto& entry = proto->properties.entry("@@toStringTag");
+    auto& entry = proto->properties.entry("@@\x01toStringTag");
     entry.second = JsValue::make_string(tag);
     entry.flags = PropertyMap::Configurable;
 }

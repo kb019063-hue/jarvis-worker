@@ -445,8 +445,6 @@ dom/events/scrolling/wheel-event-transactions-target-move.html	Move the initial 
 dom/events/scrolling/wheel-event-transactions-target-removal.html	Remove the initial wheel event target.	no-scroll-animation
 dom/events/scrolling/wheel-event-transactions-target-resize.html	Resize the initial target and use a passive:false listener	no-scroll-animation
 dom/events/scrolling/wheel-event-transactions-target-resize.html	Resize the initial target and use a passive:true listener	no-scroll-animation
-dom/events/shadow-relatedTarget.html	relatedTarget should not leak at capturing phase, at window object.	shadow-retarget-related-target
-dom/events/shadow-relatedTarget.html	relatedTarget should not leak at target.	shadow-retarget-related-target
 dom/events/webkit-animation-end-event.html	(harness)	no-animation-timeline
 dom/events/webkit-animation-end-event.html	event types for prefixed and unprefixed animationend event handlers should be named appropriately	no-animation-timeline
 dom/events/webkit-animation-end-event.html	event types for prefixed and unprefixed animationend event listeners should be named appropriately	no-animation-timeline

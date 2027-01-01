@@ -53,6 +53,10 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ci"))
+import ghjson  # the one transport and reader: tools/ci/ghjson.py
 
 REPO = "repos/{owner}/{repo}"      # `gh api` fills the two in from the clone
 WANTED = {"Build & unit tests", "Documentation shape"}
@@ -256,10 +260,16 @@ def gate_asked(applied: list | None) -> bool:
 
 
 def ask(path: str):
+    """One `gh api` through the shared transport; any failure is None.
+
+    This tool reports the branch rules rather than depending on them, so "no answer" is a real
+    answer here and the None stays. It used to run gh itself, with its own timeout and a bare
+    json.loads, which is the drift #1775 is about: the repair in tools/ci/ghjson.py never
+    reached this parse."""
     try:
-        done = subprocess.run(("gh", "api", f"{REPO}/{path}"), capture_output=True, text=True, timeout=40)
-        return json.loads(done.stdout) if done.returncode == 0 else None
-    except (OSError, ValueError, subprocess.SubprocessError):
+        done = ghjson.exec_gh("api", f"{REPO}/{path}", timeout=40)
+        return ghjson.loads(done.stdout) if done.returncode == 0 and done.stdout.strip() else None
+    except (OSError, ValueError, RuntimeError):
         return None
 
 

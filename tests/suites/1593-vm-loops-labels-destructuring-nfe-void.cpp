@@ -415,8 +415,10 @@ TEST(vm_loops_labels_destructuring_nfe_void) {
     // Phase 1727 moved private destructuring targets into agreement.
     agree("class A { #x = 1; m() { ({ a: this.#x } = { a: 2 }); return this.#x; } } String(new A().m())", "2");
 
+    // Phase 1771 moved `with` statements into agreement.
+    agree("with ({a: 7}) { a }", "7", JsType::Number);
+
     // 9. Retained refusal boundaries stay explicitly refused.
-    refuse("with ({}) {}");
     refuse("async function f() { for await (var x of [1]) {} }");
     refuse("var o = {}; ({ a: o?.x } = { a: 1 });");
     refuse("function* g() { yield 1; }");

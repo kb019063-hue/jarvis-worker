@@ -338,7 +338,7 @@ JsObject* Realm::proto(const std::string& name) {
     auto& ctor_slot = cell->properties.entry("constructor");
     ctor_slot.second = constructor;
     ctor_slot.flags = PropertyMap::Hidden;
-    auto& tag_slot = cell->properties.entry("@@toStringTag");
+    auto& tag_slot = cell->properties.entry("@@\x01toStringTag");
     tag_slot.second = JsValue::make_string(def->name);
     tag_slot.flags = PropertyMap::Configurable;
 

@@ -4558,8 +4558,8 @@ void install_intl_builtins(JsEnvironment& global) {
         });
     });
 
-    proto->properties.entry("@@toStringTag").second = JsValue::make_string("Intl.NumberFormat");
-    proto->properties.entry("@@toStringTag").flags = PropertyMap::Configurable;
+    proto->properties.entry("@@\x01toStringTag").second = JsValue::make_string("Intl.NumberFormat");
+    proto->properties.entry("@@\x01toStringTag").flags = PropertyMap::Configurable;
     js_define_hidden(proto, "constructor", constructor);
     constructor.define_property("prototype", JsValue::make_object(proto), 0);
 
@@ -4665,8 +4665,8 @@ void install_intl_builtins(JsEnvironment& global) {
         return JsValue::make_array(elements);
     });
 
-    date_proto->properties.entry("@@toStringTag").second = JsValue::make_string("Intl.DateTimeFormat");
-    date_proto->properties.entry("@@toStringTag").flags = PropertyMap::Configurable;
+    date_proto->properties.entry("@@\x01toStringTag").second = JsValue::make_string("Intl.DateTimeFormat");
+    date_proto->properties.entry("@@\x01toStringTag").flags = PropertyMap::Configurable;
     js_define_hidden(date_proto, "constructor", date_constructor);
     date_constructor.define_property("prototype", JsValue::make_object(date_proto), 0);
 
@@ -4724,8 +4724,8 @@ void install_intl_builtins(JsEnvironment& global) {
         return JsValue::make_array(elements);
     });
 
-    list_proto->properties.entry("@@toStringTag").second = JsValue::make_string("Intl.ListFormat");
-    list_proto->properties.entry("@@toStringTag").flags = PropertyMap::Configurable;
+    list_proto->properties.entry("@@\x01toStringTag").second = JsValue::make_string("Intl.ListFormat");
+    list_proto->properties.entry("@@\x01toStringTag").flags = PropertyMap::Configurable;
     js_define_hidden(list_proto, "constructor", list_constructor);
     list_constructor.define_property("prototype", JsValue::make_object(list_proto), 0);
 
@@ -4793,8 +4793,8 @@ void install_intl_builtins(JsEnvironment& global) {
         return out;
     });
 
-    plural_proto->properties.entry("@@toStringTag").second = JsValue::make_string("Intl.PluralRules");
-    plural_proto->properties.entry("@@toStringTag").flags = PropertyMap::Configurable;
+    plural_proto->properties.entry("@@\x01toStringTag").second = JsValue::make_string("Intl.PluralRules");
+    plural_proto->properties.entry("@@\x01toStringTag").flags = PropertyMap::Configurable;
     js_define_hidden(plural_proto, "constructor", plural_constructor);
     plural_constructor.define_property("prototype", JsValue::make_object(plural_proto), 0);
 
@@ -4837,8 +4837,8 @@ void install_intl_builtins(JsEnvironment& global) {
         return out;
     });
 
-    collator_proto->properties.entry("@@toStringTag").second = JsValue::make_string("Intl.Collator");
-    collator_proto->properties.entry("@@toStringTag").flags = PropertyMap::Configurable;
+    collator_proto->properties.entry("@@\x01toStringTag").second = JsValue::make_string("Intl.Collator");
+    collator_proto->properties.entry("@@\x01toStringTag").flags = PropertyMap::Configurable;
     // `compare` is a getter, and answers a function of two arguments: Node
     // v22.22.3 gives `length` 2, the empty `name`, and `compare` last among the
     // prototype's own properties.
@@ -4905,8 +4905,8 @@ void install_intl_builtins(JsEnvironment& global) {
         return out;
     });
 
-    segmenter_proto->properties.entry("@@toStringTag").second = JsValue::make_string("Intl.Segmenter");
-    segmenter_proto->properties.entry("@@toStringTag").flags = PropertyMap::Configurable;
+    segmenter_proto->properties.entry("@@\x01toStringTag").second = JsValue::make_string("Intl.Segmenter");
+    segmenter_proto->properties.entry("@@\x01toStringTag").flags = PropertyMap::Configurable;
     js_define_hidden(segmenter_proto, "constructor", segmenter_constructor);
     segmenter_constructor.define_property("prototype", JsValue::make_object(segmenter_proto), 0);
 
@@ -4999,8 +4999,8 @@ void install_intl_builtins(JsEnvironment& global) {
         return out;
     });
 
-    rtf_proto->properties.entry("@@toStringTag").second = JsValue::make_string("Intl.RelativeTimeFormat");
-    rtf_proto->properties.entry("@@toStringTag").flags = PropertyMap::Configurable;
+    rtf_proto->properties.entry("@@\x01toStringTag").second = JsValue::make_string("Intl.RelativeTimeFormat");
+    rtf_proto->properties.entry("@@\x01toStringTag").flags = PropertyMap::Configurable;
     js_define_hidden(rtf_proto, "constructor", rtf_constructor);
     rtf_constructor.define_property("prototype", JsValue::make_object(rtf_proto), 0);
     // ---- Intl.DisplayNames --------------------------------------------------
@@ -5040,8 +5040,8 @@ void install_intl_builtins(JsEnvironment& global) {
         return JsValue::make_string(written);
     });
 
-    display_proto->properties.entry("@@toStringTag").second = JsValue::make_string("Intl.DisplayNames");
-    display_proto->properties.entry("@@toStringTag").flags = PropertyMap::Configurable;
+    display_proto->properties.entry("@@\x01toStringTag").second = JsValue::make_string("Intl.DisplayNames");
+    display_proto->properties.entry("@@\x01toStringTag").flags = PropertyMap::Configurable;
     js_define_method(display_constructor, "supportedLocalesOf", 1, [](Args args) {
         read_list_matcher_option(args.size() > 1 ? args[1] : JsValue::make_undefined(),
                                  "Intl.DisplayNames.supportedLocalesOf", true);
@@ -5065,7 +5065,7 @@ void install_intl_builtins(JsEnvironment& global) {
     js_define_method(intl, "getCanonicalLocales", 1, [](Args args) {
         return string_array(canonical_locales(args.empty() ? JsValue::make_undefined() : args[0]));
     });
-    intl.define_property("@@toStringTag", JsValue::make_string("Intl"), PropertyMap::Configurable);
+    intl.define_property("@@\x01toStringTag", JsValue::make_string("Intl"), PropertyMap::Configurable);
     global.define("Intl", intl);
 }
 

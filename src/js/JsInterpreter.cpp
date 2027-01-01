@@ -1821,7 +1821,7 @@ void JsInterpreter::init_language_builtins() {
         js_define_method(m_generator_proto, "next", 1, &JsInterpreter::generator_next);
         js_define_method(m_generator_proto, "return", 1, &JsInterpreter::generator_return);
         js_define_method(m_generator_proto, "throw", 1, &JsInterpreter::generator_throw);
-        m_generator_proto.define_property("@@toStringTag", JsValue::make_string("Generator"),
+        m_generator_proto.define_property("@@\x01toStringTag", JsValue::make_string("Generator"),
                                           PropertyMap::Configurable);
 
         JsValue gen_ctor = make_dynamic_ctor("GeneratorFunction", "function* anonymous",
@@ -1832,7 +1832,7 @@ void JsInterpreter::init_language_builtins() {
         gen_ctor.define_property("prototype", proto, 0);
         proto.define_property("prototype", m_generator_proto, PropertyMap::Configurable);
         proto.define_property("constructor", gen_ctor, PropertyMap::Configurable);
-        proto.define_property("@@toStringTag", JsValue::make_string("GeneratorFunction"), PropertyMap::Configurable);
+        proto.define_property("@@\x01toStringTag", JsValue::make_string("GeneratorFunction"), PropertyMap::Configurable);
     }
 
     {
@@ -1856,7 +1856,7 @@ void JsInterpreter::init_language_builtins() {
                          [this, alive](const std::vector<JsValue>& args) {
                              return alive->load() ? async_generator_throw(args) : JsValue::make_undefined();
                          });
-        m_async_generator_proto.define_property("@@toStringTag", JsValue::make_string("AsyncGenerator"),
+        m_async_generator_proto.define_property("@@\x01toStringTag", JsValue::make_string("AsyncGenerator"),
                                                 PropertyMap::Configurable);
 
         JsValue async_gen_ctor = make_dynamic_ctor("AsyncGeneratorFunction", "async function* anonymous",
@@ -1867,13 +1867,13 @@ void JsInterpreter::init_language_builtins() {
         async_gen_ctor.define_property("prototype", proto, 0);
         proto.define_property("prototype", m_async_generator_proto, PropertyMap::Configurable);
         proto.define_property("constructor", async_gen_ctor, PropertyMap::Configurable);
-        proto.define_property("@@toStringTag", JsValue::make_string("AsyncGeneratorFunction"),
+        proto.define_property("@@\x01toStringTag", JsValue::make_string("AsyncGeneratorFunction"),
                               PropertyMap::Configurable);
     }
 
     {
         JsValue proto = JsValue::make_object(m_realm->async_function_proto);
-        proto.define_property("@@toStringTag", JsValue::make_string("AsyncFunction"), PropertyMap::Configurable);
+        proto.define_property("@@\x01toStringTag", JsValue::make_string("AsyncFunction"), PropertyMap::Configurable);
         JsValue ctor = make_dynamic_ctor("AsyncFunction", "async function anonymous",
                                          "Invalid dynamic AsyncFunction syntax");
         if (JsObject* ctor_cell = ctor.function_cell()) {

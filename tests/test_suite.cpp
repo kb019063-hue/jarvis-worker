@@ -1426,6 +1426,15 @@ TEST(font_face_brings_the_family_the_page_names) {
     const std::string url = ahem_data_url();
     if (url.empty()) return;   // the vendored face is absent; nothing to prove
 
+    // `local('Ahem')` below answers from the host registry, which
+    // `font_family_selects_a_face` registers the vendored Ahem into -- but
+    // only when the two suites run in one process. The sharded runner cuts
+    // the list by count, so adding an unrelated suite can put the cut
+    // between them (Phase 1774's suite did exactly that) and leave this
+    // test measuring with the default face. Registration dedupes by path,
+    // so doing it here is a no-op when the predecessor already ran.
+    fr.register_font_file("tests/wpt/fonts/Ahem.ttf");
+
     // The oracle is the same one `font_family_selects_a_face` uses: every
     // glyph in Ahem is exactly 1em wide, so four characters at 16 px measure
     // 64.00 px in Ahem and in nothing else on this host. The font is arriving

@@ -8161,40 +8161,59 @@ GlyphBitmap TrueTypeFont::rasterize_glyph(uint32_t codepoint, int pixel_size) co
                                  px);
 }
 
+GlyphBitmap TrueTypeFont::rasterize_glyph26(uint32_t codepoint, int64_t pixel_size26, int phase_x26) const {
+    const int px = std::clamp(static_cast<int>(std::lround(static_cast<double>(pixel_size26) / 64.0)), 6, 160);
+    if (!m_loaded) {
+        return rasterize_fallback_8x8(codepoint, px, false);
+    }
+    return rasterize_glyph_index26((codepoint < 128) ? m_ascii_glyphs[codepoint] : glyph_index(codepoint),
+                                   pixel_size26, phase_x26);
+}
+
 GlyphBitmap TrueTypeFont::rasterize_glyph_index(uint16_t gid, int pixel_size) const {
-    const int px = std::clamp(pixel_size, 6, 160);
+    return rasterize_glyph_index26(gid, static_cast<int64_t>(std::clamp(pixel_size, 6, 160)) * 64, 0);
+}
+
+GlyphBitmap TrueTypeFont::rasterize_glyph_index26(uint16_t gid, int64_t pixel_size26, int phase_x26) const {
+    const int64_t px26 = std::clamp<int64_t>(pixel_size26, 6 * 64, 160 * 64);
+    const int px = static_cast<int>(std::lround(static_cast<double>(px26) / 64.0));
     if (!m_loaded) {
         return rasterize_fallback_8x8(gid, px, false);
     }
 
     GlyphBitmap bmp;
-    const float scale = static_cast<float>(px) / static_cast<float>(m_units_per_em);
+    const float scale = static_cast<float>(px26) / 64.0f / static_cast<float>(m_units_per_em);
     const uint16_t adv = (gid < m_advance_widths.size()) ? m_advance_widths[gid] : m_advance_widths[0];
     bmp.advance = static_cast<float>(adv) * scale;
     if (!m_cff_loaded) {
         // FreeType-exact glyf rasterization (Phase 1773): DivFix scaling,
-        // MulFix component transforms, ftgrays scan conversion. CFF faces
-        // keep the edge rasterizer below.
-        const int64_t scale16 = ft_divfix(static_cast<int64_t>(px) * 64, m_units_per_em);
+        // MulFix component transforms, ftgrays scan conversion. The pen
+        // phase (Phase 1774) is a translation of the scaled outline, as
+        // FreeType's FT_Set_Transform applies it. CFF faces keep the edge
+        // rasterizer below at the rounded size, phase ignored.
+        const int64_t scale16 = ft_divfix(px26, m_units_per_em);
         std::vector<GlyphContour26> contours;
         std::vector<GlyphPt26> flat_points;
         if (append_glyph_contours26(gid, scale16, 0, contours, flat_points) && !flat_points.empty()) {
             // Phantom-point translation for a top-level simple glyph
-            // (FT_Load_Glyph): shift x by -(xmin - lsb) scaled.
+            // (FT_Load_Glyph): shift x by -(xmin - lsb) scaled. The pen
+            // phase (Phase 1774) joins it: both are plain translations of
+            // the scaled outline.
+            int64_t shift = phase_x26;
             uint32_t gs = 0, ge = 0;
             if (glyph_data_range(gid, gs, ge) && ge >= gs + 2 && read_i16_be(m_data, gs) >= 0) {
                 const int64_t xmin = read_i16_be(m_data, gs + 2);
                 const int64_t lsb = (gid < m_left_side_bearings.size()) ? m_left_side_bearings[gid] : 0;
-                const int64_t shift = -ft_mulfix(xmin - lsb, scale16);
-                if (shift != 0) {
-                    for (auto& contour : contours) {
-                        for (auto& p : contour) {
-                            p.x += shift;
-                        }
-                    }
-                    for (auto& p : flat_points) {
+                shift += -ft_mulfix(xmin - lsb, scale16);
+            }
+            if (shift != 0) {
+                for (auto& contour : contours) {
+                    for (auto& p : contour) {
                         p.x += shift;
                     }
+                }
+                for (auto& p : flat_points) {
+                    p.x += shift;
                 }
             }
 
@@ -9803,7 +9822,35 @@ float FontRenderer::kerning_px_shaped(const ShapedGlyph& left, const ShapedGlyph
 
 const GlyphBitmap& FontRenderer::get_glyph_shaped(const ShapedGlyph& glyph, int pixel_size,
                                                   int font_weight, float oblique_skew) {
-    const int px = std::clamp(pixel_size, 6, 160);
+    return get_glyph_shaped(glyph, static_cast<int64_t>(pixel_size) * 64, 0, font_weight, oblique_skew);
+}
+
+int64_t FontRenderer::size26_from_px(float font_size) {
+    const float scaled = font_size * 64.0f;
+    if (!std::isfinite(scaled) || scaled <= 0.0f) return 6 * 64;
+    return std::clamp<int64_t>(static_cast<int64_t>(scaled), 6 * 64, 160 * 64);
+}
+
+void FontRenderer::pen_cell_phase26(float pos, int64_t& cell, int& phase26) {
+    const int64_t pos64 = static_cast<int64_t>(std::floor(static_cast<double>(pos) * 64.0));
+    int64_t q = pos64 / 64;
+    int64_t r = pos64 % 64;
+    if (r < 0) {
+        r += 64;
+        --q;
+    }
+    int64_t ph = ((r + 8) >> 4) << 4;
+    if (ph >= 64) {
+        ph = 0;
+        ++q;
+    }
+    cell = q;
+    phase26 = static_cast<int>(ph);
+}
+
+const GlyphBitmap& FontRenderer::get_glyph_shaped(const ShapedGlyph& glyph, int64_t pixel_size26,
+                                                  int phase_x26, int font_weight, float oblique_skew) {
+    const int64_t px26 = std::clamp<int64_t>(pixel_size26, 6 * 64, 160 * 64);
     const int weight = std::clamp(font_weight, 1, 1000);
     const bool bold = weight >= 600;
     // Full face identity: folding pointer bits aliases simultaneously live
@@ -9811,16 +9858,16 @@ const GlyphBitmap& FontRenderer::get_glyph_shaped(const ShapedGlyph& glyph, int 
     // is in the key as an amount, not as "slanted": `oblique` leans 14deg and
     // `oblique 10deg` does not, and the two are different bitmaps of a glyph.
     const int skew_milli = glyph.shear ? static_cast<int>(std::lround(oblique_skew * 1000.0f)) : 0;
-    const GlyphCacheKey key{glyph.face, glyph.glyph, 0, px, weight, 5, skew_milli, true};
+    const GlyphCacheKey key{glyph.face, glyph.glyph, 0, static_cast<int>(px26), weight, 5, skew_milli, true, phase_x26};
     auto it = m_cache.find(key);
     if (it != m_cache.end()) return it->second;
     if (m_cache.size() >= kMaxCachedGlyphs) m_cache.clear();
 
     GlyphBitmap bmp;
     if (glyph.face) {
-        bmp = glyph.face->rasterize_glyph_index(glyph.glyph, px);
+        bmp = glyph.face->rasterize_glyph_index26(glyph.glyph, px26, phase_x26);
     } else {
-        bmp = rasterize_fallback_8x8(glyph.glyph, px, bold);
+        bmp = rasterize_fallback_8x8(glyph.glyph, static_cast<int>(std::lround(static_cast<double>(px26) / 64.0)), bold);
     }
     if (glyph.shear) apply_synthetic_oblique(bmp, oblique_skew);
 
@@ -9938,7 +9985,7 @@ const GlyphBitmap& FontRenderer::get_glyph(uint32_t codepoint, int pixel_size, i
     // Keep every family/list id bit. Expanded lists must not collide with
     // each other, the public sentinels, or families 8192 positions apart.
     const int skew_milli = italic ? static_cast<int>(std::lround(kSyntheticObliqueSkew * 1000.0f)) : 0;
-    const GlyphCacheKey key{nullptr, codepoint, family_id, px, weight, stretch_class, skew_milli, false};
+    const GlyphCacheKey key{nullptr, codepoint, family_id, px * 64, weight, stretch_class, skew_milli, false, 0};
     auto it = m_cache.find(key);
     if (it != m_cache.end()) return it->second;
 
@@ -9985,7 +10032,7 @@ void FontRenderer::draw_text(
 ) {
     if (utf8_text.empty() || font_size <= 0.0f) return;
     const int family_id = css_family.empty() ? kDefaultFamily : text_family_id_for(css_family);
-    const int px_size = std::clamp(static_cast<int>(std::lround(font_size)), 6, 160);
+    const int64_t px_size26 = size26_from_px(font_size);
     const bool bold = font_weight >= 600;
     const bool synthetic_bold = bold && !m_bold.is_loaded() && m_regular.is_loaded();
 
@@ -10014,7 +10061,7 @@ void FontRenderer::draw_text(
     if (baseline_offset < 0.0f) baseline_offset = ink_box_offset;
 
     float pen_x = top_x;
-    const int baseline_y = static_cast<int>(std::lround(top_y + baseline_offset));
+    const float baseline_f = top_y + baseline_offset;
 
     // The same list `measure_text` summed, glyph for glyph: painting walks what
     // shaping produced (`GSUB` ligatures and `GPOS`/legacy-`kern` positioning
@@ -10031,11 +10078,14 @@ void FontRenderer::draw_text(
     for (std::size_t i = 0; i < shaped.size(); ++i) {
         // A synthesised small capital is drawn at its own pixel size; every
         // other glyph at the run's.
-        const int glyph_px = shaped[i].synth_px > 0 ? shaped[i].synth_px : px_size;
-        const GlyphBitmap& g = get_glyph_shaped(shaped[i], glyph_px, font_weight, oblique_skew);
+        const int64_t glyph_px26 = shaped[i].synth_px > 0 ? static_cast<int64_t>(shaped[i].synth_px) * 64 : px_size26;
+        int64_t pen_cell = 0;
+        int phase26 = 0;
+        pen_cell_phase26(pen_x + shaped[i].x_offset, pen_cell, phase26);
+        const GlyphBitmap& g = get_glyph_shaped(shaped[i], glyph_px26, phase26, font_weight, oblique_skew);
         if (g.width > 0 && g.height > 0) {
-            const int gx0 = static_cast<int>(std::lround(pen_x + shaped[i].x_offset)) + g.bearing_x;
-            const int gy0 = baseline_y - static_cast<int>(std::lround(shaped[i].y_offset)) - g.bearing_y;
+            const int gx0 = static_cast<int>(pen_cell) + g.bearing_x;
+            const int gy0 = static_cast<int>(std::lround(baseline_f - shaped[i].y_offset)) - g.bearing_y;
             for (int r = 0; r < g.height; ++r) {
                 for (int c = 0; c < g.width; ++c) {
                     const uint8_t cov = g.coverage[static_cast<std::size_t>(r * g.width + c)];

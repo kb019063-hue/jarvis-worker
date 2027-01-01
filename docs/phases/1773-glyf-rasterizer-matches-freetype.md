@@ -130,25 +130,103 @@ float flattening plus a 4x-subscanline sweep; glyph bitmaps are
 cached as before, so steady-state text cost is the per-glyph
 rasterization only. This is not a claim of zero overhead.
 
+## Continued the same day: fractional size, pen phase, dialog metrics
+
+The integer-size rasterizer above was necessary but not sufficient:
+H3's text is 13.3333px, and the painter still rounded size to 13px
+and pen x to integers. Chromium 131's exact rules were measured
+with canvas captures against FreeType renders (`FT_Set_Char_Size`
++ `FT_Set_Transform`):
+
+- **Size**: Skia passes `(int)(float32(size) * 64)` to
+  `FT_Set_Char_Size` (`SkScalarToFDot6`). CSS 13.3333px therefore
+  renders at 853/64px. (Exact-dyadic CSS sizes whose 26.6 value is
+  not a multiple of 16 render one 26.6 unit lower in Chromium —
+  measured across 848..864, 633..647 and 1273..1287 — a float
+  round-trip artifact in Blink's size handoff that the truncating
+  conversion does not reproduce; it is at most 1/64px of size and
+  does not occur at authored sizes in the wild.)
+- **Pen x phase**: quantized to quarter pixels, round half up
+  (ties at 1/8px go to the quarter above), applied as a translation
+  of the scaled outline; a phase of 64 wraps to the next cell.
+- **Baseline y**: no translation. The baseline rounds to an integer
+  (half up), as the painter already did.
+
+The engine now carries both through: `rasterize_glyph_index26`
+(size and phase in 26.6 units; the phase joins the phantom shift as
+a plain translation), `size26_from_px` and `pen_cell_phase26` on
+the renderer, a phase field in the glyph cache key, and the same
+split in `draw_text` and in Canvas2D's text buffer (whose ink
+bounds for `measureText` stay on the phase-0 geometry, since
+Blink's bounds are unquantized floats — the phased bitmap's extra
+right-edge column had put `actualBoundingBoxRight` a pixel past
+the browser). Validated against FreeType directly: 20 glyphs ×
+5 fractional sizes × 4 phases, 0 differing bytes and 0 dimension
+mismatches; the 1773 suite now locks two of those masks.
+
+With coverage and placement exact, the dialog's remaining
+differences were UA metrics, measured against Chromium computed
+styles: the engine's `dialog label { margin-right: 5px }` and
+`button + button { margin-left: 5px }` rules have no Chromium
+counterpart (the 5px gaps are collapsed whitespace), so both are
+removed; the dialog's UA `color` is explicit black in Blink, not
+the engine's former `#222222` (which had also tinted the dialog
+border, drawn in currentColor); and the select's UA top margin is
+1px, compensating this engine's fractional normal line-height
+against Blink's integer font metrics (Chromium computes margin 0
+and a 20px line box around the select at 16px; with 1px the engine
+produces the same line box, and the dialog's height and centred
+position become exact). One test-suite consequence: adding this
+phase's suite shifted a shard cut between
+`font_family_selects_a_face` and `font_face_brings_the_family_the_page_names`,
+whose `local('Ahem')` lookup depended on its predecessor having
+run in the same process; the dependent test now registers the
+vendored Ahem itself (registration dedupes by path).
+
+Fresh H3 (Chromium 131 harness, interaction 6/6): **50 / 953 / 50**
+before/open/after — from 638 / 6,199 / 638 at the phase's start,
+and 645 / 6,219 / 645 with integer sizes only. The closed frames'
+50 pixels are the empty native button's chrome alone (Dunlin's
+standalone control measured the same 50 with text absent). In the
+open frame the dialog box, backdrop and label now match
+pixel-for-pixel (label region 0); the residue is inside the
+select (339px) and the two dialog buttons (283/281px) — the native
+painters' borders, radius and shading at fractional box positions,
+plus the closed frame's button. The text-only probe totals 2,709
+differing pixels (was 3,710 with integer sizes, 3,896 in
+December): what remains there is pen-advance accumulation
+against Blink's LayoutUnit sums, not coverage or phase.
+
+Full suite: all 1,492 suites pass as four sequential shard
+processes, plus the 114 cross-origin checks; the canvas checker
+1607 is again at 0 LOST with every pixel page unchanged against
+main (its text fixtures draw at integer positions and sizes);
+the 1773 suite passes under AddressSanitizer with a fractional
+smoke through the new entry points. Cost, medians of 15: text
+probe render main 0.0321s / candidate 0.0317s; H3 page render
+main 0.0297s / candidate 0.0278s — startup-dominated, no measurable
+regression.
+
 ## Still open
 
 Measured residuals, in the order finding 517 meets them next:
 
-- **Fractional size and pen phase**: text at 13.3333px (the H3
-  labels) still rasterizes at 13px with integer pen x. Chromium
-  renders at 853/64px with quarter-pixel phases (its 180-mask
-  matrix at 13.3333px and phases 0/.25/.5/.75 equals FreeType's).
-  Dunlin's December experiments here were incomplete candidates
-  that lost bytes; on top of exact coverage they can be finished.
+- **Native chrome painting**: the select and button painters
+  (borders at fractional box positions, radius antialiasing,
+  outset shading, the select's arrow and pressed state) account
+  for essentially all of the remaining 953 open-frame and 50
+  closed-frame differing pixels. Layout boxes now match
+  Chromium's to the LayoutUnit thousandth.
 - **CFF cubic coverage**: CFF/CFF2 faces keep the edge rasterizer
-  (float flattening, sampler). Porting the Type 2 interpreter's
-  output to the same ftgrays core (cubic binary splits) restores
-  cross-format byte equality in suites 995/1042/1097.
-- **Native chrome and layout**: the empty native button alone
-  differs by 50px, the select's computed height/baseline readings
-  diverge (finding 517's standalone controls), and the open dialog
-  frame carries ~2,800 differing pixels outside the
-  label/button/select rectangles. None of these is coverage.
+  (float flattening, sampler) at the rounded size, phase ignored.
+  Porting the Type 2 interpreter's output to the same ftgrays core
+  (cubic binary splits) restores cross-format byte equality in
+  suites 995/1042/1097.
+- **Advance accumulation**: the text-only probe's remaining
+  2,709 differing pixels are pen-position drift against Blink's
+  LayoutUnit-quantized advances, visible where fractional phases
+  cross quarter boundaries differently. Coverage, size and phase
+  per glyph are exact.
 
 The [finding 517](../findings/517-chromium-native-control-pixels.md)
 record remains open; strict full-RGBA H3 equality is still unmet.

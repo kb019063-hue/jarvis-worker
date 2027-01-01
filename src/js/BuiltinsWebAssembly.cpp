@@ -913,7 +913,7 @@ void install_webassembly_builtins(JsEnvironment& global, std::shared_ptr<const s
             const JsValue error = proto.object_val->prototype->properties.entry("constructor").second;
             js_set_prototype(constructor.function_cell(), error.as_prototype());
         } else {
-            proto.define_property("@@toStringTag", JsValue::make_string(std::string("WebAssembly.") + kProtoNames[which]),
+            proto.define_property("@@\x01toStringTag", JsValue::make_string(std::string("WebAssembly.") + kProtoNames[which]),
                                   PropertyMap::Configurable);
         }
         wasm_object.define_property(kProtoNames[which], constructor, PropertyMap::Hidden);
@@ -992,7 +992,7 @@ void install_webassembly_builtins(JsEnvironment& global, std::shared_ptr<const s
     define_operation(wasm_object, "instantiate", 1, wasm_instantiate);
     define_operation(wasm_object, "compileStreaming", 1, wasm_compile_streaming);
     define_operation(wasm_object, "instantiateStreaming", 1, wasm_instantiate_streaming);
-    wasm_object.define_property("@@toStringTag", JsValue::make_string("WebAssembly"), PropertyMap::Configurable);
+    wasm_object.define_property("@@\x01toStringTag", JsValue::make_string("WebAssembly"), PropertyMap::Configurable);
     global.define("WebAssembly", wasm_object);
 }
 

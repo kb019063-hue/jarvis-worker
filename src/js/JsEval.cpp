@@ -3395,7 +3395,7 @@ bool with_object_has_binding(const JsValue& obj, const std::string& name) {
     // are never resolved against a `with` binding object.
     if (name == "this" || (!name.empty() && (name[0] == '%' || name[0] == '#'))) return false;
     if (!obj.has_property(name)) return false;
-    JsValue unscopables = obj.get_property("@@unscopables");
+    JsValue unscopables = obj.get_property("@@\x01unscopables");
     if (unscopables.is_object_like()) {
         struct UnscopablesRoot {
             JsValue& value;

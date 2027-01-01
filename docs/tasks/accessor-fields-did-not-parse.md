@@ -8,7 +8,7 @@ src/js/JsParser.cpp
 
 ## Described in
 
-[phase 1603](../phases/1603-accessor-fields-desugar-in-the-parser.md), [finding 1603](../findings/1603-desugaring-in-the-parser-serves-both-evaluators.md)
+[phase 1603](docs/phases/1603-accessor-fields-desugar-in-the-parser.md), [finding 1603](docs/findings/1603-desugaring-in-the-parser-serves-both-evaluators.md)
 
 ## Note
 

@@ -21,8 +21,8 @@ exemptions but one: where the goal excludes declarations, `let` is the
 identifier with ASI doing the rest, and the engine read the declaration
 everywhere.
 
-**Done in Phase 953** ([phase](../phases/953-declaration-in-a-single-statement-body-is-refused.md),
-[finding](../findings/953-every-body-took-a-declaration.md)): one guard,
+**Done in Phase 953** ([phase](docs/phases/953-declaration-in-a-single-statement-body-is-refused.md),
+[finding](docs/findings/953-every-body-took-a-declaration.md)): one guard,
 `parse_single_statement_body`, serves the `if`/`else`, `do`, `while` and
 `for` bodies, and the label case routes its own body by the same lookahead;
 `with`'s guard learned the `[`-only `let` rule. 122 negative tests flip to
@@ -31,8 +31,8 @@ passing, and 12 positive `let`-newline tests flip with them (8 `let-block`,
 The one acceptance change is `let` where the goal excludes declarations:
 bodies and label bodies take it as the identifier now, as Node does.
 
-**Done in Phase 965** ([phase](../phases/965-strict-mode-octals-template-escapes-and-numeric-separators.md),
-[finding](../findings/965-lexer-dropped-strict-octals-and-separator-rules.md)):
+**Done in Phase 965** ([phase](docs/phases/965-strict-mode-octals-template-escapes-and-numeric-separators.md),
+[finding](docs/findings/965-lexer-dropped-strict-octals-and-separator-rules.md)):
 `JsToken` now records `is_legacy_octal` (for `0[0-9]+` numeric literals and
 string `\0[0-9]+` / `\1`–`\9` escapes) and `has_invalid_template_escape`
 (for `\0<digit>`, `\1`–`\7`, `\8`, `\9` inside templates); `scan_number`
@@ -43,16 +43,16 @@ enforce strict-mode and untagged-template rejections (+65 test262 passes, 0
 lost: 45 numeric/separator, 16 strict string/prologue, 4 template octal
 escapes).
 
-**Done in Phase 968** ([phase](../phases/968-an-async-or-generator-function-redeclared-in-a-sloppy-block-is-refused.md),
-[finding](../findings/968-every-function-counted-as-plain.md)): one
+**Done in Phase 968** ([phase](docs/phases/968-an-async-or-generator-function-redeclared-in-a-sloppy-block-is-refused.md),
+[finding](docs/findings/968-every-function-counted-as-plain.md)): one
 predicate in `is_block_function` — the Annex B.3.2 sloppy exemption holds
 only when every same-named function is plain — and the switch flips with
 the block through the shared checker (+30 test262 passes, 0 lost: the 15
 `block-scope/syntax/redeclaration` and 15
 `switch/syntax/redeclaration` cases).
 
-**Done in Phase 978** ([phase](../phases/978-for-heads-templates-sloppy-let-and-restricted-globals.md),
-[finding](../findings/978-remaining-early-errors-and-restricted-globals.md)):
+**Done in Phase 978** ([phase](docs/phases/978-for-heads-templates-sloppy-let-and-restricted-globals.md),
+[finding](docs/findings/978-remaining-early-errors-and-restricted-globals.md)):
 closes the remaining negative-parse items and paired positive cases (+20
 test262 passes, 0 lost on the full `language` + `annexB` run — 0 remaining
 *expected SyntaxError* across all 24,101 tests): C-style `for (let/const ...)`

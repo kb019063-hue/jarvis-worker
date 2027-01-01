@@ -1,15 +1,15 @@
 # `text-rendering` and `quotes` are echoed as written, not serialised — **done in Phase 818**
 
 **`text-rendering` and `quotes` are echoed as written** since Phase 806
-([phase](../phases/806-a-computed-style-differential.md),
-[finding](../findings/806-what-three-implementations-answer.md)): Phase 806
+([phase](docs/phases/806-a-computed-style-differential.md),
+[finding](docs/findings/806-what-three-implementations-answer.md)): Phase 806
 built a computed-style differential — one page of declarations read back by this
 engine, by jsdom 31.0.0's cssstyle and by Chromium 158.0.0, graded only where
 the two references agree — and this was one of the eight causes behind the 193
 answers both references refuse. It was cause 5, twelve answers, and Phase 818
 closed it
-([phase 818](../phases/818-two-keywords-are-serialised-not-echoed.md),
-[finding 818](../findings/818-a-computed-style-was-the-text-the-page-wrote.md)).
+([phase 818](docs/phases/818-two-keywords-are-serialised-not-echoed.md),
+[finding 818](docs/findings/818-a-computed-style-was-the-text-the-page-wrote.md)).
 
 Canonicalisation for these two kinds of value where every other kind has it — a
 keyword list and a string. `text-rendering: geometricPrecision` read back

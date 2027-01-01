@@ -20,8 +20,8 @@ nothing; a percentage in a margin or a padding is dropped; and a padded
 inline box is painted with its padding and measured without it, so a script
 that asks where the box is gets the text's rectangle.
 
-**Done in Phase 991** ([phase](../phases/991-an-inline-box-margin-padding-and-its-rectangle.md),
-[finding](../findings/991-an-inline-boxes-percentages-were-never-resolved.md)): every
+**Done in Phase 991** ([phase](docs/phases/991-an-inline-box-margin-padding-and-its-rectangle.md),
+[finding](docs/findings/991-an-inline-boxes-percentages-were-never-resolved.md)): every
 row of the table but the two for comparison, and the two comparison rows still hold.
 A negative margin is a margin and pulls the pen back; a percentage margin and padding
 are shares of the containing block (5% of 400px is 20) both in the line and in the

@@ -1,6 +1,6 @@
 # Symbol wrappers lacked Symbol.prototype[Symbol.toPrimitive] until Phase 570
 
-**Symbol wrappers lacked Symbol.prototype[Symbol.toPrimitive] until Phase 570** ([phase](../phases/570-symbol-to-primitive.md), [finding](../findings/570-symbol-to-primitive-missing.md)): `typeof Object(Symbol())[Symbol.toPrimitive]` was `undefined`; ToPropertyKey therefore used the inherited `toString` and got the display string rather than the wrapped Symbol. Phase 538 had fixed preservation when conversion produces a Symbol but could not manufacture this missing exotic method.
+**Symbol wrappers lacked Symbol.prototype[Symbol.toPrimitive] until Phase 570** ([phase](docs/phases/570-symbol-to-primitive.md), [finding](docs/findings/570-symbol-to-primitive-missing.md)): `typeof Object(Symbol())[Symbol.toPrimitive]` was `undefined`; ToPropertyKey therefore used the inherited `toString` and got the display string rather than the wrapped Symbol. Phase 538 had fixed preservation when conversion produces a Symbol but could not manufacture this missing exotic method.
 
 ## Files
 

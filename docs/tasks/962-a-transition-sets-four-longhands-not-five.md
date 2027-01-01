@@ -1,8 +1,8 @@
 # `transition` sets four longhands where both references set five
 
 **`transition` sets four longhands where both references set five** since Phase 962
-([phase](../phases/962-a-vendor-prefixed-property-is-routed-and-checked.md),
-[finding](../findings/962-what-a-vendor-prefix-names.md)): the alias-table measurement for
+([phase](docs/phases/962-a-vendor-prefixed-property-is-routed-and-checked.md),
+[finding](docs/findings/962-what-a-vendor-prefix-names.md)): the alias-table measurement for
 `docs/tasks/814-a-vendor-prefix-gets-past-the-guard.md` ran `transition` values against the
 references, and both of them set a fifth longhand this engine does not have.
 

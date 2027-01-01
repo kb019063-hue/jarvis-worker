@@ -77,7 +77,7 @@ change here needs now is the suite's checks 7 and 8 kept passing.
 ECMA-262 §9.4 (the current Realm Record), §10.2.4 (`[[Realm]]` of a
 built-in function), §7.3.36 (GetFunctionRealm); Phase 1530's write-up, which
 found it and did not fix it
-([phase](../phases/1530-a-call-runs-in-the-realm-of-the-function-it-calls.md)).
+([phase](docs/phases/1530-a-call-runs-in-the-realm-of-the-function-it-calls.md)).
 
 ## Note
 

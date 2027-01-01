@@ -23,16 +23,16 @@ engine's helper machinery from Phase 531 (`IteratorHelperData` kinds,
 three new kinds beside Map/Filter/Take/Drop/FlatMap, installed on the
 `Iterator` constructor as non-constructible functions.
 
-**Done in Phase 982** ([phase](../phases/982-iterator-concat-iterator-zip-and-iterator-zipkeyed-exist.md),
-[finding](../findings/982-concat-zip-and-zipkeyed-were-undefined.md)):
+**Done in Phase 982** ([phase](docs/phases/982-iterator-concat-iterator-zip-and-iterator-zipkeyed-exist.md),
+[finding](docs/findings/982-concat-zip-and-zipkeyed-were-undefined.md)):
 three helper kinds with reverse-order closing, the three zip modes, per-key
 zipKeyed padding, and a `return()` that completes-before-closing from
 suspended-start. 103 of the 122 pass, +99 with 0 lost on the paired run;
 the 19 left fail identically before and after (BigInt literals that never
 parse, `Proxy` traps the engine does not have).
 
-**Done in Phase 1008** ([phase](../phases/1008-iterator-prototype-includes-and-join.md),
-[finding](../findings/1008-iterator-prototype-lacked-includes-and-join.md)):
+**Done in Phase 1008** ([phase](docs/phases/1008-iterator-prototype-includes-and-join.md),
+[finding](docs/findings/1008-iterator-prototype-lacked-includes-and-join.md)):
 `Iterator.prototype.includes` and `Iterator.prototype.join` in
 `src/js/BuiltinsIterator.cpp`, with no-coercion `skippedElements` validation,
 `SameValueZero`, `ToString(separator)` before `next` lookup, nullish element

@@ -1,7 +1,7 @@
 # A `media` attribute changed after the sheet was made does not reach `getComputedStyle`
 
-**Done in Phase 864** ([phase](../phases/864-a-later-media-attribute-reaches-the-cascade-and-its-list.md),
-[finding](../findings/864-the-attribute-is-the-lists-live-source.md)), measured first: the
+**Done in Phase 864** ([phase](docs/phases/864-a-later-media-attribute-reaches-the-cascade-and-its-list.md),
+[finding](docs/findings/864-the-attribute-is-the-lists-live-source.md)), measured first: the
 attribute is the list's live source — a `setAttribute`, the reflected
 `style.media` write or a `removeAttribute` overwrites the sheet's `media_text`
 (even after a `mediaText` write, and a removal makes it `''`, matching all) and

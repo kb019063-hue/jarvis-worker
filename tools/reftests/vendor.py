@@ -86,7 +86,11 @@ HREF = re.compile(r"""href\s*=\s*["']?([^"'>\s]+)""", re.I)
 
 
 def gh(path: str) -> object:
-    ran = subprocess.run(["gh", "api", path], capture_output=True, text=True)
+    """One `gh api` read through the shared transport; raises as it always did.
+
+    It had no timeout, which for a vendoring run over many paths meant one hung request could stop
+    the whole job with nothing printed at all."""
+    ran = ghjson.exec_gh("api", path)
     if ran.returncode != 0:
         raise RuntimeError(f"gh api {path}: {ran.stderr.strip()[:200]}")
     return ghjson.loads(ran.stdout)

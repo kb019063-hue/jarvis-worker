@@ -1035,6 +1035,32 @@ JsInterpreter::ScriptOrModuleRecord JsInterpreter::active_script_or_module() con
     return {};
 }
 
+bool JsInterpreter::push_script_or_module(const ScriptOrModuleRecord& record) {
+    auto& stack = m_script_or_module_stack;
+    if (stack.empty()) {
+        if (!record.has_script && record.base_url.empty() &&
+            !record.include_credentials && !record.omit_credentials) {
+            return false;
+        }
+    } else {
+        const auto& top = stack.back();
+        if (top.has_script == record.has_script &&
+            top.include_credentials == record.include_credentials &&
+            top.omit_credentials == record.omit_credentials &&
+            top.base_url == record.base_url) {
+            return false;
+        }
+    }
+    stack.push_back(record);
+    return true;
+}
+
+void JsInterpreter::pop_script_or_module() {
+    if (!m_script_or_module_stack.empty()) {
+        m_script_or_module_stack.pop_back();
+    }
+}
+
 JsValue JsInterpreter::make_function(const std::shared_ptr<FunctionNode>& node, const EnvPtr& env,
                                      const std::string& name_hint) {
     JsValue fn;
@@ -3371,12 +3397,25 @@ bool with_object_has_binding(const JsValue& obj, const std::string& name) {
     if (!obj.has_property(name)) return false;
     JsValue unscopables = obj.get_property("@@unscopables");
     if (unscopables.is_object_like()) {
+        struct UnscopablesRoot {
+            JsValue& value;
+            explicit UnscopablesRoot(JsValue& v) : value(v) {
+                Heap::default_heap().add_root_provider(this, [this](std::vector<JsValue*>& roots) {
+                    roots.push_back(&value);
+                });
+            }
+            ~UnscopablesRoot() { Heap::default_heap().remove_root_provider(this); }
+        } root(unscopables);
         if (unscopables.get_property(name).is_truthy()) return false;
     }
     return true;
 }
 
 } // namespace
+
+bool js_with_has_binding(const JsValue& obj, const std::string& name) {
+    return with_object_has_binding(obj, name);
+}
 
 std::string js_delete_refusal_message(const JsValue& base, const std::string& key) {
     return delete_refusal_message(base, key);
@@ -5678,6 +5717,62 @@ void JsInterpreter::eval_super_member_callee(const SuperMemberExpr* super_member
     fn = get_with_receiver(base.property_cell(), computed_name, this_val);
 }
 
+JsValue JsInterpreter::finish_dynamic_import(const std::string& specifier, bool has_options,
+                                             const JsValue& options,
+                                             const ScriptOrModuleRecord& referrer) const {
+    return finish_dynamic_import_with(specifier, has_options, options, referrer,
+                                      m_dynamic_import_handler);
+}
+
+JsValue JsInterpreter::finish_dynamic_import_with(const std::string& specifier, bool has_options,
+                                                  const JsValue& options,
+                                                  const ScriptOrModuleRecord& referrer,
+                                                  const DynamicImportHandler& handler) {
+    // The optional second argument is the ImportCallOptions bag: a runtime
+    // TypeError (as a rejected promise, never a synchronous throw) when it is
+    // not an object, when its `with` is neither absent nor an object, or when
+    // an attribute value is not a string — Node v22.22.3 answers all three
+    // this way, with these words.
+    ImportAttributes attributes;
+    if (has_options && !options.is_undefined()) {
+        if (!options.is_object_like()) {
+            return Promise::make_rejected(js_make_error(
+                JsErrorKind::TypeError, "The second argument to import() must be an object"));
+        }
+        JsValue with = options.get_property("with");
+        if (!with.is_undefined()) {
+            if (!with.is_object_like()) {
+                return Promise::make_rejected(js_make_error(
+                    JsErrorKind::TypeError, "The 'assert' option must be an object"));
+            }
+            struct WithRoot {
+                JsValue& value;
+                explicit WithRoot(JsValue& v) : value(v) {
+                    Heap::default_heap().add_root_provider(this, [this](std::vector<JsValue*>& roots) {
+                        roots.push_back(&value);
+                    });
+                }
+                ~WithRoot() { Heap::default_heap().remove_root_provider(this); }
+            } with_root(with);
+            for (const std::string& key : with.own_keys(/*include_non_enumerable=*/false)) {
+                JsValue value = with.get_property(key);
+                if (value.type != JsType::String) {
+                    return Promise::make_rejected(js_make_error(
+                        JsErrorKind::TypeError, "Import assertion value must be a string"));
+                }
+                attributes.emplace_back(key, value.string_val.str());
+            }
+        }
+    }
+    if (handler) {
+        return handler(specifier, attributes, referrer);
+    }
+    JsValue error = js_make_error(JsErrorKind::TypeError,
+                                  "'import()' is not available: this engine does not load modules (asked for '" +
+                                      specifier + "')");
+    return Promise::make_rejected(error);
+}
+
 JsValue JsInterpreter::eval_import_call(const ImportCallExpr* expr, const EnvPtr& env) {
     // ECMA-262 §13.3.12: capture GetActiveScriptOrModule() at the call site,
     // evaluate and ToString-coerce the specifier synchronously, then delegate
@@ -5686,43 +5781,11 @@ JsValue JsInterpreter::eval_import_call(const ImportCallExpr* expr, const EnvPtr
     const ScriptOrModuleRecord referrer = active_script_or_module();
     JsValue specifier = evaluate(expr->specifier.get(), env);
     const std::string text = js_to_string(specifier);
-    // The optional second argument is the ImportCallOptions bag: a runtime
-    // TypeError (as a rejected promise, never a synchronous throw) when it is
-    // not an object, when its `with` is neither absent nor an object, or when
-    // an attribute value is not a string — Node v22.22.3 answers all three
-    // this way, with these words.
-    ImportAttributes attributes;
     if (expr->options) {
         JsValue options = evaluate(expr->options.get(), env);
-        if (!options.is_undefined()) {
-            if (!options.is_object_like()) {
-                return Promise::make_rejected(js_make_error(
-                    JsErrorKind::TypeError, "The second argument to import() must be an object"));
-            }
-            JsValue with = get_member(options, "with");
-            if (!with.is_undefined()) {
-                if (!with.is_object_like()) {
-                    return Promise::make_rejected(js_make_error(
-                        JsErrorKind::TypeError, "The 'assert' option must be an object"));
-                }
-                for (const std::string& key : with.own_keys(/*include_non_enumerable=*/false)) {
-                    JsValue value = get_member(with, key);
-                    if (value.type != JsType::String) {
-                        return Promise::make_rejected(js_make_error(
-                            JsErrorKind::TypeError, "Import assertion value must be a string"));
-                    }
-                    attributes.emplace_back(key, value.string_val.str());
-                }
-            }
-        }
+        return finish_dynamic_import(text, /*has_options=*/true, options, referrer);
     }
-    if (m_dynamic_import_handler) {
-        return m_dynamic_import_handler(text, attributes, referrer);
-    }
-    JsValue error = js_make_error(JsErrorKind::TypeError,
-                                  "'import()' is not available: this engine does not load modules (asked for '" +
-                                      text + "')");
-    return Promise::make_rejected(error);
+    return finish_dynamic_import(text, /*has_options=*/false, JsValue::make_undefined(), referrer);
 }
 
 void JsInterpreter::eval_call_identifier_into(const CallExpr* expr, const EnvPtr& env, JsValue& out) {

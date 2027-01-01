@@ -2,8 +2,8 @@
 
 **An error a built-in throws belongs to the built-in's realm, and a call
 gives the caller's realm back** since Phase 1530
-([phase](docs/phases/1530-a-call-runs-in-the-realm-of-the-function-it-calls.md),
-[finding](docs/findings/1530-the-realm-a-call-ran-in-was-whichever-ran-last.md)):
+([phase](../phases/1530-a-call-runs-in-the-realm-of-the-function-it-calls.md),
+[finding](../findings/1530-the-realm-a-call-ran-in-was-whichever-ran-last.md)):
 §9.4's current Realm Record followed neither the call nor the function that
 was running. A built-in never made its own realm current, so
 `other.Function.prototype.apply` threw the *caller's* `TypeError`; and a

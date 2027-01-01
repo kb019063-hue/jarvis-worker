@@ -1,6 +1,6 @@
 # Date display years use their own minimum-four-digit format since Phase 561
 
-**Date display years use their own minimum-four-digit format since Phase 561** ([phase](docs/phases/561-date-display-years.md), [finding](docs/findings/561-date-display-used-iso-years.md)): UTC/GMT displays incorrectly reused ISO signed-six-digit years, while local date displays left negative years unpadded. A dedicated display-year helper emits a minus only for negative years and pads the absolute year to at least four digits; the ISO formatter stays unchanged.
+**Date display years use their own minimum-four-digit format since Phase 561** ([phase](../phases/561-date-display-years.md), [finding](../findings/561-date-display-used-iso-years.md)): UTC/GMT displays incorrectly reused ISO signed-six-digit years, while local date displays left negative years unpadded. A dedicated display-year helper emits a minus only for negative years and pads the absolute year to at least four digits; the ISO formatter stays unchanged.
 
 ## Files
 

@@ -1,6 +1,6 @@
 # `Object.values` and `Object.entries` are told a key is still there
 
-**`Object.values` and `Object.entries` are told a key is still there, since Phase 716** ([`docs/phases/716-values-and-entries-ask-each-key.md`](docs/phases/716-values-and-entries-ask-each-key.md), [finding 716](docs/findings/716-the-key-list-was-a-snapshot-and-so-was-the-answer.md)): §20.1.2.22 and §20.1.2.23 answer through §7.3.24, which takes the `[[OwnPropertyKeys]]` list and then, **for each key in turn**, runs `[[GetOwnProperty]]` and reads the value. The list is a snapshot; the descriptor is not, and the read is precisely where a getter can change what is left of the list. The engine took the list and then read every key of it without asking again, so:
+**`Object.values` and `Object.entries` are told a key is still there, since Phase 716** ([`docs/phases/716-values-and-entries-ask-each-key.md`](../phases/716-values-and-entries-ask-each-key.md), [finding 716](../findings/716-the-key-list-was-a-snapshot-and-so-was-the-answer.md)): §20.1.2.22 and §20.1.2.23 answer through §7.3.24, which takes the `[[OwnPropertyKeys]]` list and then, **for each key in turn**, runs `[[GetOwnProperty]]` and reads the value. The list is a snapshot; the descriptor is not, and the read is precisely where a getter can change what is left of the list. The engine took the list and then read every key of it without asking again, so:
 
 ```
 Object.entries({ a: 'A', get b() { delete this.c; return 'B'; }, c: 'C' })

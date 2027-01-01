@@ -1,6 +1,6 @@
 # Form submission — GET/POST navigation, file upload, `multipart/form-data`, downloads
 
-**Form submission — GET/POST navigation, file upload, `multipart/form-data`, downloads** ([`docs/phases/673-form-submission-navigation.md`](docs/phases/673-form-submission-navigation.md), [finding 673](docs/findings/673-form-submission-was-a-no-op.md)). HTML form submission (`form.submit()`, `requestSubmit()`, and button activation) dispatched the `submit` event but never navigated: the page stayed where it was, `formEnctype`/`formMethod`/`formAction` overrides were ignored, `FormDataEvent` was never fired for navigation, and no HTTP request was made. GET submissions never built a query string; POST submissions never serialized `application/x-www-form-urlencoded`, `multipart/form-data` (RFC 7578), or `text/plain`; file inputs never produced a file part; `method="dialog"` never closed a `<dialog>`; and `Content-Disposition: attachment` downloads were not distinguished.
+**Form submission — GET/POST navigation, file upload, `multipart/form-data`, downloads** ([`docs/phases/673-form-submission-navigation.md`](../phases/673-form-submission-navigation.md), [finding 673](../findings/673-form-submission-was-a-no-op.md)). HTML form submission (`form.submit()`, `requestSubmit()`, and button activation) dispatched the `submit` event but never navigated: the page stayed where it was, `formEnctype`/`formMethod`/`formAction` overrides were ignored, `FormDataEvent` was never fired for navigation, and no HTTP request was made. GET submissions never built a query string; POST submissions never serialized `application/x-www-form-urlencoded`, `multipart/form-data` (RFC 7578), or `text/plain`; file inputs never produced a file part; `method="dialog"` never closed a `<dialog>`; and `Content-Disposition: attachment` downloads were not distinguished.
 
 Phase 673 wires `src/js/DomFormBindings.cpp:submit_form` through `src/js/DomWindowBindings.cpp:navigate_form`:
 - validation, `submit` dispatch, and `formdata` (with script-mutable `FormData`) remain first;
@@ -23,7 +23,7 @@ Verified by `tests/suites/673-form-submission-navigation.cpp` (GET query, GET fr
 
 ## Described in
 
-[`docs/phases/673-form-submission-navigation.md`](docs/phases/673-form-submission-navigation.md), [`docs/findings/673-form-submission-was-a-no-op.md`](docs/findings/673-form-submission-was-a-no-op.md)
+[`docs/phases/673-form-submission-navigation.md`](../phases/673-form-submission-navigation.md), [`docs/findings/673-form-submission-was-a-no-op.md`](../findings/673-form-submission-was-a-no-op.md)
 
 ## Note
 

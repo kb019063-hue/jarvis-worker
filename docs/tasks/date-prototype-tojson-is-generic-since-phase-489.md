@@ -1,6 +1,6 @@
 # `Date.prototype.toJSON` is generic since Phase 489
 
-**`Date.prototype.toJSON` is generic since Phase 489** ([phase](docs/phases/489-date-tojson-is-generic.md), [finding](docs/findings/489-date-tojson-bypassed-the-receiver.md)): it previously required a Date slot and formatted that slot directly, bypassing overridden `toISOString` and numeric conversion hooks. It now performs ToObject, ToPrimitive with the number hint, returns null only for a non-finite Number, and invokes the receiver's `toISOString` with no arguments, preserving its result and exceptions.
+**`Date.prototype.toJSON` is generic since Phase 489** ([phase](../phases/489-date-tojson-is-generic.md), [finding](../findings/489-date-tojson-bypassed-the-receiver.md)): it previously required a Date slot and formatted that slot directly, bypassing overridden `toISOString` and numeric conversion hooks. It now performs ToObject, ToPrimitive with the number hint, returns null only for a non-finite Number, and invokes the receiver's `toISOString` with no arguments, preserving its result and exceptions.
 
 ## Files
 

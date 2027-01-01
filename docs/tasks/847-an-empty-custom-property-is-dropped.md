@@ -1,7 +1,7 @@
 # An empty custom property is dropped
 
-**Done in Phase 888** ([phase](docs/phases/888-an-empty-custom-property-is-a-value.md),
-[finding](docs/findings/888-an-empty-value-is-not-no-value.md)).
+**Done in Phase 888** ([phase](../phases/888-an-empty-custom-property-is-a-value.md),
+[finding](../findings/888-an-empty-value-is-not-no-value.md)).
 
 `style="--x: "` was `--x: ;` — a custom property whose value is the empty token
 sequence — to both references, and nothing here: CSS Variables 1 §2 allows any token

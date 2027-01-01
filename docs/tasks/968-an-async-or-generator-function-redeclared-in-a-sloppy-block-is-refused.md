@@ -19,8 +19,8 @@ four kinds are `var` names (`function g() { async function f() {} async
 function f() {} }` parses in Node); strict plain-plain pairs in blocks,
 which already throw. The work is rejections only, no acceptance changes.
 
-**Done in Phase 968** ([phase](docs/phases/968-an-async-or-generator-function-redeclared-in-a-sloppy-block-is-refused.md),
-[finding](docs/findings/968-every-function-counted-as-plain.md)): one
+**Done in Phase 968** ([phase](../phases/968-an-async-or-generator-function-redeclared-in-a-sloppy-block-is-refused.md),
+[finding](../findings/968-every-function-counted-as-plain.md)): one
 predicate in `is_block_function` — the sloppy exemption holds only when
 every same-named function is plain — and the switch flips with the block
 through the shared checker. All 30 flip, +30 with 0 lost on the paired run.

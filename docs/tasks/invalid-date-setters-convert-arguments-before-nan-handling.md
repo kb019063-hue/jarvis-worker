@@ -1,6 +1,6 @@
 # Invalid Date setters convert arguments before NaN handling since Phase 506
 
-**Invalid Date setters convert arguments before NaN handling since Phase 506** ([phase](docs/phases/506-invalid-date-setters-convert-first.md), [finding](docs/findings/506-invalid-date-skipped-setter-conversion.md)): the shared helper returned before any conversion on invalid non-FullYear receivers, suppressing hooks and exceptions. It now snapshots the time, converts supplied arguments in order, and only then returns NaN without overwriting hook mutations. FullYear recovery uses calendar +0 rather than LocalTime(+0), preserving midnight defaults outside UTC.
+**Invalid Date setters convert arguments before NaN handling since Phase 506** ([phase](../phases/506-invalid-date-setters-convert-first.md), [finding](../findings/506-invalid-date-skipped-setter-conversion.md)): the shared helper returned before any conversion on invalid non-FullYear receivers, suppressing hooks and exceptions. It now snapshots the time, converts supplied arguments in order, and only then returns NaN without overwriting hook mutations. FullYear recovery uses calendar +0 rather than LocalTime(+0), preserving midnight defaults outside UTC.
 
 ## Files
 

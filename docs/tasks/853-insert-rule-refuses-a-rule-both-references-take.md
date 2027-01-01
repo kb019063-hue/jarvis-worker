@@ -1,7 +1,7 @@
 # `insertRule` refuses a rule both references take
 
-**`insertRule` refuses a rule both references take** since Phase 853 ([phase](docs/phases/853-a-stylesheet-s-rule-list-inserted-and-deleted.md),
-[finding](docs/findings/853-what-a-stylesheet-s-rule-list-is.md)): Phase 853 built the rule-list
+**`insertRule` refuses a rule both references take** since Phase 853 ([phase](../phases/853-a-stylesheet-s-rule-list-inserted-and-deleted.md),
+[finding](../findings/853-what-a-stylesheet-s-rule-list-is.md)): Phase 853 built the rule-list
 differential — a `<style>` sheet's `cssRules`, each rule's `cssText`, `selectorText`, `style`, `type`,
 index and parent, one write through `insertRule`/`deleteRule` and what it returned, and nine rules a
 sheet cannot take and the error each threw — asked of this engine, jsdom 31.0.0 and Chromium 158.0.0
@@ -21,7 +21,7 @@ media query lists, at both stylesheet and media-rule level. It retains one-rule
 validation, and an empty media query applies as *all*. The rule differential
 healed 600 answers (800 to 200) on the starting main, without a new disagreement.
 The misplaced `@import` error remains a separate task, and the engine does not
-implement every CSS at-rule. See [phase 905](docs/phases/905-insert-rule-eof-and-empty-media.md).
+implement every CSS at-rule. See [phase 905](../phases/905-insert-rule-eof-and-empty-media.md).
 
 ## Files
 

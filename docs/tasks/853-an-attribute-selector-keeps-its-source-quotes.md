@@ -1,7 +1,7 @@
 # An attribute selector keeps its source quotes
 
-**An attribute selector keeps its source quotes** since Phase 853 ([phase](docs/phases/853-a-stylesheet-s-rule-list-inserted-and-deleted.md),
-[finding](docs/findings/853-what-a-stylesheet-s-rule-list-is.md)): Phase 853 built the rule-list
+**An attribute selector keeps its source quotes** since Phase 853 ([phase](../phases/853-a-stylesheet-s-rule-list-inserted-and-deleted.md),
+[finding](../findings/853-what-a-stylesheet-s-rule-list-is.md)): Phase 853 built the rule-list
 differential — a `<style>` sheet's `cssRules`, each rule's `cssText`, `selectorText`, `style`, `type`,
 index and parent, one write through `insertRule`/`deleteRule` and what it returned, and nine rules a
 sheet cannot take and the error each threw — asked of this engine, jsdom 31.0.0 and Chromium 158.0.0
@@ -18,7 +18,7 @@ in `selectorText` and `cssText`, without changing matching. It measured that
 Chromium quotes unquoted identifier values but jsdom 31 retains them, correcting
 the earlier conjecture that both quoted them. Twelve rule-list answers healed;
 the other two of the 14 were group-rule formatting. See
-[phase 891](docs/phases/891-attribute-value-serialization.md).
+[phase 891](../phases/891-attribute-value-serialization.md).
 
 Phase 1047 writes the spacing of an attribute selector as CSSOM serialises
 the parsed selector: no space inside the brackets, around the matcher or before

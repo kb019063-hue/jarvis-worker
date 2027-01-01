@@ -1,6 +1,6 @@
 # Date parsing rejects the forbidden expanded year -000000 since Phase 551
 
-**Date parsing rejects the forbidden expanded year -000000 since Phase 551** ([phase](docs/phases/551-date-negative-zero-year.md), [finding](docs/findings/551-date-negative-zero-year-was-accepted.md)): multiplying the parsed integer year by its sign erased the distinction from valid year zero. After recognizing the existing ISO grammar, the parser now returns recognized NaN for a negative sign and zero year, preventing legacy fallback; valid positive zero and nonzero expanded years are unchanged.
+**Date parsing rejects the forbidden expanded year -000000 since Phase 551** ([phase](../phases/551-date-negative-zero-year.md), [finding](../findings/551-date-negative-zero-year-was-accepted.md)): multiplying the parsed integer year by its sign erased the distinction from valid year zero. After recognizing the existing ISO grammar, the parser now returns recognized NaN for a negative sign and zero year, preventing legacy fallback; valid positive zero and nonzero expanded years are unchanged.
 
 ## Files
 

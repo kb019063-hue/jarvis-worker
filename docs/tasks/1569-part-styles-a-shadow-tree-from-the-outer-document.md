@@ -11,8 +11,8 @@ and `#host2` one with `<p part="x">`, and the document says `#host::part(label){
 black. Event retargeting, which the same roadmap rows name, already matches Chromium.
 
 **Done in Phase 1652:** `exportparts`, which hands a part of a nested shadow tree to the outer one under
-another name, through any number of hosts ([phase](docs/phases/1652-export-parts-hands-a-part-to-the-tree-above.md),
-[finding](docs/findings/1652-a-forwarded-part-was-not-the-one-a-rule-named.md)).
+another name, through any number of hosts ([phase](../phases/1652-export-parts-hands-a-part-to-the-tree-above.md),
+[finding](../findings/1652-a-forwarded-part-was-not-the-one-a-rule-named.md)).
 
 **Still open:** a pseudo-class written after `::part()` (`::part(x):hover` is a state of the part
 element, which this engine does not hold, so such a rule is refused rather than asked of the

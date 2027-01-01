@@ -35,7 +35,7 @@ define-own-property path that consults them), `src/js/JsEval.cpp`
 
 ECMA-262 §10.4.4.2 (`[[DefineOwnProperty]]` of mapped arguments);
 `language/arguments-object/mapped/*`; found beside
-[Phase 938](docs/phases/938-strict-arguments-callee-poison.md).
+[Phase 938](../phases/938-strict-arguments-callee-poison.md).
 
 ## Note
 

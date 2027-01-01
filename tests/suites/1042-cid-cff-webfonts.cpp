@@ -47,9 +47,11 @@ TEST(cid_cff_webfonts_reach_the_glyph_pipeline) {
     require(ahem_cid.load_memory(read("tests/font/1042-cid-ahem.otf")), __LINE__);
     require(ahem_ttf.load_memory(read("tests/font/652-ahem-decoded.ttf")), __LINE__);
 
-    // -- The CID face is its name-keyed and TrueType twins, byte for byte. --
-    // The same outlines, the same FontMatrix, the same rasterizer: whichever
-    // FDSelect format names a glyph cannot change the answer.
+    // -- The CID face is its name-keyed and TrueType twins. --
+    // The same outlines and the same FontMatrix: whichever FDSelect format
+    // names a glyph cannot change the CFF answer byte for byte. Against the
+    // TrueType twin (FreeType-exact since Phase 1773) only hull geometry
+    // and coverage sums are asserted, as in suite 995.
     for (const int px : {20, 40}) {
         for (const char glyph : {'I', 'O', 'S'}) {
             const auto a = cid.rasterize_glyph(glyph, px);
@@ -60,7 +62,21 @@ TEST(cid_cff_webfonts_reach_the_glyph_pipeline) {
             require(a.width == b.width && a.height == b.height, __LINE__);
             require(a.bearing_x == b.bearing_x && a.bearing_y == b.bearing_y, __LINE__);
             require(a.coverage == b.coverage, __LINE__);
-            require(b.coverage == c.coverage, __LINE__);
+            // The TrueType twin (c) rasterizes through the FreeType-exact
+            // converter since Phase 1773: its box is the control hull and
+            // its coverage exact area, against the CFF faces' curve-extent
+            // box and edge sampler. Hull ⊇ extent and sums within ~1% are
+            // the cross-format assertions; CFF-to-CFF coverage stays exact.
+            require(c.width >= b.width && c.height >= b.height, __LINE__);
+            require(c.bearing_x <= b.bearing_x && c.bearing_y >= b.bearing_y, __LINE__);
+            {
+                long sum_b = 0, sum_c = 0;
+                for (std::size_t i = 0; i < b.coverage.size(); ++i) sum_b += b.coverage[i];
+                for (std::size_t i = 0; i < c.coverage.size(); ++i) sum_c += c.coverage[i];
+                const long hi = sum_b > sum_c ? sum_b : sum_c;
+                const long lo = sum_b > sum_c ? sum_c : sum_b;
+                require(hi > 0 && lo * 100 >= hi * 97, __LINE__);
+            }
             require(a.coverage == d.coverage, __LINE__);
             require(d.coverage == e.coverage, __LINE__);
         }

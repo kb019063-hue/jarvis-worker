@@ -9265,14 +9265,18 @@ std::pair<float, float> FontRenderer::decoration_lines(float font_size, int font
 
     // Top of the glyph's ink, as a height above the baseline. `bearing_y` is
     // the offset from the baseline to the top of the bitmap and
-    // `coverage` rows run down from there; the first row with enough coverage
-    // is where the shape starts.
+    // `coverage` rows run down from there; the first row the shape touches
+    // is where it starts. Any coverage counts: with the FreeType-exact
+    // rasterizer (Phase 1773) that row is the ceiling of the outline's top,
+    // which is the x-height Chromium answers; a coverage threshold tuned to
+    // the old sampler's smear reads a pixel short where the top row's
+    // coverage is faint (suite 1425 at 24px).
     auto ink_top = [&](uint32_t codepoint, float fallback) -> float {
         const GlyphBitmap& g = get_glyph(codepoint, px_size, font_weight, family_id, italic, width_class);
         if (g.width <= 0 || g.height <= 0) return fallback;
         for (int r = 0; r < g.height; ++r) {
             for (int c = 0; c < g.width; ++c) {
-                if (g.coverage[static_cast<std::size_t>(r) * g.width + c] >= 48) {
+                if (g.coverage[static_cast<std::size_t>(r) * g.width + c] > 0) {
                     return static_cast<float>(g.bearing_y - r);
                 }
             }

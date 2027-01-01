@@ -168,9 +168,15 @@ def description(name: str, number: int, sha: str, when: str) -> str:
 
 
 def gh(*arguments: str) -> tuple[int, str]:
+    """`gh` through the shared transport, kept as `(code, out)`.
+
+    The code is the answer here, not an exception: read_watch has to tell "the board is empty" apart
+    from "the board could not be read", and a transport that raises would collapse both into the
+    second. 60 s rather than the shared default, because this runs inside a lander's loop and would
+    rather move on than wait on one slow call."""
     try:
-        result = subprocess.run(("gh",) + arguments, capture_output=True, text=True, timeout=60)
-    except (OSError, subprocess.SubprocessError) as error:
+        result = ghjson.exec_gh(*arguments, timeout=60)
+    except RuntimeError as error:          # gh itself could not run, or never answered
         return 1, str(error)
     return result.returncode, (result.stdout if result.returncode == 0 else result.stderr or result.stdout).strip()
 

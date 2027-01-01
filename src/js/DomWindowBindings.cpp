@@ -338,7 +338,7 @@ JsValue css_namespace(Realm& realm) {
         if (CssParser::supports_condition(text)) return boolean(true);
         return boolean(CssParser::supports_declaration_text(text));
     }), kMemberFlags);
-    css.define_property("@@toStringTag", str("CSS"), PropertyMap::Configurable);
+    css.define_property("@@\x01toStringTag", str("CSS"), PropertyMap::Configurable);
     return css;
 }
 
@@ -1731,6 +1731,13 @@ JsValue response_object(Realm& r, const JsValue& self, RequestState& state) {
 void deliver(Realm& r, const JsValue& self, unsigned generation) {
     RequestState* state = state_of<RequestState>(self);
     if (!r.alive || !state || state->generation != generation || !state->send_flag) return;
+    // A request that was in flight when its frame left the tree answers
+    // nothing: Chromium 158 fires no `load`, no `error` and no
+    // `readystatechange` for it, and its `readyState` stays where it was --
+    // measured at OPENED -- because the document that would have advanced it
+    // is gone. Nothing is delivered here either, and the state is left as the
+    // browser leaves it (Phase 1781).
+    if (r.document && document_is_detached_frame(*r.document)) return;
     const auto current = [&]() { return state->generation == generation; };
     RequestResponse response;
     perform(r, *state, response);
@@ -1901,6 +1908,20 @@ void setup_request(Iface& I) {
         const JsValue self = JsValue::current_this();
         RequestState& state = this_request();
         if (state.ready_state != 1 || state.send_flag) throw_dom(r, "InvalidStateError", "The object's state must be OPENED.");
+        // A document the window's tree has let go of sends nothing. Chromium
+        // 158 answers `send()` with a NetworkError that names the URL and says
+        // the document is already detached -- which is true of this engine
+        // too, its realm being retained and its document detached -- and the
+        // words here are the browser's, reason and all (Phase 1781).
+        if (r.document && document_is_detached_frame(*r.document)) {
+            // Chromium 158 leaves the object DONE after this throw; measured,
+            // and the state is set before the throw so the caller sees it.
+            state.ready_state = 4;
+            state.send_flag = false;
+            throw_dom(r, "NetworkError",
+                      "Failed to execute 'send' on 'XMLHttpRequest': Failed to load '" +
+                          state.url.href() + "': Document is already detached.");
+        }
         const std::string upper_method = ascii_upper(state.method);
         if (!args.empty() && !args[0].is_nullish() && upper_method != "GET" && upper_method != "HEAD") {
             std::string form_bytes;

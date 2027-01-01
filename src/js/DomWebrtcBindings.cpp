@@ -1387,7 +1387,7 @@ void finish_webrtc_proto(JsObject* cell, const JsValue& ctor, const char* tag_na
     ctor_slot.setter.reset();
     ctor_slot.flags = PropertyMap::Hidden;
 
-    auto& tag = cell->properties.entry("@@toStringTag");
+    auto& tag = cell->properties.entry("@@\x01toStringTag");
     tag.second = JsValue::make_string(tag_name);
     tag.setter.reset();
     tag.flags = PropertyMap::Configurable;

@@ -2308,33 +2308,70 @@ static const int kL3Linbits[32] = {
 };
 
 /// The scalefactor band boundaries per sampling rate (44100, 48000,
-/// 32000): cumulative line counts for the long and short bands.
-static const int kL3LongIdx[3][23] = {
-    {0, 4, 8, 12, 16, 20, 24, 30, 36, 44, 52, 62, 74, 90, 110, 134, 162,
-     196, 238, 288, 342, 418, 576},
-    {0, 4, 8, 12, 16, 20, 24, 30, 36, 42, 50, 60, 72, 88, 106, 128, 156,
-     190, 230, 276, 330, 384, 576},
+/// 32000, then the LSF rates 22050, 24000, 16000, 11025, 12000, 8000):
+/// cumulative line counts for the long and short bands.
+static const int kL3LongIdx[9][23] = {
+    {0, 4, 8, 12, 16, 20, 24, 30, 36, 44, 52, 62, 74, 90, 110, 134, 162, 196,
+     238, 288, 342, 418, 576},
+    {0, 4, 8, 12, 16, 20, 24, 30, 36, 42, 50, 60, 72, 88, 106, 128, 156, 190,
+     230, 276, 330, 384, 576},
     {0, 4, 8, 12, 16, 20, 24, 30, 36, 44, 54, 66, 82, 102, 126, 156, 194,
      240, 296, 364, 448, 550, 576},
+    {0, 6, 12, 18, 24, 30, 36, 44, 54, 66, 80, 96, 116, 140, 168, 200, 238,
+     284, 336, 396, 464, 522, 576},
+    {0, 6, 12, 18, 24, 30, 36, 44, 54, 66, 80, 96, 114, 136, 162, 194, 232,
+     278, 332, 394, 464, 540, 576},
+    {0, 6, 12, 18, 24, 30, 36, 44, 54, 66, 80, 96, 116, 140, 168, 200, 238,
+     284, 336, 396, 464, 522, 576},
+    {0, 6, 12, 18, 24, 30, 36, 44, 54, 66, 80, 96, 116, 140, 168, 200, 238,
+     284, 336, 396, 464, 522, 576},
+    {0, 6, 12, 18, 24, 30, 36, 44, 54, 66, 80, 96, 116, 140, 168, 200, 238,
+     284, 336, 396, 464, 522, 576},
+    {0, 12, 24, 36, 48, 60, 72, 88, 108, 132, 160, 192, 232, 280, 336, 400,
+     476, 566, 568, 570, 572, 574, 576},
 };
-static const int kL3ShortIdx[3][14] = {
+static const int kL3ShortIdx[9][14] = {
     {0, 12, 24, 36, 48, 66, 90, 120, 156, 198, 252, 318, 408, 576},
     {0, 12, 24, 36, 48, 66, 84, 114, 150, 192, 240, 300, 378, 576},
     {0, 12, 24, 36, 48, 66, 90, 126, 174, 234, 312, 414, 540, 576},
+    {0, 12, 24, 36, 54, 72, 96, 126, 168, 222, 300, 396, 522, 576},
+    {0, 12, 24, 36, 54, 78, 108, 144, 186, 240, 312, 408, 540, 576},
+    {0, 12, 24, 36, 54, 78, 108, 144, 186, 240, 312, 402, 522, 576},
+    {0, 12, 24, 36, 54, 78, 108, 144, 186, 240, 312, 402, 522, 576},
+    {0, 12, 24, 36, 54, 78, 108, 144, 186, 240, 312, 402, 522, 576},
+    {0, 24, 48, 72, 108, 156, 216, 288, 372, 480, 486, 492, 498, 576},
 };
 /// The highest subband a band can touch (the reference's limits).
-static const int kL3LongLimit[3][23] = {
-    {1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 4, 4, 5, 6, 7, 8, 10, 12, 14, 17, 20,
-     24, 32},
-    {1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 4, 4, 5, 6, 7, 8, 10, 11, 14, 16, 19,
-     22, 32},
-    {1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 4, 5, 5, 7, 8, 10, 12, 14, 17, 21, 26,
+static const int kL3LongLimit[9][23] = {
+    {1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 4, 4, 5, 6, 7, 8, 10, 12, 14, 17, 20, 24,
+     32},
+    {1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 4, 4, 5, 6, 7, 8, 10, 11, 14, 16, 19, 22,
+     32},
+    {1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 4, 5, 5, 7, 8, 10, 12, 14, 17, 21, 26, 31,
+     32},
+    {1, 1, 2, 2, 2, 3, 3, 3, 4, 5, 5, 6, 7, 9, 10, 12, 14, 17, 20, 23, 27,
+     30, 32},
+    {1, 1, 2, 2, 2, 3, 3, 3, 4, 5, 5, 6, 7, 8, 10, 12, 14, 16, 19, 23, 27,
      31, 32},
+    {1, 1, 2, 2, 2, 3, 3, 3, 4, 5, 5, 6, 7, 9, 10, 12, 14, 17, 20, 23, 27,
+     30, 32},
+    {1, 1, 2, 2, 2, 3, 3, 3, 4, 5, 5, 6, 7, 9, 10, 12, 14, 17, 20, 23, 27,
+     30, 32},
+    {1, 1, 2, 2, 2, 3, 3, 3, 4, 5, 5, 6, 7, 9, 10, 12, 14, 17, 20, 23, 27,
+     30, 32},
+    {1, 2, 2, 3, 4, 4, 5, 6, 7, 8, 10, 12, 14, 16, 20, 23, 27, 32, 32, 32,
+     32, 32, 32},
 };
-static const int kL3ShortLimit[3][14] = {
+static const int kL3ShortLimit[9][14] = {
     {0, 1, 2, 2, 3, 4, 5, 7, 9, 11, 14, 18, 23, 32},
     {0, 1, 2, 2, 3, 4, 5, 7, 9, 11, 14, 17, 21, 32},
     {0, 1, 2, 2, 3, 4, 5, 7, 10, 13, 18, 23, 30, 32},
+    {0, 1, 2, 2, 3, 4, 6, 7, 10, 13, 17, 22, 29, 32},
+    {0, 1, 2, 2, 3, 5, 6, 8, 11, 14, 18, 23, 30, 32},
+    {0, 1, 2, 2, 3, 5, 6, 8, 11, 14, 18, 23, 29, 32},
+    {0, 1, 2, 2, 3, 5, 6, 8, 11, 14, 18, 23, 29, 32},
+    {0, 1, 2, 2, 3, 5, 6, 8, 11, 14, 18, 23, 29, 32},
+    {0, 2, 3, 4, 6, 9, 12, 16, 21, 27, 27, 28, 28, 32},
 };
 
 static constexpr double kL3Pi = 3.14159265358979323846;
@@ -2349,19 +2386,20 @@ struct L3Derived {
     double ispow[8207] = {};
     double aa_cs[8] = {}, aa_ca[8] = {};
     double tan11[16] = {}, tan21[16] = {}, tan12[16] = {}, tan22[16] = {};
+    double is_lsf[2][2][32] = {};  ///< LSF intensity ratios [sfc&1][ch][pos]
     double win[4][36] = {};
     double imdct36[36][18] = {};
     double imdct12[12][6] = {};
-    int long_diff[3][22] = {};
-    int short_diff[3][13] = {};
-    MapEnt mixed[3][38] = {};
-    int nmixed[3] = {};
-    MapEnt pure[3][39] = {};
-    int npure[3] = {};
+    int long_diff[9][22] = {};
+    int short_diff[9][13] = {};
+    MapEnt mixed[9][38] = {};
+    int nmixed[9] = {};
+    MapEnt pure[9][39] = {};
+    int npure[9] = {};
     struct LongEnt {
         int mc = 0, cb = 0;
     };
-    LongEnt lng[3][22] = {};
+    LongEnt lng[9][22] = {};
 
     L3Derived() {
         for (int i = 0; i < 8207; ++i)
@@ -2397,6 +2435,15 @@ struct L3Derived {
                 tan22[i] = std::sqrt(2.0) / (1.0 + t);
             }
         }
+        for (int i = 0; i < 32; ++i) {
+            for (int j = 0; j < 2; ++j) {
+                const int e = -(j + 1) * ((i + 1) >> 1);
+                const double f = std::pow(2.0, e / 4.0);
+                const int k = i & 1;
+                is_lsf[j][k][i] = 1.0;
+                is_lsf[j][k ^ 1][i] = f;
+            }
+        }
         for (int i = 0; i < 36; ++i)
             win[0][i] = std::sin(kL3Pi / 36.0 * (i + 0.5));
         for (int i = 0; i < 18; ++i)
@@ -2419,14 +2466,17 @@ struct L3Derived {
             for (int k = 0; k < 6; ++k)
                 imdct12[n][k] = std::cos((kL3Pi / 12.0) *
                                          (n + 0.5 + 3.0) * (2 * k + 1));
-        for (int r = 0; r < 3; ++r) {
+        for (int r = 0; r < 9; ++r) {
             for (int i = 0; i < 22; ++i)
                 long_diff[r][i] = kL3LongIdx[r][i + 1] - kL3LongIdx[r][i];
             for (int i = 0; i < 13; ++i)
                 short_diff[r][i] =
                     (kL3ShortIdx[r][i + 1] - kL3ShortIdx[r][i]) / 3;
             int n = 0, at = 0;
-            for (int cb = 0; cb < 8; ++cb) {
+            // A mixed block's long part spans eight bands at MPEG-1
+            // rates and six at the LSF rates.
+            const int nlong = r < 3 ? 8 : 6;
+            for (int cb = 0; cb < nlong; ++cb) {
                 mixed[r][n++] = {long_diff[r][cb] / 2, at, 3, cb};
                 at += long_diff[r][cb];
             }
@@ -2458,9 +2508,21 @@ const L3Derived& l3_derived() {
 }
 
 /// The sampling-rate index the band tables are keyed by (44100, 48000,
-/// 32000), or -1 for a rate MPEG-1 has no Layer III tables for.
+/// 32000, 22050, 24000, 16000, 11025, 12000, 8000), or -1 for a rate with
+/// no Layer III tables.
 int l3_rate_index(uint32_t hertz) {
-    return hertz == 44100 ? 0 : (hertz == 48000 ? 1 : (hertz == 32000 ? 2 : -1));
+    switch (hertz) {
+        case 44100: return 0;
+        case 48000: return 1;
+        case 32000: return 2;
+        case 22050: return 3;
+        case 24000: return 4;
+        case 16000: return 5;
+        case 11025: return 6;
+        case 12000: return 7;
+        case 8000: return 8;
+    }
+    return -1;
 }
 
 /// One granule's side information and decode bookkeeping.
@@ -2469,6 +2531,7 @@ struct L3GrInfo {
     unsigned bv = 0;        ///< big_values (pairs), clamped to 288
     unsigned gg = 0;        ///< global gain
     unsigned sfc = 0;       ///< scalefac_compress
+    bool lsf = false;       ///< MPEG-2/2.5 frame (one granule, LSF tables)
     unsigned bt = 0;        ///< block type (0 long, 1 start, 2 short, 3 stop)
     bool mixed = false;     ///< mixed_block_flag
     unsigned ts[3] = {};    ///< table_select per region
@@ -2578,10 +2641,102 @@ static const int kL3Slen[2][16] = {
 static const int kL3Pretab[22] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1,
                                   1, 1, 1, 2, 2, 3, 3, 3, 2, 0};
 
+/// The LSF scalefactor counts per (class, block kind, slen group): the
+/// long-block, pure-short and mixed layouts of each compress class.
+static const int kL3LsfNsf[6][3][4] = {
+    {{6, 5, 5, 5}, {9, 9, 9, 9}, {6, 9, 9, 9}},
+    {{6, 5, 7, 3}, {9, 9, 12, 6}, {6, 9, 12, 6}},
+    {{11, 10, 0, 0}, {18, 18, 0, 0}, {15, 18, 0, 0}},
+    {{7, 7, 7, 0}, {12, 12, 12, 0}, {6, 15, 12, 0}},
+    {{6, 6, 6, 3}, {12, 9, 9, 6}, {6, 12, 9, 6}},
+    {{8, 8, 5, 0}, {15, 12, 9, 0}, {6, 18, 9, 0}},
+};
+
+/// Splits an LSF scalefac_compress into the four field widths the
+/// reference's mixed-radix expansion produces.
+void l3_lsf_expand(int* slen, int sf, int n1, int n2, int n3) {
+    auto split = [&sf](int n, int& dst) {
+        if (n == 3) {
+            const int m = (sf * 171) >> 9;
+            dst = sf - 3 * m;
+            sf = m;
+        } else if (n == 4) {
+            dst = sf & 3;
+            sf >>= 2;
+        } else if (n == 5) {
+            const int m = (sf * 205) >> 10;
+            dst = sf - 5 * m;
+            sf = m;
+        } else if (n == 6) {
+            const int m = (sf * 171) >> 10;
+            dst = sf - 6 * m;
+            sf = m;
+        } else {
+            dst = 0;
+        }
+    };
+    split(n3, slen[3]);
+    split(n2, slen[2]);
+    split(n1, slen[1]);
+    slen[0] = sf;
+}
+
 /// Reads one granule's scalefactors into the channel's persistent array
 /// (scfsi >= 0 keeps the named band groups from the granule before).
-void l3_read_scalefactors(MpegBits& br, const L3GrInfo& gr, int* scf,
-                          int scfsi) {
+/// LSF frames carry no scfsi: their 9-bit compress expands to the field
+/// widths, and an all-ones field is marked in bad[] as an illegal
+/// intensity position.
+void l3_read_scalefactors(MpegBits& br, L3GrInfo& gr, int* scf, bool* bad,
+                          int scfsi, bool intensity_right) {
+    if (gr.lsf) {
+        const int tindex = gr.bt == 2 ? (gr.mixed ? 2 : 1) : 0;
+        int slen[4] = {};
+        int tindex2 = 0;
+        int sf = int(gr.sfc);
+        if (intensity_right) {
+            sf >>= 1;
+            if (sf < 180) {
+                l3_lsf_expand(slen, sf, 6, 6, 0);
+                tindex2 = 3;
+            } else if (sf < 244) {
+                l3_lsf_expand(slen, sf - 180, 4, 4, 0);
+                tindex2 = 4;
+            } else {
+                l3_lsf_expand(slen, sf - 244, 3, 0, 0);
+                tindex2 = 5;
+            }
+        } else if (sf < 400) {
+            l3_lsf_expand(slen, sf, 5, 4, 4);
+            tindex2 = 0;
+        } else if (sf < 500) {
+            l3_lsf_expand(slen, sf - 400, 5, 4, 0);
+            tindex2 = 1;
+        } else {
+            l3_lsf_expand(slen, sf - 500, 3, 0, 0);
+            tindex2 = 2;
+            gr.pre = true;
+        }
+        int j = 0;
+        for (int k = 0; k < 4; ++k) {
+            const int n = kL3LsfNsf[tindex2][tindex][k];
+            const int sl = slen[k];
+            for (int i = 0; i < n; ++i, ++j) {
+                if (sl) {
+                    const int v = int(br.read(unsigned(sl)));
+                    scf[j] = v;
+                    bad[j] = v == (1 << sl) - 1;
+                } else {
+                    scf[j] = 0;
+                    bad[j] = false;
+                }
+            }
+        }
+        for (; j < 39; ++j) {
+            scf[j] = 0;
+            bad[j] = false;
+        }
+        return;
+    }
     const int num0 = kL3Slen[0][gr.sfc];
     const int num1 = kL3Slen[1][gr.sfc];
     int idx = 0;
@@ -2804,8 +2959,74 @@ bool l3_dequantize(MpegBits& br, double* xr, const int* scf, L3GrInfo& gr,
 /// right channel's last nonzero band are split by the right channel's
 /// scalefactors read as positions. Called after any mid/side unmixing.
 void l3_i_stereo(double* xr0, double* xr1, const int* scf,
-                 const L3GrInfo& gr, unsigned rate_idx, bool ms) {
+                 const bool* bad, const L3GrInfo& gr, unsigned rate_idx,
+                 bool ms) {
     const L3Derived& d = l3_derived();
+    if (gr.lsf) {
+        // The LSF form walks the bands top-down: a band whose right
+        // samples are nonzero ends intensity for the bands below (per
+        // window for short blocks), while an illegal position merely
+        // skips its own band. Ratios come from the power table keyed by
+        // the compress value's low bit, not the MPEG-1 tangents.
+        const double* tab0 = d.is_lsf[gr.sfc & 1][0];
+        const double* tab1 = d.is_lsf[gr.sfc & 1][1];
+        auto apply_short = [&](int sfb, int lwin, int si) {
+            const int sb = d.short_diff[rate_idx][sfb];
+            const double t0 = tab0[scf[si]], t1 = tab1[scf[si]];
+            int idx = kL3ShortIdx[rate_idx][sfb] + lwin;
+            for (int i = 0; i < sb; ++i) {
+                const double v = xr0[idx];
+                xr0[idx] = v * t0;
+                xr1[idx] = v * t1;
+                idx += 3;
+            }
+        };
+        auto apply_long = [&](int sfb, int si) {
+            const int sb = d.long_diff[rate_idx][sfb];
+            const double t0 = tab0[scf[si]], t1 = tab1[scf[si]];
+            int idx = kL3LongIdx[rate_idx][sfb];
+            for (int i = 0; i < sb; ++i) {
+                const double v = xr0[idx];
+                xr0[idx] = v * t0;
+                xr1[idx] = v * t1;
+                ++idx;
+            }
+        };
+        if (gr.bt == 2) {
+            const int ss = gr.mixed ? 3 : 0;
+            const int le = gr.mixed ? 6 : 0;
+            bool found[3] = {};
+            for (int sfb = 12; sfb >= ss; --sfb) {
+                const int base =
+                    (sfb >= 11) ? (le + 3 * (12 - ss)) : (le + 3 * (sfb - ss));
+                for (int lwin = 0; lwin < 3; ++lwin) {
+                    if (found[lwin]) continue;
+                    if (sfb < gr.maxband[lwin]) {
+                        found[lwin] = true;
+                        continue;
+                    }
+                    const int si = base + lwin;
+                    if (bad[si] || scf[si] >= 32) continue;
+                    apply_short(sfb, lwin, si);
+                }
+            }
+            if (gr.mixed && !found[0] && !found[1] && !found[2]) {
+                for (int sfb = le - 1; sfb >= 0; --sfb) {
+                    if (sfb < gr.maxbandl) break;
+                    if (bad[sfb] || scf[sfb] >= 32) continue;
+                    apply_long(sfb, sfb);
+                }
+            }
+            return;
+        }
+        for (int sfb = 21; sfb >= 0; --sfb) {
+            if (sfb < gr.maxbandl) break;
+            const int si = sfb == 21 ? 20 : sfb;
+            if (bad[si] || scf[si] >= 32) continue;
+            apply_long(sfb, si);
+        }
+        return;
+    }
     const double* tab1 = ms ? d.tan12 : d.tan11;
     const double* tab2 = ms ? d.tan22 : d.tan21;
     constexpr int nlb = 8;
@@ -2938,6 +3159,7 @@ struct L3State {
     double acc[2][32][36] = {};
     long granule = 0;
     int scf[2][39] = {};
+    bool scf_bad[2][39] = {};  ///< LSF all-ones scalefactors, per channel
 };
 
 /// Adds one granule's IMDCT output into the overlap accumulator at its
@@ -3009,8 +3231,9 @@ void l3_hybrid_emit(L3State& st, unsigned ch, double out[32][18]) {
     }
 }
 
-/// Decodes one MPEG-1 Layer III frame: appends its main-data segment to
-/// the reservoir, then Huffman-decodes its two granules (unless this is
+/// Decodes one Layer III frame: appends its main-data segment to the
+/// reservoir, then Huffman-decodes its granules (two at MPEG-1 rates,
+/// one in the LSF extension; unless this is
 /// the stream's Xing/Info header frame, whose granules are silent filler
 /// the reservoir still needs), appending eighteen 32-band blocks per
 /// granule for the shared synthesis.
@@ -3031,19 +3254,28 @@ bool l3_decode_frame(const uint8_t* data, std::size_t offset,
     MpegBits side;
     side.data = payload;
     side.size = payload_len;
-    const unsigned mdb = side.read(9);
-    (void)side.read(stereo == 2 ? 3 : 5);
+    const bool lsf = header.lsf;
+    unsigned mdb = 0;
     int scfsi[2] = {-1, -1};
-    for (unsigned ch = 0; ch < stereo; ++ch) scfsi[ch] = int(side.read(4));
+    if (lsf) {
+        mdb = side.read(8);
+        (void)side.read(stereo);
+    } else {
+        mdb = side.read(9);
+        (void)side.read(stereo == 2 ? 3 : 5);
+        for (unsigned ch = 0; ch < stereo; ++ch) scfsi[ch] = int(side.read(4));
+    }
+    const int ngrn = lsf ? 1 : 2;
     L3GrInfo infos[2][2];
-    for (int grn = 0; grn < 2; ++grn) {
+    for (int grn = 0; grn < ngrn; ++grn) {
         for (unsigned ch = 0; ch < stereo; ++ch) {
             L3GrInfo& g = infos[grn][ch];
             g.p23 = side.read(12);
             const unsigned bv = side.read(9);
             g.bv = bv > 288 ? 288 : bv;
             g.gg = side.read(8);
-            g.sfc = side.read(4);
+            g.lsf = lsf;
+            g.sfc = side.read(lsf ? 9 : 4);
             if (g.p23 == 0) g.sfc = 0;
             if (side.read(1)) {
                 g.bt = side.read(2);
@@ -3051,7 +3283,15 @@ bool l3_decode_frame(const uint8_t* data, std::size_t offset,
                 g.ts[0] = side.read(5);
                 g.ts[1] = side.read(5);
                 for (int k = 0; k < 3; ++k) g.fullgain[k] = side.read(3) << 3;
-                g.r1 = 18;
+                // Region 0 spans eighteen pairs at MPEG-1 rates; at the
+                // LSF rates a short block's region 0 is the same, a
+                // start/stop block's is twenty-seven pairs (fifty-four
+                // at 8000 Hz, thirty-six for its short blocks).
+                if (g.bt == 2) {
+                    g.r1 = rate_idx == 8 ? 36 : 18;
+                } else {
+                    g.r1 = rate_idx < 3 ? 18 : (rate_idx == 8 ? 54 : 27);
+                }
                 g.r2 = 288;
             } else {
                 for (int k = 0; k < 3; ++k) g.ts[k] = side.read(5);
@@ -3064,7 +3304,11 @@ bool l3_decode_frame(const uint8_t* data, std::size_t offset,
                 g.bt = 0;
                 g.mixed = false;
             }
-            g.pre = side.read(1) != 0;
+            if (lsf) {
+                g.pre = false;  // the compress value may still raise it
+            } else {
+                g.pre = side.read(1) != 0;
+            }
             g.sss = side.read(1);
             g.c1 = side.read(1);
         }
@@ -3101,12 +3345,13 @@ bool l3_decode_frame(const uint8_t* data, std::size_t offset,
     br.size = state.reservoir.size();
     br.pos = (cum_before - mdb) * 8;
     double xrs[2][576];
-    for (int grn = 0; grn < 2; ++grn) {
+    for (int grn = 0; grn < ngrn; ++grn) {
         for (unsigned ch = 0; ch < stereo; ++ch) {
             L3GrInfo& g = infos[grn][ch];
             const std::size_t gstart = br.pos;
-            l3_read_scalefactors(br, g, state.scf[ch],
-                                 grn == 1 ? scfsi[ch] : -1);
+            l3_read_scalefactors(br, g, state.scf[ch], state.scf_bad[ch],
+                                 grn == 1 ? scfsi[ch] : -1,
+                                 isst && ch == 1);
             if (!l3_dequantize(br, xrs[ch], state.scf[ch], g,
                                unsigned(rate_idx), ms ? -2 : 0,
                                gstart + g.p23)) {
@@ -3133,9 +3378,10 @@ bool l3_decode_frame(const uint8_t* data, std::size_t offset,
             }
             if (isst) {
                 for (int i = 0; i < 39; ++i)
-                    g1.nois[i] = state.scf[1][i] == 7;
-                l3_i_stereo(xrs[0], xrs[1], state.scf[1], g1,
-                            unsigned(rate_idx), ms);
+                    g1.nois[i] = lsf ? state.scf_bad[1][i]
+                                     : state.scf[1][i] == 7;
+                l3_i_stereo(xrs[0], xrs[1], state.scf[1], state.scf_bad[1],
+                            g1, unsigned(rate_idx), ms);
             }
             if (ms || isst) {
                 const int mx = std::max(g0.maxb, g1.maxb);
@@ -3178,7 +3424,9 @@ L3Gapless l3_read_gapless(const uint8_t* data, std::size_t size,
                           std::size_t offset, std::size_t frame_size,
                           const MpegFrameHeader& header) {
     L3Gapless out;
-    const std::size_t side_bytes = header.stereo == 2 ? 32 : 17;
+    const std::size_t side_bytes =
+        header.lsf ? (header.stereo == 2 ? 17 : 9)
+                   : (header.stereo == 2 ? 32 : 17);
     const std::size_t base = offset + 4 + (header.crc ? 2 : 0) + side_bytes;
     const std::size_t frame_end = offset + frame_size;
     if (base + 8 > frame_end || base + 8 > size) return out;
@@ -3234,17 +3482,6 @@ bool decode_mpeg_audio_layers_1_2(const uint8_t* data, std::size_t size,
         out.num_channels = uint16_t(header.stereo);
         bool ok = true;
         if (header.layer == 3) {
-            if (header.lsf) {
-                // The extension's Layer III (one granule per frame, its
-                // own scalefactor scheme) stays refused on its own piece.
-                out.status = MpegAudioPcm::Status::Unsupported;
-                out.layer = 3;
-                error = "the stream's codec is MPEG audio layer III in the "
-                        "low-sampling-frequency extension (MPEG-2/2.5), whose "
-                        "decoder is its own piece; MPEG-1 layer III and layers "
-                        "I and II decode";
-                return false;
-            }
             if (saw_layer12) {
                 out.status = MpegAudioPcm::Status::Malformed;
                 error = "a Layer III frame follows frames of another layer";

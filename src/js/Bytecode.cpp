@@ -241,6 +241,35 @@ size_t Chunk::disassemble_instruction(std::ostream& os, size_t offset) const {
             os << " flags=" << (int)flags << " const=" << (int)idx << "\n";
             return offset + 3;
         }
+        case OpCode::OpRegExp: {
+            uint8_t pat_idx = code[offset + 1];
+            uint8_t flags_idx = code[offset + 2];
+            os << " /" << terminal_safe(js_output_text(constants[pat_idx].to_string()))
+               << "/" << terminal_safe(js_output_text(constants[flags_idx].to_string()))
+               << " (pat=" << (int)pat_idx << ", flags=" << (int)flags_idx << ")\n";
+            return offset + 3;
+        }
+        case OpCode::OpImportCall: {
+            uint8_t has_options = code[offset + 1];
+            os << " has_options=" << (int)has_options << "\n";
+            return offset + 2;
+        }
+        case OpCode::OpSetPropertyWith: {
+            uint8_t name_idx = code[offset + 1];
+            os << " '" << terminal_safe(js_output_text(constants[name_idx].to_string()))
+               << "' (idx=" << (int)name_idx << ")\n";
+            return offset + 2;
+        }
+        case OpCode::OpResolveWithRead:
+        case OpCode::OpResolveWithCall:
+        case OpCode::OpResolveWithRef:
+        case OpCode::OpDeleteWith: {
+            uint8_t name_idx = code[offset + 1];
+            uint8_t count = code[offset + 2];
+            os << " '" << terminal_safe(js_output_text(constants[name_idx].to_string()))
+               << "' count=" << (int)count << "\n";
+            return offset + 3 + 2 * count;
+        }
         default:
             os << "\n";
             return offset + 1;

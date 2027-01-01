@@ -21,6 +21,10 @@ public:
 
     std::shared_ptr<Element> host() const { return m_host.lock(); }
     ShadowRootMode mode() const { return m_mode; }
+    /// DOM's creation-time gate for ElementInternals access. Closed/open
+    /// mode does not imply eligibility, nor does a later custom upgrade.
+    bool available_to_element_internals() const { return m_available_to_element_internals; }
+    void set_available_to_element_internals(bool available) { m_available_to_element_internals = available; }
     std::string mode_str() const { return m_mode == ShadowRootMode::Open ? "open" : "closed"; }
 
     std::string inner_html() const;
@@ -56,6 +60,7 @@ protected:
 private:
     std::weak_ptr<Element> m_host;
     ShadowRootMode m_mode{ShadowRootMode::Open};
+    bool m_available_to_element_internals{false};
     std::vector<std::string> m_stylesheets;
     std::vector<StyleSheet> m_parsed_stylesheets;
 };

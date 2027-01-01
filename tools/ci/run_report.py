@@ -45,6 +45,10 @@ import json
 import subprocess
 import sys
 from datetime import datetime, timezone
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import ghjson  # the one GitHub transport and reader: tools/ci/ghjson.py
 
 REPO = "repos/{owner}/{repo}"      # `gh api` fills the two in from the clone
 LONG_STEP = 20                     # seconds: a step shorter than this is not where the time went
@@ -214,14 +218,20 @@ def at_once(runs: list[tuple[dict, list[dict]]]) -> list[str]:
 
 def gh_json(path: str, missing=None):
     """What `gh api PATH` answers. When it fails the script ends with 2,
-    unless `missing` is given: then that is the answer, and one line says so."""
-    result = subprocess.run(["gh", "api", path], capture_output=True, text=True)
+    unless `missing` is given: then that is the answer, and one line says so.
+
+    Run through tools/ci/ghjson like every other caller, which changes two things. The parse is the
+    shared one, so a check-run or job list carrying the shape that made GitHub answer unparseable is
+    repaired here as it is everywhere else — this file was the last tool still calling `json.loads`
+    on a GitHub response, which meant the repair #1670 landed had simply not reached it. And there is
+    now a timeout where there was none, so a hung request cannot park a report indefinitely."""
+    result = ghjson.exec_gh("api", path)
     if result.returncode != 0:
         print(f"gh api {path}\n{result.stderr.strip()}", file=sys.stderr)
         if missing is not None:
             return missing
         sys.exit(2)
-    return json.loads(result.stdout)
+    return ghjson.loads(result.stdout)
 
 
 def of_run(check_runs: list[dict], identity: int) -> list[dict]:

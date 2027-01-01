@@ -57,14 +57,20 @@ TEST(async_and_generator_functions_are_not_ordinary_functions) {
     // The tag is neither writable nor enumerable but is configurable, which is
     // Node's descriptor exactly: {value, writable: false, enumerable: false,
     // configurable: true}.
+    // Phase 1776: asked through the symbol, not the string that used to spell
+    // its key — `'@@toStringTag'` is a script's own string now, and Node
+    // answers `undefined` for it (as this engine does since that phase).
     assert(js.eval(
                "var d = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(async function () {}),"
-               " '@@toStringTag');"
+               " Symbol.toStringTag);"
                "String(d.writable) + '/' + String(d.enumerable) + '/' + String(d.configurable)")
                .to_string() == "false/false/true");
     assert(js.eval("Object.getOwnPropertyDescriptor(Object.getPrototypeOf(function* () {}),"
-                   " '@@toStringTag').value")
+                   " Symbol.toStringTag).value")
                .to_string() == "GeneratorFunction");
+    assert(js.eval("String(Object.getOwnPropertyDescriptor(Object.getPrototypeOf(async function () {}),"
+                   " '@@toStringTag'))")
+               .to_string() == "undefined");
 
     // Each prototype has a `constructor` back to a function of its kind's name,
     // and neither constructor is a global (Node: `typeof AsyncFunction` is

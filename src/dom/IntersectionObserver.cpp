@@ -286,7 +286,7 @@ JsValue make_intersection_observer_constructor() {
     // `current_captured()` the way `js_bind_this` does.
     JsValue proto = JsValue::make_object();
     if (proto.object_val) {
-        auto& tag = proto.object_val->properties.entry("@@toStringTag");
+        auto& tag = proto.object_val->properties.entry("@@\x01toStringTag");
         tag.second = JsValue::make_string("IntersectionObserver");
         tag.flags = PropertyMap::Configurable;
     }

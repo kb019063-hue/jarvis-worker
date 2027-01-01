@@ -2304,7 +2304,7 @@ bool data_to_string_tag(const JsValue& value, std::string& out) {
     const JsObject* o = value.object_val.get();
     int guard = 0;
     for (const JsObject* p = o; p != nullptr && guard < 1000; p = p->prototype, ++guard) {
-        const auto it = p->properties.find("@@toStringTag");
+        const auto it = p->properties.find("@@\x01toStringTag");
         if (it == p->properties.end()) continue;
         if (it->flags & PropertyMap::Accessor) continue;
         if (it->second.type == JsType::String) {

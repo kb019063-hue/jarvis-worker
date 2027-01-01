@@ -669,6 +669,7 @@ was when the last watch ended.
 | ~~**Eleven rows of "Open tasks" are done, and the table still says open**~~ **Done in #1590** ([task](docs/tasks/1574-eleven-rows-of-open-tasks-are-done.md)) | | | |
 | | | | |
 | ~~**Four rows of "Open tasks" are done: a dispatch, a form, a refusal and an inline background**~~ **Done in #1743** ([task](docs/tasks/1743-four-rows-of-open-tasks-are-done-dispatch-forms-refusals-inline.md)) | | | |
+| ~~**Five rows of "Open tasks" are done: backgrounds, text properties, a rectangle, generated boxes, canvas ops**~~ **Done in #1783** ([task](docs/tasks/1783-five-rows-of-open-tasks-are-done-backgrounds-properties-rectangle-pseudo-canvas.md)) | | | |
 | ~~**`ARCHITECTURE.md`'s Known gaps contradicts the tree in four clauses**~~ **Done in #1479** ([task](docs/tasks/1443-the-frozen-known-gaps-list-contradicts-the-tree.md)) | | | |
 | | | | |
 | **Two of three defects left; one was taken in Phase 1572** ([task](docs/tasks/1492-what-the-newer-tests-reveal.md)) | | | |
@@ -681,19 +682,13 @@ was when the last watch ended.
 | | | | |
 | ~~**An empty item with no width is stretched under `justify-items: center`**~~ **Done in Phases 1713 and 1755** ([phase](docs/phases/1713-a-grid-item-under-a-non-stretch-alignment-is-as-wide-as-its-content.md), [finding](docs/findings/1713-the-grid-sized-an-auto-item-to-its-track.md), [phase](docs/phases/1755-a-grid-item-under-a-non-stretch-alignment-is-as-tall-as-its-content.md), [finding](docs/findings/1755-align-self-baseline-was-stretched-to-the-row.md)) ([task](docs/tasks/1661-justify-items-centres-an-empty-auto-item.md)) | | | |
 | | | | |
-| ~~**A rule may not be inserted in front of an `@import`**~~ **Done in Phase 1541** — a style rule, a media rule, a `@supports`, a `@keyframes`, a `@font-face` or a `@container` asked for where an `@import` would end up behind it throws `HierarchyRequestError`; a `@layer` statement and another `@import` may still come first ([phase](docs/phases/1541-a-rule-may-not-be-inserted-in-front-of-an-import.md), [finding](docs/findings/1541-the-import-side-of-the-ordering-was-unchecked.md)) ([task](docs/tasks/1541-a-rule-may-not-be-inserted-in-front-of-an-import.md)) | | | |
-| | | | |
 | **Reftest pairs from web-platform-tests are graded by pixel agreement since Phase 714** ([task](docs/tasks/714-the-vendored-reftest-pairs-are-triaged-by-hand.md)) | | | |
 | | | | |
 | **The WPT listing is measured at one wall clock and read at two** ([task](docs/tasks/1493-the-wpt-listing-is-measured-at-one-wall-clock-and-read-at-two.md)) | | | |
 | | | | |
 | **The sanitizer lane's floor quotes a corpus that no longer exists** ([task](docs/tasks/1671-the-sanitizer-lane-s-floor-quotes-a-corpus-that-no-longer-exists.md)) | | | |
 | | | | |
-| ~~**The `dom/abort` family lists two defects now that it is vendored**~~ **Done in Phases 1688 and 1681** ([phase 1688](docs/phases/1688-a-detached-frames-timeout-does-not-abort.md), [phase 1681](docs/phases/1681-a-composite-signal-is-linked-to-the-signals-that-abort-on-their-own.md)) ([task](docs/tasks/1616-what-the-dom-abort-family-reveals.md)) | | | |
-| | | | |
 | **The `hr-time` family lists three gaps now that it is vendored** ([task](docs/tasks/1715-what-the-hr-time-family-reveals.md)) | | | |
-| | | | |
-| ~~**The reftest copy (tests/wpt-reftests) has no date, so no run says how old it is**~~ **Done in #1563** ([pull request](https://github.com/kb019063-hue/jarvis-worker/pull/1563), no phase: a check in the runner and a document) ([task](docs/tasks/1563-the-reftest-copy-has-no-date.md)) | | | |
 | | | | |
 | **An absolutely positioned box among text: an inline one is never painted, a block one breaks its line** ([task](docs/tasks/873-an-absolutely-positioned-box-among-text.md)) | | | |
 | | | | |
@@ -716,6 +711,12 @@ was when the last watch ended.
 | | | | |
 | [Accessibility beyond Element’s ARIA string reflection](docs/tasks/1421-accessibility-beyond-aria-strings.md) | `src/js/DomElementBindings.cpp`, `src/js/DomHtmlBindings.cpp`, `include/litebird/dom/Element.hpp` | Phase 1421 | L |
 | | | | |
+| **Worker startup fails after the full suite but passes alone** ([task](docs/tasks/1638-worker-startup-fails-after-the-full-suite.md)) | | | |
+| | | | |
+| **The approved own-sanitizer-suite build exhausts sandbox headroom** ([task](docs/tasks/1638-own-sanitizer-suite-build-exhausts-sandbox-headroom.md)) | | | |
+| | | | |
+| **Container-rule timing exceeds its budget late in whole-unit CI** ([task](docs/tasks/1638-container-rule-timing-exceeds-budget-late-in-unit-ci.md)) | | | |
+| | | | |
 | **`font-variant`'s other components are dropped** ([task](docs/tasks/1349-small-caps-a-font-does-not-have.md)) | | [phase 1349](docs/phases/1349-font-variant-caps-asks-the-font-for-its-caps.md), [phase 1395](docs/phases/1395-small-caps-a-font-does-not-have-are-synthesized.md), [phase 1487](docs/phases/1487-font-feature-settings-asks-the-font-for-its-caps.md) (the raw tags), [phase 1506](docs/phases/1506-canvas-synthesised-caps-paint-at-the-size-they-measure.md) | found by 1349 |
 | | | | |
 | **The objects a tree hands out, by three implementations** ([task](docs/tasks/913-the-objects-a-tree-hands-out.md)) | | | |
@@ -723,6 +724,8 @@ was when the last watch ended.
 | **Duplicate declarations keep their first collection index** ([task](docs/tasks/1256-duplicate-declarations-keep-their-first-index.md)) | | | |
 | | | | |
 | ~~**A dispatch, its three phases and its listeners, by three implementations**~~ **Done in Phase 925** ([phase](docs/phases/925-a-dispatch-its-phases-and-its-listeners.md)) ([task](docs/tasks/925-a-dispatch-its-phases-and-its-listeners.md)) | | | |
+| | | | |
+| **An offset within a closed tree is measured from the viewport** ([phase](docs/phases/1766-a-related-target-crosses-a-shadow-boundary-raw.md), [finding](docs/findings/1766-the-related-target-was-never-retargeted.md)) ([task](docs/tasks/1766-an-offset-within-a-closed-tree-is-measured-from-the-viewport.md)) | | | |
 | | | | |
 | ~~**A form's state, its validity and its data, by three implementations**~~ **Done in Phases 945, 992, 1020, 1336, 1436 and 1478** ([phase](docs/phases/945-a-forms-state-its-validity-and-its-data.md), [phase](docs/phases/992-the-value-sanitisers-are-asked.md), [phase](docs/phases/1020-a-datalist-has-its-options-and-an-inputs-list-is-its-datalist.md), [phase](docs/phases/1336-a-forms-file-input-formdata-and-validation-are-asked.md), [phase](docs/phases/1436-validationmessage-answers-the-sentence-chromium-writes.md), [phase](docs/phases/1478-form-validity-flags-are-judged-in-decimal.md)) ([task](docs/tasks/945-a-forms-state-its-validity-and-its-data.md)) | | | |
 | | | | |
@@ -779,16 +782,14 @@ was when the last watch ended.
 | | | | |
 | **What a function is, in small** ([task](docs/tasks/what-a-function-is-in-small.md)) | | | |
 | | | | |
-| ~~**Date's GMT and UTC names denote the same function since Phase 566**~~ **Done in Phase 566** ([phase](docs/phases/566-date-gmt-alias.md)) ([task](docs/tasks/dates-gmt-and-utc-names-denote-the-same-function-since.md)) | | | |
-| | | | |
 | | | | |
 | **A local Date wall clock the zone skips or repeats takes the offset from before the transition since Phase 615** ([task](docs/tasks/a-local-date-wall-clock-the-zone-skips-or-repeats-takes-the.md)) | | | |
 | | | | |
 | ~~**A `JSON.parse` reviver is told the text it read, since Phase 405**~~ **Done in Phase 405** ([phase](docs/phases/405-the-reviver-was-never-told-what-it-read.md)) ([task](docs/tasks/a-json-parse-reviver-is-told-the-text-it-read-since-phase-2.md)) | | | |
 | | | | |
-| **The other well-known symbols are still keyed by their names** ([task](docs/tasks/1726-the-other-well-known-symbol-keys-still-spell-their-names.md)) | | | |
+| ~~**The other well-known symbols are still keyed by their names**~~ **Done in Phase 1776** ([phase](docs/phases/1776-the-other-well-known-symbols-keep-keys-of-their-own.md), [finding](docs/findings/1776-thirteen-keys-that-were-still-strings.md)) ([task](docs/tasks/1726-the-other-well-known-symbol-keys-still-spell-their-names.md)) | | | |
 | | | | |
-| **Three text properties keep whatever value they are handed: `text-decoration-style`, `text-underline-position` and `text-overflow` had no grammar** ([task](docs/tasks/three-text-properties-keep-whatever-value-they-are-handed.md)) | | | |
+| ~~**Three text properties keep whatever value they are handed: `text-decoration-style`, `text-underline-position` and `text-overflow` had no grammar**~~ **Done in Phase 1423** ([phase](docs/phases/1423-three-text-properties-keep-what-they-are-given.md)) ([task](docs/tasks/three-text-properties-keep-whatever-value-they-are-handed.md)) | | | |
 | | | | |
 | **All three `text-decoration` lines are painted since Phase 217** ([task](docs/tasks/all-three-text-decoration-lines-are-painted-since-phase-217.md)) | | | |
 | | | | |
@@ -802,15 +803,19 @@ was when the last watch ended.
 | | | | |
 | **A built-in constructor refuses a call since Phase 396** ([task](docs/tasks/a-built-in-constructor-refuses-a-call-since-phase-396.md)) | | | |
 | | | | |
+| **`Atomics` is not a name a script knows** ([task](docs/tasks/1376-atomics-does-not-exist.md)) | | | |
+| | | | |
+| **`structuredClone` of a `SharedArrayBuffer` gives back an `ArrayBuffer`** ([task](docs/tasks/1376-a-cloned-shared-buffer-comes-back-ordinary.md)) | | | |
+| | | | |
 | **A canvas has an origin-clean flag since Phase 237, and `drawImage` is what can taint it; since Phase 720 the `<img>` source fetches on demand (a draw before layout paints) and the four unusable sources — no `src`, a failed fetch, undecodable bytes, a closed `ImageBitmap` — return without drawing instead of throwing, while a wrong-kind argument keeps its `TypeError`; `OffscreenCanvas` transfer is still open.** ([task](docs/tasks/a-canvas-has-an-origin-clean-flag-since-phase-237-and.md)) | | | |
 | | | | |
 | **A sheet's rule list has no `@import`, `@namespace` or `@layer` statement, `insertRule` refuses the ones a browser takes, and with no index it appends** ([task](docs/tasks/947-a-sheets-rule-list-has-no-import-namespace-or-layer-statement.md)) | | | |
 | | | | |
-| **A generated box is always an inline run: `display: block`, a height, a vertical margin and `clear` do nothing on `::before` and `::after`, and a clearfix does not contain its floats — laid out as its rule says since Phase 1305, its floated box measured from its text since Phase 1575** ([task](docs/tasks/972-a-generated-box-is-always-an-inline-run.md)) | | | |
+| ~~**A generated box is always an inline run: `display: block`, a height, a vertical margin and `clear` do nothing on `::before` and `::after`, and a clearfix does not contain its floats — laid out as its rule says since Phase 1305, its floated box measured from its text since Phase 1575**~~ **Done in Phases 1263, 1305 and 1575** ([phase](docs/phases/1263-a-line-boxs-baseline-is-a-whole-pixel.md), [phase](docs/phases/1305-a-generated-box-is-laid-out-as-what-its-rule-says.md), [phase](docs/phases/1575-a-generated-box-is-measured-in-the-face-it-is-laid-out-in.md)) ([task](docs/tasks/972-a-generated-box-is-always-an-inline-run.md)) | | | |
 | | | | |
 | **The computed `content` of an element is its text as written: a list of strings is not one string, `attr()` is not the attribute's text, `none` is not `normal`; and a `content` that is none is kept** ([task](docs/tasks/972-the-computed-content-of-an-element-is-its-text-as-written.md)) | | | |
 | | | | |
-| **An inline element that is a flex item has no rectangle: `getBoundingClientRect` is empty, `offsetWidth` is 0 and the computed `display` is `inline`, for a `span` or an `a` in a flex container** ([task](docs/tasks/980-an-inline-element-that-is-a-flex-item-has-no-rectangle.md)) | | | |
+| ~~**An inline element that is a flex item has no rectangle: `getBoundingClientRect` is empty, `offsetWidth` is 0 and the computed `display` is `inline`, for a `span` or an `a` in a flex container**~~ **Done in Phase 1276** ([phase](docs/phases/1276-an-inline-element-that-is-a-flex-item-has-a-rectangle.md)) ([task](docs/tasks/980-an-inline-element-that-is-a-flex-item-has-no-rectangle.md)) | | | |
 | | | | |
 | **The tree a rule comes from, after Phase 909: `:host-context()` is painted over the document's rule, an inline `!important` over the tree's, a host inside a shadow tree is not styled by its own tree, a `::slotted()` rule paints nothing, and `:host(.c) span` loses to `span`** ([task](docs/tasks/999-the-tree-a-rule-comes-from-what-phase-909-left.md)) | | | |
 | | | | |
@@ -824,7 +829,7 @@ was when the last watch ended.
 | | | | |
 | **HTML canvas restore rewrites translucent colours and author-defined shadows** ([task](docs/tasks/1043-html-restore-rewrites-colours-and-own-shadows.md)) | | | |
 | | | | |
-| **A canvas operation that reads the destination stops at the shape: `copy` leaves what the shape misses, and `source-in`, `source-out`, `destination-in`, `destination-atop` do the same** ([task](docs/tasks/a-canvas-operation-that-reads-the-destination-stops-at-the.md)) | | | |
+| ~~**A canvas operation that reads the destination stops at the shape: `copy` leaves what the shape misses, and `source-in`, `source-out`, `destination-in`, `destination-atop` do the same**~~ **Done in Phases 1380, 1550, 1583, 1629 and 1654** ([phase](docs/phases/1380-a-destination-reading-operation-covers-the-clip.md), [phase](docs/phases/1550-shadow-composites-cover-the-clip.md), [phase](docs/phases/1583-opacity-filtered-shadows-cover-the-clip.md), [phase](docs/phases/1629-color-filtered-shadows-cover-the-clip.md), [phase](docs/phases/1654-chained-color-filtered-shadows-cover-the-clip.md)) ([task](docs/tasks/a-canvas-operation-that-reads-the-destination-stops-at-the.md)) | | | |
 | | | | |
 | **Offscreen restore leaves stale colour, width and composite mirrors** — an invalid drawing-state assignment is ignored since Phase 1246 ([phase](docs/phases/1246-an-invalid-canvas-assignment-is-ignored.md), [finding](docs/findings/1246-an-invalid-assignment-corrupted-the-drawing-state.md)), so the state a `save()` copies is one the browser could have had; the width-conversion, `currentColor` and prototype pieces stay open ([task](docs/tasks/1043-offscreen-colour-mirrors-remain-stale.md)) | | | |
 | | | | |
@@ -836,13 +841,11 @@ was when the last watch ended.
 | | | | |
 | ~~**A 1D transform block is refused by the AV1 decoder**~~ **Done in Phase 1736** ([phase](docs/phases/1736-the-av1-decoder-refused-1d-transform-blocks.md), [finding](docs/findings/1736-a-1d-transform-block-was-refused-whole.md)) ([task](docs/tasks/1736-a-1d-transform-block-is-refused.md)) | `src/render/Av1IntraDecoder.cpp`, `src/render/Av1EntropyDecoder.cpp` | [phase 1736](docs/phases/1736-the-av1-decoder-refused-1d-transform-blocks.md) | Thirteen stills elementwise identical to dav1d with loop filters off on every plane; the 2896 double-scale, the transposed context offsets, the missing superblock loop and the CDF rate were each worth a refusal or a fork before the 1D scan itself |
 | | | | |
-| ~~**Canvas `filter` exists since Phase 406**~~ **Done in Phase 406** ([phase](docs/phases/406-canvas-filter.md)) ([task](docs/tasks/canvas-filter-exists-since-phase-406.md)) | | | |
-| | | | |
 | **Canvas text styles exist since Phase 417; since Phase 717 an `ex` is the font's measured x-height in both length parsers and `textRendering`'s `optimizeSpeed` unkerns when `fontKerning` is `auto`; since Phase 1483 `letterSpacing` spaces every character (the last one's gap in the advance, not the ink) and a non-zero one turns the optional ligatures off, 70 of 70 fresh-canvas Chromium readings within 0.02px; since Phase 1529 `optimizeSpeed` drops the optional ligatures (`AB` 32 -> 44 on the `977-space` fixture) and keeps `calt`; `fontVariantCaps` asks the face for its features since Phase 1392.** ([task](docs/tasks/canvas-text-styles-exist-since-phase-417.md)) | | | |
 | | | | |
 | ~~**Canvas shadows exist since Phase 391; since Phase 677 the capture keeps off-canvas pixels and the blur buffer is the capture's bounding box plus the blur's reach; since Phase 693 the filter reads the same off-canvas sources over a plane covering canvas and every source band.**~~ **Done in Phases 391, 557, 677 and 700** ([phase](docs/phases/391-canvas-shadows.md), [phase](docs/phases/557-canvas-shadow-blur-gaussian.md), [phase](docs/phases/677-canvas-shadow-off-canvas-sources-and-bounding-box-blur.md), [phase](docs/phases/700-canvas-filter-reads-offcanvas-sources.md)) ([task](docs/tasks/canvas-shadows-exist-since-phase-391.md)) | | | |
 | | | | |
-| **Audio/Video (`HTMLMediaElement`, MSE, Web Audio), WebCodecs, WebGL — 229; MP4/Ogg 1464, WebM 1505, MP3 1537, TS 1566, PS 1591, graded 1624/1699, layers I/II 1567/1704, layer III 1728, wiring 1711** ([task](docs/tasks/audio-video-htmlmediaelement-mediasource-web-audio.md)) | `src/render/Mp4Container.cpp`, `src/render/OggContainer.cpp`, `src/render/WebmContainer.cpp`, `src/render/Mp3Container.cpp`, `src/render/MpegTsContainer.cpp`, `src/render/MpegPsContainer.cpp`, `src/render/MediaAudioCodecs.cpp`, `src/js/DomHtmlBindings.cpp` | [phase 1464](docs/phases/1464-media-container-demux.md) | PCM matches ffmpeg; MPEG audio in s16 step; TS/PS graded three ways; refused by name; element loads |
+| **Audio/Video (`HTMLMediaElement`, MSE, Web Audio), WebCodecs, WebGL — 229; MP4/Ogg 1464, WebM 1505, MP3 1537, TS 1566, PS 1591, graded 1624/1699, layers I/II 1567/1704, layer III 1728/1767, wiring 1711** ([task](docs/tasks/audio-video-htmlmediaelement-mediasource-web-audio.md)) | `src/render/Mp4Container.cpp`, `src/render/OggContainer.cpp`, `src/render/WebmContainer.cpp`, `src/render/Mp3Container.cpp`, `src/render/MpegTsContainer.cpp`, `src/render/MpegPsContainer.cpp`, `src/render/MediaAudioCodecs.cpp`, `src/js/DomHtmlBindings.cpp` | [phase 1464](docs/phases/1464-media-container-demux.md) | PCM matches ffmpeg; MPEG audio in s16 step; TS/PS 3-way graded; refused by name; element loads |
 | | | | |
 | **WebRTC does not exist** ([task](docs/tasks/1368-webrtc-does-not-exist.md)) | | | |
 | | | | |
@@ -886,10 +889,6 @@ was when the last watch ended.
 | | | | |
 | **Atomic inline placement across wrapped bidi lines still differs from Chromium** ([task](docs/tasks/1446-atomic-inline-placement-across-wrapped-bidi-lines.md)) | | | |
 | | | | |
-| ~~**An inline box's background colour is painted over its line box, and a gradient on it is not painted**~~ **Done in Phases 1106, 1153 and 1497** ([phase](docs/phases/1106-a-generated-box-paints-its-background-picture.md), [phase](docs/phases/1153-an-inline-boxs-background-is-its-content-area-and-its-gradient-paints.md), [phase](docs/phases/1497-wrapped-inline-gradient-strip-height.md)) ([task](docs/tasks/1106-an-inline-boxs-background-colour-is-painted-over-its-line-box.md)) | | | |
-| | | | |
-| ~~**A table cell's 1px padding is answered by `getComputedStyle` and not laid out**~~ **Done in Phase 1112** ([phase](docs/phases/1112-table-cell-padding.md), [finding](docs/findings/1112-table-cell-padding.md)) ([task](docs/tasks/990-a-table-cells-1px-padding-is-answered-and-not-laid-out.md)) | | | |
-| | | | |
 | **`matchMedia` and a sheet's `media` attribute honour `not` and `only` since Phase 949, an unknown media type matches nothing (`not bogus` matches) and an unknown or malformed feature cannot match — the landing session's keep-true tables kept, a query that ends inside a parenthesis closed where the text ends, and the window the evaluator asks is the page's own viewport.** ([task](docs/tasks/868-matchmedia-and-a-sheets-media-drop-not.md)) | | | |
 | | | | |
 | **Adjacent Latin composition asks the font (Phase 234, finding 238).** ([task](docs/tasks/adjacent-latin-composition-asks-the-font-phase-234-finding.md)) | | | |
@@ -918,7 +917,7 @@ was when the last watch ended.
 | | | | |
 | **A flex container paints its items in document order: `order` moves their place, not their paint** ([task](docs/tasks/1696-a-flex-container-paints-its-items-in-order.md)) | | | |
 | | | | |
-| **A layered `background`'s computed position is out of order, and a one-layer `background` drops a later longhand's list** ([task](docs/tasks/1155-a-layered-backgrounds-computed-position-is-out-of-order.md)) | | | |
+| ~~**A layered `background`'s computed position is out of order, and a one-layer `background` drops a later longhand's list**~~ **Done in Phase 1556** ([phase](docs/phases/1556-a-background-position-keeps-its-four-values.md)) ([task](docs/tasks/1155-a-layered-backgrounds-computed-position-is-out-of-order.md)) | | | |
 | | | | |
 | **A `calc()` in an `<integer>` slot is refused where the browser keeps it: `z-index: calc(1 + 2)`, `order: calc(2 + 3)` and `column-count: calc(1 + 1)` are no declaration here, and their computed value is the integer the calculation makes, rounded half up and clamped to the property's range** ([task](docs/tasks/1237-a-calc-that-makes-an-integer.md)) | | | |
 | | | | |

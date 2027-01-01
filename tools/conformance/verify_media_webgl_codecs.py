@@ -1286,6 +1286,11 @@ def pyav_decode_pcm(media_path: str) -> "dict | None":
         interleaved = np.concatenate([a.T.reshape(-1) for a in arrays])
     else:
         interleaved = np.concatenate([f.to_ndarray().reshape(-1) for f in frames])
+    if interleaved.dtype != np.int16:
+        # The float decoder's frames are scaled to s16 the way the
+        # verifier scales the engine's float decode.
+        interleaved = np.clip(np.rint(interleaved.astype(np.float64) * 32768),
+                              -32768, 32767).astype(np.int16)
     return {"samples": int(len(interleaved)),
             "md5": hashlib.md5(interleaved.astype(np.int16).tobytes()).hexdigest(),
             "bytes": interleaved.astype(np.int16).tobytes()}

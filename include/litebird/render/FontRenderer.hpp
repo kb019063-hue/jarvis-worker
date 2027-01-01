@@ -178,6 +178,14 @@ public:
     /// a ligature produced is not in the `cmap` and has no codepoint at all.
     GlyphBitmap rasterize_glyph_index(uint16_t glyph, int pixel_size) const;
 
+    /// Fractional-size rasterization (Phase 1774): the size and the subpixel
+    /// pen offset in 26.6 units, the way Skia's FreeType scaler receives them
+    /// (FT_Set_Char_Size height, FT_Vector translation). The glyf path
+    /// rasterizes exactly there; CFF faces keep the edge rasterizer at the
+    /// rounded size and ignore the offset.
+    GlyphBitmap rasterize_glyph26(uint32_t codepoint, int64_t pixel_size26, int phase_x26) const;
+    GlyphBitmap rasterize_glyph_index26(uint16_t glyph, int64_t pixel_size26, int phase_x26) const;
+
     /// True when this face has a glyph for `codepoint` that is not `.notdef`.
     ///
     /// Per-glyph fallback turns on this question. Before it existed the one
@@ -245,6 +253,23 @@ private:
         float tx_units, float ty_units,
         int depth,
         std::vector<Edge>& edges_out
+    ) const;
+
+    // 26.6 device-space outline points for the FreeType-exact rasterizer
+    // (Phase 1773). Real points only: implied midpoints are computed while
+    // walking, as FT_Outline_Decompose does.
+    struct GlyphPt26 {
+        int64_t x{0};
+        int64_t y{0};
+        bool on_curve{false};
+    };
+    using GlyphContour26 = std::vector<GlyphPt26>;
+    bool append_glyph_contours26(
+        uint16_t glyph_id,
+        int64_t scale16,
+        int depth,
+        std::vector<GlyphContour26>& contours_out,
+        std::vector<GlyphPt26>& flat_points_out
     ) const;
 
     std::vector<uint8_t> m_data;
@@ -362,6 +387,7 @@ private:
 
 
     std::vector<uint16_t> m_advance_widths;
+    std::vector<int16_t> m_left_side_bearings;
     uint16_t m_ascii_glyphs[128]{};
 
     /// One ligature a lookup can make: the glyph it produces, and the glyphs
@@ -1231,8 +1257,19 @@ public:
     /// The bitmap for one shaped glyph. The cache key carries the glyph id and
     /// the face it came from rather than a codepoint, because a ligature has
     /// no codepoint and the face that has it need not be the family's own.
+    const GlyphBitmap& get_glyph_shaped(const ShapedGlyph& glyph, int64_t pixel_size26, int phase_x26,
+                                        int font_weight, float oblique_skew = kSyntheticObliqueSkew);
+    /// Integer-size form (Phase 1774): the size in whole pixels, phase 0.
     const GlyphBitmap& get_glyph_shaped(const ShapedGlyph& glyph, int pixel_size, int font_weight,
                                         float oblique_skew = kSyntheticObliqueSkew);
+
+    /// Skia's size conversion (Phase 1774): `(int)(float32(size) * 64)`,
+    /// clamped to the rasterizer's 6..160px range, in 26.6 units.
+    static int64_t size26_from_px(float font_size);
+    /// Split a pen position into its integer cell and its subpixel phase in
+    /// 26.6 units, quantized to quarter pixels the way Skia keys subpixel x
+    /// (round half up; a phase of 64 wraps to the next cell at phase 0).
+    static void pen_cell_phase26(float pos, int64_t& cell, int& phase26);
 
 
     /// Draws anti-aliased UTF-8 text whose line-box top is `(top_x, top_y)`.
@@ -1298,6 +1335,9 @@ private:
         const TrueTypeFont* face;
         uint32_t glyph;
         int family, pixels, weight, width_class;
+        /// Subpixel pen phase in 26.6 units (0, 16, 32 or 48): the same glyph
+        /// at a quarter-pixel offset is a different bitmap (Phase 1774).
+        int phase{0};
         /// The skew in thousandths of a px of run per px of height, 0 upright:
         /// a 14deg oblique (250) and a 10deg one (176) are different bitmaps
         /// of the same glyph, so a key that said only "slanted" would answer
@@ -1310,7 +1350,7 @@ private:
             std::size_t h = std::hash<const TrueTypeFont*>{}(key.face);
             const auto mix = [&h](std::size_t v) { h ^= v + 0x9e3779b9u + (h << 6) + (h >> 2); };
             mix(key.glyph); mix(static_cast<uint32_t>(key.family));
-            mix(key.pixels); mix(key.weight); mix(key.width_class); mix(key.skew_milli); mix(key.shaped);
+            mix(key.pixels); mix(key.weight); mix(key.width_class); mix(key.skew_milli); mix(key.shaped); mix(key.phase);
             return h;
         }
     };

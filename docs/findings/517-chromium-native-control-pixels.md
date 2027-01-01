@@ -868,3 +868,94 @@ PYTHONPATH=build/python-deps python3 "$H/select_baseline_paint_check.py" build/l
 
 The paint-check negative controls include an alpha-only pixel change, empty
 ink, fractional/out-of-bounds crops and missing/duplicate paragraph boxes.
+
+## Phase 1773 (30 December): glyph coverage is FreeType-exact at integer sizes
+
+[Phase 1773](../phases/1773-glyf-rasterizer-matches-freetype.md)
+(taken over by Willet at the person's direction, Dunlin's
+diagnostics being the record above) replaces the glyf rasterizer
+with FreeType 2.13's own pipeline ported exactly: DivFix/MulFix
+scaling, loader component transforms with point matching, the
+phantom translation, ftgrays' INT64 cell walker with FT_UDIV
+reciprocal divisions, DDA conic flattening, and the cell sweep's
+fill-rule rounding. The algorithm was first discovered offline —
+a Python port of ftgrays (`glyph_rasterizer_reference.py` in this
+directory) was fitted against FreeType's masks, including the
+midpoint-rounding question the negative-sum implied midpoints of
+`3`, `5`, `@`, `J`, `g` discriminate (arithmetic-shift floor, as
+measured against both freetype-py 2.13.2 and a fresh Chromium 131
+canvas capture, which agree byte for byte).
+
+Measured on the current tree: the coverage oracle's **481
+differing bytes at 13px are now 0**, and 215 glyphs at eight sizes
+(10–48px) against FreeType 2.13.2 show **0 differing pixels and 0
+dimension mismatches**. The loader half was validated separately
+against FreeType's scaled outline points (simple glyphs including
+`lsb != xMin` cases, and composites including a nested one) at 0
+differing points. Fresh H3 on this tree: **645 / 6,219 / 645**
+before/open/after (638 / 6,199 / 638 with the old rasterizer on
+the same tree; interaction 6/6). The counts barely move because
+the H3 labels are 13.3333px and the painter still rounds bitmap
+size and pen x to integers: exact coverage at the wrong size is
+still the wrong size. The text-only probe totals 3,710 differing
+pixels (was 3,896).
+
+Two measurement knock-ons were absorbed: `decoration_lines`' ink
+top now counts any coverage (the ceiling of the outline top),
+which is the x-height Chromium answers — suite 1425's 24px
+monospace middle-alignment offset returns to the browser's 15.5;
+and the CFF/TTF twin suites (995, 1042, 1097) no longer compare
+coverage across formats, since CFF still rasterizes through the
+edge sampler (hull-vs-extent geometry and coverage sums within
+3% stand in; intra-CFF equality is unchanged). The canvas checker
+1607 is unmoved (0 LOST, pixel pages identical to main); all 1,464
+engine suites and the 114 cross-origin checks pass.
+
+Still open, in order: fractional size and pen phase (the December
+experiments were incomplete candidates; on exact coverage they
+can be finished against the text-only probe), the CFF cubic path
+onto the same converter, native button/select chrome, and the
+open dialog's layout differences. Strict full-RGBA H3 equality
+remains unmet; no tolerance was relaxed anywhere it was not
+already the suite's own budget.
+
+## Phase 1773 continued (same day): fractional size/phase and dialog UA metrics
+
+[Phase 1773](../phases/1773-glyf-rasterizer-matches-freetype.md)
+continued: Chromium's fractional rules were measured with canvas
+captures against FreeType renders — size is Skia's
+`(int)(float32(size) * 64)` (13.3333px → 853/64px), pen x phase is
+quarter-pixel quantized round-half-up and applied as an outline
+translation, and baseline y is not translated at all (rounded to
+integer). The engine's fractional rasterizer matches FreeType at
+853/64px across phases 0/16/32/48 with 0 differing bytes (400
+masks over 20 glyphs and 5 sizes in the probe; two locked in the
+1773 suite).
+
+Fresh H3: **50 / 953 / 50** before/open/after, interaction 6/6.
+The closed frames' 50 differing pixels are Dunlin's empty-button
+chrome control exactly; with text now exact at fractional size and
+phase, nothing else differs outside the button. In the open
+frame the dialog border box (253.125, 244.5, 293.734, 111), the
+backdrop and the label all match pixel-for-pixel. Getting there
+took three UA corrections measured against Chromium computed
+styles: `dialog label` margin-right and `button + button`
+margin-left (both 5px in the engine's sheet, 0 in Chromium — the
+visible gaps are collapsed whitespace), the dialog colour
+(explicit black in Blink; the engine's `#222222` had tinted the
+border and text), and the select's top margin (1px here, 0 in
+Chromium: it compensates this engine's fractional normal
+line-height against Blink's integer font metrics so the line
+box holding the select is Chromium's 20px, which also makes the
+dialog's centred height exact). With those, every layout box in
+the dialog matches Chromium's rects to the thousandth.
+
+What remains in the open frame is native painting, not layout or
+coverage: select 339 differing pixels, Cancel 283, Confirm 281
+(borders, radius and shading at fractional positions), and the
+same button chrome in the closed frames (50). The text-only
+probe's remaining 2,709 differing pixels (from 3,710 at integer
+sizes) are pen-advance drift against Blink's LayoutUnit sums.
+Still open: the native chrome painters, the CFF cubic path onto
+the ftgrays core, and advance quantization. Strict full-RGBA H3
+equality remains unmet; no tolerance was relaxed.

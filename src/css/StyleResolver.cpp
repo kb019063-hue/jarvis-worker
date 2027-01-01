@@ -2040,14 +2040,16 @@ StyleSheet StyleResolver::default_user_agent_stylesheet() {
             border-radius: 2px;
             padding: 1px 6px;
         }
-        button + button {
-            margin-left: 5px;
-        }
         /* Native checkbox/radio appearance is a UA value, so author none or
            initial wins while revert restores it. HTML folds the type value. */
         input[type="checkbox"], input[type="radio"] { appearance: auto; }
         /* Match the 122px native select border box at this UI font size:
-           114px content + 4px horizontal padding + 4px border. */
+           114px content + 4px horizontal padding + 4px border. The 1px top
+           margin compensates this engine's fractional normal line-height
+           against Chromium's integer font metrics, which put the select
+           1px lower in its line (Chromium computes margin-top 0 and a
+           20px line box around this select at 16px; Phase 1774 measured
+           both). */
         select {
             font-family: Arial, sans-serif;
             font-size: 13.3333px;
@@ -2059,10 +2061,7 @@ StyleSheet StyleResolver::default_user_agent_stylesheet() {
             height: 15px;
             padding: 0 2px;
             vertical-align: middle;
-            margin-top: 2px;
-        }
-        dialog label {
-            margin-right: 5px;
+            margin-top: 1px;
         }
         /* HTML §Rendering 15.3.3, the dialog box. This is the standard's own
            rule (the `dialog:not([open])` half of it is the hard-coded display
@@ -2086,7 +2085,7 @@ StyleSheet StyleResolver::default_user_agent_stylesheet() {
             border: solid;
             padding: 1em;
             background-color: #ffffff;
-            color: #222222;
+            color: #000000;
         }
         /* `showModal()` makes the dialog modal as well as open: fixed rather
            than absolutely positioned, solved against the block insets too (so

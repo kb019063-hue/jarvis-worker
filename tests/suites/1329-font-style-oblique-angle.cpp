@@ -325,7 +325,13 @@ TEST(font_style_oblique_angle_names_its_own_slant) {
         // at all draws its missing-glyph box through a path with nothing to
         // shear. The skew the command carries, above, is checked everywhere.
         if (plain_shift > 0 && steep_shift > plain_shift) {
-            assert(upright.ink.top_left == upright.ink.bottom_left);
+            // An upright glyph leans by nothing; its ink box's left edge can
+            // still step by a pixel between the top and bottom rows where
+            // the outline's edge is hard (the FreeType-exact rasterizer
+            // since Phase 1773 draws that edge without the old sampler's
+            // smear), so the tolerance is the one pixel of measurement the
+            // proportion asserts below already allow three of.
+            assert(std::abs(upright.ink.top_left - upright.ink.bottom_left) <= 1);
             assert(plain_rows > 0);
             auto scales_with = [](int shift, int reference, float ratio) {
                 return std::fabs(static_cast<float>(shift) - ratio * static_cast<float>(reference)) <= 3.0f;

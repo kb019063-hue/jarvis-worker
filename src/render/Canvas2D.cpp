@@ -2363,7 +2363,7 @@ CanvasRenderingContext2D::TextLayout CanvasRenderingContext2D::layout_text(const
     layout.coverage.assign(static_cast<std::size_t>(layout.width) * static_cast<std::size_t>(layout.height), 0);
     if (size_px <= 0.0f || text.empty()) return layout;
 
-    const int px_size = std::clamp(static_cast<int>(std::lround(size_px)), 4, 160);
+    const int64_t px_size26 = FontRenderer::size26_from_px(size_px);
     float pen = layout.pad_x;
     float ink_l = std::numeric_limits<float>::infinity();
     float ink_r = -std::numeric_limits<float>::infinity();
@@ -2380,14 +2380,26 @@ CanvasRenderingContext2D::TextLayout CanvasRenderingContext2D::layout_text(const
         // `draw_text_run`). Phase 1506: the rasteriser here was handed the
         // run's size, so the ink of a synthesised capital came out as wide as
         // the full glyph over a 0.7 em advance.
-        const int glyph_px = shaped[si].synth_px > 0 ? shaped[si].synth_px : px_size;
-        const GlyphBitmap& g = FontRenderer::instance().get_glyph_shaped(shaped[si], glyph_px, parsed.weight);
+        const int64_t glyph_px26 = shaped[si].synth_px > 0 ? static_cast<int64_t>(shaped[si].synth_px) * 64 : px_size26;
+        int64_t pen_cell = 0;
+        int phase26 = 0;
+        FontRenderer::pen_cell_phase26(pen + shaped[si].x_offset, pen_cell, phase26);
+        const GlyphBitmap& g = FontRenderer::instance().get_glyph_shaped(shaped[si], glyph_px26, phase26, parsed.weight);
         const float pen_rel = pen - layout.pad_x + shaped[si].x_offset;
         if (g.width > 0 && g.height > 0) {
-            const int gx0 = static_cast<int>(std::lround(pen + shaped[si].x_offset)) + g.bearing_x;
+            const int gx0 = static_cast<int>(pen_cell) + g.bearing_x;
             const int gy0 = layout.baseline_px - static_cast<int>(std::lround(shaped[si].y_offset)) - g.bearing_y;
-            ink_l = std::min(ink_l, pen_rel + static_cast<float>(g.bearing_x));
-            ink_r = std::max(ink_r, pen_rel + static_cast<float>(g.bearing_x) + static_cast<float>(g.width));
+            // Ink bounds are the unquantized float extents (`measureText`'s
+            // actualBoundingBox*), so they are read from the phase-0 bitmap:
+            // the phased bitmap's extra right-edge column is a device-pixel
+            // spill of the quarter-pixel translation, not ink extent
+            // (Phase 1774: it put actualBoundingBoxRight a pixel past the
+            // browser's float bound).
+            const GlyphBitmap& bounds_g = (phase26 == 0)
+                ? g
+                : FontRenderer::instance().get_glyph_shaped(shaped[si], glyph_px26, 0, parsed.weight);
+            ink_l = std::min(ink_l, pen_rel + static_cast<float>(bounds_g.bearing_x));
+            ink_r = std::max(ink_r, pen_rel + static_cast<float>(bounds_g.bearing_x) + static_cast<float>(bounds_g.width));
             ink_a = std::max(ink_a, static_cast<float>(g.bearing_y) + shaped[si].y_offset);
             ink_d = std::max(ink_d, static_cast<float>(g.height - g.bearing_y) - shaped[si].y_offset);
             for (int r = 0; r < g.height; ++r) {

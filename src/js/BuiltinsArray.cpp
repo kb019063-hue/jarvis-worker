@@ -1324,7 +1324,7 @@ void js_install_iterator_prototype(JsObject* proto, const char* tag) {
         return iteration_result(JsValue::make_undefined(), true);
     });
     if (tag) {
-        auto& entry = proto->properties.entry("@@toStringTag");
+        auto& entry = proto->properties.entry("@@\x01toStringTag");
         entry.second = JsValue::make_string(tag);
         entry.flags = PropertyMap::Configurable;   // { writable: false, enumerable: false, configurable: true }
     }
@@ -3345,7 +3345,7 @@ void install_array_builtins(JsIntrinsics& realm) {
                                        PropertyMap::Enumerable | PropertyMap::Writable |
                                            PropertyMap::Configurable);
         }
-        js_object_value(ap).define_property("@@unscopables", unscopables,
+        js_object_value(ap).define_property("@@\x01unscopables", unscopables,
                                            static_cast<uint8_t>(PropertyMap::Configurable));
     }
 

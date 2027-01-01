@@ -1,7 +1,9 @@
-// IndexedDB, step 1 (docs/tasks/1368-indexeddb-does-not-exist.md): the factory,
-// versions and `upgradeneeded`, object stores with a key path and a key
-// generator, and the operations a store answers — `put`, `add`, `get`,
-// `delete`, `clear`, `count` — in memory, by origin.
+// IndexedDB, steps 1 to 5 (docs/tasks/1368-indexeddb-does-not-exist.md): the
+// factory, versions and `upgradeneeded`, object stores with a key path and a key
+// generator, the operations a store answers — `put`, `add`, `get`, `delete`,
+// `clear`, `count`, the two `getAll`s — keys and `IDBKeyRange`, transactions
+// with a lifetime and an order between overlapping scopes, indexes, cursors,
+// and the disk with its per-origin quota.
 //
 // The standard's order is the part a page can see even when the store is in
 // memory, and it is what this file keeps: `open()` is a request whose
@@ -12,9 +14,9 @@
 // A value and a key are held as the engine's structured clone — the same
 // thread-neutral packet `postMessage` uses — so a stored value is a copy, as
 // §"clone a value" asks, and nothing in the store is a `JsValue` the collector
-// has to know about. Keys of step 1 are numbers, strings and arrays of those:
-// `IDBKeyRange`, `cmp`, indexes, cursors, overlapping transactions and the disk
-// are the row's later steps, and are not here.
+// has to know about. That is also why the file a database is kept in is a
+// packet's nodes written down rather than JSON: a `Date`, a `Map` or an
+// `ArrayBuffer` comes back as itself.
 
 #include "litebird/js/IndexedDb.hpp"
 
@@ -24,11 +26,18 @@
 #include "litebird/js/Heap.hpp"
 #include "litebird/js/JsOps.hpp"
 #include "litebird/js/TypedArray.hpp"
+#include "litebird/kernel/Kernel.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
+#include <cstdio>
+#include <cstring>
+#include <filesystem>
 #include <map>
+#include <set>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -96,6 +105,474 @@ StoreData* find_store(DatabaseData& database, const std::string& name) {
         if (store.name == name) return &store;
     }
     return nullptr;
+}
+
+// ------------------------------------------------------------------- the disk
+//
+// Step 5: a database is a file, one per origin, and it is read back when that
+// origin's first database is opened. The file is the plain data of the store —
+// a magic, the origin, then each database's name, version, stores, indexes and
+// records — with a record's key and value as the engine's structured clone,
+// written node by node. Nothing here is a `JsValue`: a value crosses the disk
+// the same way it crosses a `postMessage`.
+//
+// Every ask of the filesystem goes through the kernel seam, as Storage's does,
+// so a test can record what the engine would have written and a sandbox can
+// deny it. The per-origin quota is measured in the bytes that file would be,
+// which is the number a person means by "how much this site keeps".
+
+std::string& persist_dir() {
+    static std::string dir;
+    return dir;
+}
+
+uint64_t& origin_limit_bytes() {
+    static uint64_t limit = 16ull << 20;   // per origin, in bytes of the file
+    return limit;
+}
+
+/// The origins whose file has been read since the last restart: a file is read
+/// once, and written after anything that changes it.
+std::set<std::string>& origins_loaded() {
+    static std::set<std::string> loaded;
+    return loaded;
+}
+
+enum class BinKind : uint8_t {
+    Undefined = 0,
+    Null = 1,
+    Boolean = 2,
+    Number = 3,
+    String = 4,
+    Object = 5,
+    Array = 6,
+    Map = 7,
+    Set = 8,
+    RegExp = 9,
+    Date = 10,
+    Error = 11,
+    DOMException = 12,
+    ArrayBuffer = 13,
+    TypedArray = 14,
+    DataView = 15,
+};
+
+struct BinWriter {
+    std::string out;
+    void u8(uint8_t v) { out += static_cast<char>(v); }
+    void u32(uint32_t v) {
+        for (int i = 0; i < 4; ++i) out += static_cast<char>((v >> (8 * i)) & 0xff);
+    }
+    void u64(uint64_t v) {
+        for (int i = 0; i < 8; ++i) out += static_cast<char>((v >> (8 * i)) & 0xff);
+    }
+    void text(const std::string& s) {
+        u64(s.size());
+        out += s;
+    }
+    void number(double v) {
+        uint64_t bits = 0;
+        static_assert(sizeof(bits) == sizeof(v));
+        std::memcpy(&bits, &v, sizeof(bits));
+        u64(bits);
+    }
+};
+
+struct BinReader {
+    const std::string& data;
+    size_t pos = 0;
+    bool ok = true;
+    explicit BinReader(const std::string& bytes) : data(bytes) {}
+    uint8_t u8() {
+        if (pos + 1 > data.size()) { ok = false; return 0; }
+        return static_cast<uint8_t>(data[pos++]);
+    }
+    uint32_t u32() {
+        if (pos + 4 > data.size()) { ok = false; return 0; }
+        uint32_t v = 0;
+        for (int i = 0; i < 4; ++i) v |= static_cast<uint32_t>(static_cast<unsigned char>(data[pos + i])) << (8 * i);
+        pos += 4;
+        return v;
+    }
+    uint64_t u64() {
+        if (pos + 8 > data.size()) { ok = false; return 0; }
+        uint64_t v = 0;
+        for (int i = 0; i < 8; ++i) v |= static_cast<uint64_t>(static_cast<unsigned char>(data[pos + i])) << (8 * i);
+        pos += 8;
+        return v;
+    }
+    std::string text() {
+        const uint64_t n = u64();
+        if (!ok || n > data.size() - pos) { ok = false; return {}; }
+        std::string s = data.substr(pos, static_cast<size_t>(n));
+        pos += static_cast<size_t>(n);
+        return s;
+    }
+    double number() {
+        const uint64_t bits = u64();
+        double v = 0;
+        std::memcpy(&v, &bits, sizeof(v));
+        return v;
+    }
+    bool enough(size_t n) const { return pos + n <= data.size(); }
+};
+
+/// A structured clone, node by node. The four kinds a record cannot hold — a
+/// port, a compiled module — are refused rather than written wrong.
+bool write_packet(BinWriter& w, const JsStructuredClone& packet) {
+    w.u64(packet.nodes.size());
+    w.u64(packet.root);
+    for (const JsStructuredClone::Node& node : packet.nodes) {
+        switch (node.kind) {
+            case JsStructuredClone::Kind::Undefined: w.u8(static_cast<uint8_t>(BinKind::Undefined)); break;
+            case JsStructuredClone::Kind::Null: w.u8(static_cast<uint8_t>(BinKind::Null)); break;
+            case JsStructuredClone::Kind::Boolean:
+                w.u8(static_cast<uint8_t>(BinKind::Boolean));
+                w.u8(node.boolean ? 1 : 0);
+                break;
+            case JsStructuredClone::Kind::Number:
+                w.u8(static_cast<uint8_t>(BinKind::Number));
+                w.number(node.number);
+                break;
+            case JsStructuredClone::Kind::String:
+                w.u8(static_cast<uint8_t>(BinKind::String));
+                w.text(node.string);
+                break;
+            case JsStructuredClone::Kind::Date:
+                w.u8(static_cast<uint8_t>(BinKind::Date));
+                w.number(node.number);
+                break;
+            case JsStructuredClone::Kind::RegExp:
+                w.u8(static_cast<uint8_t>(BinKind::RegExp));
+                w.text(node.string);
+                w.text(node.string2);
+                break;
+            case JsStructuredClone::Kind::DOMException:
+                w.u8(static_cast<uint8_t>(BinKind::DOMException));
+                w.text(node.string);
+                w.text(node.string2);
+                break;
+            case JsStructuredClone::Kind::Error:
+                w.u8(static_cast<uint8_t>(BinKind::Error));
+                w.u32(static_cast<uint32_t>(node.aux));
+                [[fallthrough]];
+            case JsStructuredClone::Kind::Object:
+                if (node.kind == JsStructuredClone::Kind::Object) w.u8(static_cast<uint8_t>(BinKind::Object));
+                w.u64(node.properties.size());
+                for (const auto& [name, index] : node.properties) {
+                    w.text(name);
+                    w.u64(index);
+                }
+                break;
+            case JsStructuredClone::Kind::Array:
+                w.u8(static_cast<uint8_t>(BinKind::Array));
+                w.u64(node.aux2);
+                w.u64(node.properties.size());
+                for (const auto& [name, index] : node.properties) {
+                    w.text(name);
+                    w.u64(index);
+                }
+                break;
+            case JsStructuredClone::Kind::Map:
+                w.u8(static_cast<uint8_t>(BinKind::Map));
+                w.u64(node.entries.size());
+                for (const auto& [key, value] : node.entries) {
+                    w.u64(key);
+                    w.u64(value);
+                }
+                break;
+            case JsStructuredClone::Kind::Set:
+                w.u8(static_cast<uint8_t>(BinKind::Set));
+                w.u64(node.values.size());
+                for (const std::size_t index : node.values) w.u64(index);
+                break;
+            case JsStructuredClone::Kind::ArrayBuffer:
+                w.u8(static_cast<uint8_t>(BinKind::ArrayBuffer));
+                w.text(node.string);
+                w.u64(node.max_byte_length);
+                w.u8(node.resizable ? 1 : 0);
+                break;
+            case JsStructuredClone::Kind::TypedArray:
+                w.u8(static_cast<uint8_t>(BinKind::TypedArray));
+                w.u32(static_cast<uint32_t>(node.aux));
+                w.u64(node.ref);
+                w.u64(node.aux2);
+                w.u64(node.aux3);
+                w.u8(node.length_tracking ? 1 : 0);
+                break;
+            case JsStructuredClone::Kind::DataView:
+                w.u8(static_cast<uint8_t>(BinKind::DataView));
+                w.u64(node.ref);
+                w.u64(node.aux2);
+                w.u64(node.aux3);
+                w.u8(node.length_tracking ? 1 : 0);
+                break;
+            default:
+                return false;          // a port or a compiled module: not a record
+        }
+    }
+    return true;
+}
+
+bool read_packet(BinReader& r, JsStructuredClone& packet) {
+    packet = JsStructuredClone{};
+    const uint64_t count = r.u64();
+    const uint64_t root = r.u64();
+    if (!r.ok || count == 0 || count > r.data.size() || root >= count) return false;
+    packet.nodes.resize(static_cast<size_t>(count));
+    for (uint64_t i = 0; i < count && r.ok; ++i) {
+        JsStructuredClone::Node& node = packet.nodes[static_cast<size_t>(i)];
+        switch (static_cast<BinKind>(r.u8())) {
+            case BinKind::Undefined: node.kind = JsStructuredClone::Kind::Undefined; break;
+            case BinKind::Null: node.kind = JsStructuredClone::Kind::Null; break;
+            case BinKind::Boolean:
+                node.kind = JsStructuredClone::Kind::Boolean;
+                node.boolean = r.u8() != 0;
+                break;
+            case BinKind::Number:
+                node.kind = JsStructuredClone::Kind::Number;
+                node.number = r.number();
+                break;
+            case BinKind::String:
+                node.kind = JsStructuredClone::Kind::String;
+                node.string = r.text();
+                break;
+            case BinKind::Date:
+                node.kind = JsStructuredClone::Kind::Date;
+                node.number = r.number();
+                break;
+            case BinKind::RegExp:
+                node.kind = JsStructuredClone::Kind::RegExp;
+                node.string = r.text();
+                node.string2 = r.text();
+                break;
+            case BinKind::DOMException:
+                node.kind = JsStructuredClone::Kind::DOMException;
+                node.string = r.text();
+                node.string2 = r.text();
+                break;
+            case BinKind::Error:
+                node.kind = JsStructuredClone::Kind::Error;
+                node.aux = static_cast<int>(r.u32());
+                [[fallthrough]];
+            case BinKind::Object: {
+                if (node.kind != JsStructuredClone::Kind::Error) node.kind = JsStructuredClone::Kind::Object;
+                const uint64_t properties = r.u64();
+                for (uint64_t p = 0; p < properties && r.ok; ++p) {
+                    std::string name = r.text();
+                    const uint64_t index = r.u64();
+                    if (r.ok) node.properties.emplace_back(std::move(name), static_cast<std::size_t>(index));
+                }
+                break;
+            }
+            case BinKind::Array: {
+                node.kind = JsStructuredClone::Kind::Array;
+                node.aux2 = static_cast<std::size_t>(r.u64());
+                const uint64_t properties = r.u64();
+                for (uint64_t p = 0; p < properties && r.ok; ++p) {
+                    std::string name = r.text();
+                    const uint64_t index = r.u64();
+                    if (r.ok) node.properties.emplace_back(std::move(name), static_cast<std::size_t>(index));
+                }
+                break;
+            }
+            case BinKind::Map: {
+                node.kind = JsStructuredClone::Kind::Map;
+                const uint64_t entries = r.u64();
+                for (uint64_t e = 0; e < entries && r.ok; ++e) {
+                    const uint64_t key = r.u64();
+                    const uint64_t value = r.u64();
+                    if (r.ok) node.entries.emplace_back(static_cast<std::size_t>(key), static_cast<std::size_t>(value));
+                }
+                break;
+            }
+            case BinKind::Set: {
+                node.kind = JsStructuredClone::Kind::Set;
+                const uint64_t values = r.u64();
+                for (uint64_t v = 0; v < values && r.ok; ++v) {
+                    const uint64_t index = r.u64();
+                    if (r.ok) node.values.push_back(static_cast<std::size_t>(index));
+                }
+                break;
+            }
+            case BinKind::ArrayBuffer:
+                node.kind = JsStructuredClone::Kind::ArrayBuffer;
+                node.string = r.text();
+                node.max_byte_length = static_cast<std::size_t>(r.u64());
+                node.resizable = r.u8() != 0;
+                break;
+            case BinKind::TypedArray:
+                node.kind = JsStructuredClone::Kind::TypedArray;
+                node.aux = static_cast<int>(r.u32());
+                node.ref = static_cast<std::size_t>(r.u64());
+                node.aux2 = static_cast<std::size_t>(r.u64());
+                node.aux3 = static_cast<std::size_t>(r.u64());
+                node.length_tracking = r.u8() != 0;
+                break;
+            case BinKind::DataView:
+                node.kind = JsStructuredClone::Kind::DataView;
+                node.ref = static_cast<std::size_t>(r.u64());
+                node.aux2 = static_cast<std::size_t>(r.u64());
+                node.aux3 = static_cast<std::size_t>(r.u64());
+                node.length_tracking = r.u8() != 0;
+                break;
+            default:
+                return false;
+        }
+        if (r.ok && i < count) {
+            // Every node but the last must name nodes that exist: a packet that
+            // does not is a file that is not one of ours.
+            for (const auto& [name, index] : node.properties) {
+                (void)name;
+                if (index >= count) return false;
+            }
+            for (const auto& [key, value] : node.entries) {
+                if (key >= count || value >= count) return false;
+            }
+            for (const std::size_t index : node.values) {
+                if (index >= count) return false;
+            }
+        }
+    }
+    if (!r.ok) return false;
+    packet.root = static_cast<std::size_t>(root);
+    return true;
+}
+
+/// A file name for an origin, the way CacheStorage names its directories.
+std::string origin_dir_name(const std::string& origin) {
+    std::string out;
+    for (const unsigned char c : origin) {
+        out += (std::isalnum(c) || c == '.' || c == '-' || c == '_') ? static_cast<char>(c) : '_';
+    }
+    return out.empty() ? std::string("_") : out;
+}
+
+std::string origin_file_path(const std::string& origin) {
+    if (persist_dir().empty()) return {};
+    return persist_dir() + "/" + origin_dir_name(origin) + "/indexeddb.bin";
+}
+
+std::string serialize_origin_databases(const std::string& origin) {
+    BinWriter w;
+    w.out = "LBI1";
+    w.text(origin);
+    const std::string prefix = origin + "\n";
+    size_t databases = 0;
+    for (auto it = registry().lower_bound(prefix); it != registry().end(); ++it) {
+        if (it->first.compare(0, prefix.size(), prefix) != 0) break;
+        ++databases;
+    }
+    w.u64(databases);
+    for (auto it = registry().lower_bound(prefix); it != registry().end(); ++it) {
+        if (it->first.compare(0, prefix.size(), prefix) != 0) break;
+        const DatabaseData& database = it->second;
+        w.text(database.name);
+        w.u64(static_cast<uint64_t>(database.version));
+        w.u64(database.stores.size());
+        for (const StoreData& store : database.stores) {
+            w.text(store.name);
+            w.u8(store.has_key_path ? 1 : 0);
+            w.text(store.key_path);
+            w.u8(store.auto_increment ? 1 : 0);
+            w.u64(static_cast<uint64_t>(store.next_key));
+            w.u64(store.records.size());
+            for (const StoredRecord& record : store.records) {
+                write_packet(w, record.key);
+                write_packet(w, record.value);
+            }
+            w.u64(store.indexes.size());
+            for (const IndexData& index : store.indexes) {
+                w.text(index.name);
+                w.u8(index.has_key_path ? 1 : 0);
+                w.text(index.key_path);
+                w.u8(index.unique ? 1 : 0);
+                w.u8(index.multi_entry ? 1 : 0);
+            }
+        }
+    }
+    return w.out;
+}
+
+bool parse_origin_databases(const std::string& bytes, const std::string& origin,
+                            std::vector<DatabaseData>& out) {
+    if (bytes.size() < 4 || bytes.compare(0, 4, "LBI1") != 0) return false;
+    BinReader r(bytes);
+    r.pos = 4;
+    if (r.text() != origin) return false;
+    const uint64_t databases = r.u64();
+    for (uint64_t d = 0; d < databases && r.ok; ++d) {
+        DatabaseData database;
+        database.name = r.text();
+        database.version = static_cast<int64_t>(r.u64());
+        const uint64_t stores = r.u64();
+        for (uint64_t s = 0; s < stores && r.ok; ++s) {
+            StoreData store;
+            store.name = r.text();
+            store.has_key_path = r.u8() != 0;
+            store.key_path = r.text();
+            store.auto_increment = r.u8() != 0;
+            store.next_key = static_cast<int64_t>(r.u64());
+            const uint64_t records = r.u64();
+            for (uint64_t i = 0; i < records && r.ok; ++i) {
+                StoredRecord record;
+                if (!read_packet(r, record.key) || !read_packet(r, record.value)) { r.ok = false; break; }
+                store.records.push_back(std::move(record));
+            }
+            const uint64_t indexes = r.u64();
+            for (uint64_t i = 0; i < indexes && r.ok; ++i) {
+                IndexData index;
+                index.name = r.text();
+                index.has_key_path = r.u8() != 0;
+                index.key_path = r.text();
+                index.unique = r.u8() != 0;
+                index.multi_entry = r.u8() != 0;
+                store.indexes.push_back(std::move(index));
+            }
+            if (r.ok) database.stores.push_back(std::move(store));
+        }
+        if (r.ok && !database.name.empty()) out.push_back(std::move(database));
+    }
+    return r.ok;
+}
+
+/// Reads this origin's file, once, into the registry. A database already in
+/// the registry — one this process made before the file was there — wins.
+void load_origin_databases(const std::string& origin) {
+    const std::string path = origin_file_path(origin);
+    if (path.empty() || origins_loaded().count(origin) != 0) return;
+    origins_loaded().insert(origin);
+    std::string bytes;
+    if (!kernel().read_whole_file(path, bytes) || bytes.empty()) return;
+    std::vector<DatabaseData> databases;
+    if (!parse_origin_databases(bytes, origin, databases)) return;
+    std::lock_guard<std::recursive_mutex> guard(registry_mutex());
+    for (DatabaseData& database : databases) {
+        const std::string key = database_key(origin, database.name);
+        if (registry().count(key) != 0) continue;
+        registry()[key] = std::move(database);
+    }
+}
+
+/// Writes this origin's file: every database it has, or nothing at all when it
+/// has none left and the file should say so.
+void persist_origin_databases(const std::string& origin) {
+    const std::string path = origin_file_path(origin);
+    if (path.empty()) return;
+    std::string bytes;
+    {
+        std::lock_guard<std::recursive_mutex> guard(registry_mutex());
+        bytes = serialize_origin_databases(origin);
+    }
+    std::error_code ignored;
+    std::filesystem::create_directories(std::filesystem::path(path).parent_path(), ignored);
+    kernel().write_whole_file(path, bytes);
+}
+
+/// How many bytes this origin's file would be: the quota, in the unit a person
+/// means by "how much this site keeps".
+uint64_t origin_cost_locked(const std::string& origin) {
+    return serialize_origin_databases(origin).size();
 }
 
 // ------------------------------------------------------------------- keys
@@ -357,6 +834,140 @@ struct IndexState : JsExotic {
     void trace(Heap& heap) override { heap.mark_value(store_object); }
 };
 
+/// One record a cursor can be put in front of: the key the cursor is ordered
+/// by (the index's key, or the record's own), the record's primary key, and its
+/// value.
+struct CursorHit {
+    JsValue key;
+    JsValue primary;
+    JsValue value;
+};
+
+/// A cursor is a position: the query it walks, the direction, and the key and
+/// primary key it last answered with. It holds no copy of the records — every
+/// step reads the store again — which is why `continue` sees a write the same
+/// transaction made between steps.
+struct CursorState : JsExotic {
+    std::shared_ptr<TransactionState> tx;
+    std::string store;
+    std::string index;                 // empty: the store's own keys
+    bool keys_only{false};             // `openKeyCursor`
+    std::string direction{"next"};
+    bool has_range{false};
+    RangeState range;
+    bool positioned{false};
+    bool exhausted{false};             // the last step answered `null`
+    bool key_only{false};              // `continue(key)`: no primary key yet
+    JsValue key;
+    JsValue primary_key;
+    JsValue source;                    // the store or index object it came from
+    JsValue request;                   // the request it answers through
+    JsValue object;                    // the cursor itself
+    void trace(Heap& heap) override {
+        heap.mark_value(key);
+        heap.mark_value(primary_key);
+        heap.mark_value(source);
+        heap.mark_value(request);
+        heap.mark_value(object);
+    }
+};
+
+template <typename T>
+std::shared_ptr<T> idb_state_of(const JsValue& value);
+[[noreturn]] void refuse_now(const char* name, const std::string& message);
+
+bool forward_direction(const std::string& direction) {
+    return direction == "next" || direction == "nextunique";
+}
+
+bool unique_direction(const std::string& direction) {
+    return direction == "nextunique" || direction == "prevunique";
+}
+
+/// Which way a direction says to walk. A direction the standard does not name
+/// is a TypeError where it is asked for, so this is only reached with one of the
+/// four; the store's own order — by primary key — is `next`.
+std::string direction_argument(const JsValue& value) {
+    if (!value.is_object() && value.type != JsType::String) return "next";
+    const std::string direction = value.type == JsType::String ? js_to_string(value) : std::string("next");
+    if (direction.empty() || direction == "next") return "next";
+    if (direction == "nextunique" || direction == "prev" || direction == "prevunique") return direction;
+    refuse_now("TypeError", "Failed to execute 'openCursor': The provided value '" + direction +
+                                "' is not a valid enum value of type IDBCursorDirection.");
+}
+
+/// Every record the cursor may answer with, in the cursor's own order: by its
+/// key and then by primary key, reversed for `prev`, one record for each key
+/// where the direction says unique.
+void cursor_hits(StoreData* store, const IndexData* index, const CursorState& cursor,
+                 std::vector<CursorHit>& hits) {
+    hits.clear();
+    for (const StoredRecord& record : store->records) {
+        if (index) {
+            std::vector<JsValue> keys;
+            index_keys_of(*index, value_of_packet(record.value), keys);
+            for (const JsValue& key : keys) {
+                if (cursor.has_range && !in_range(key, cursor.range)) continue;
+                hits.push_back(CursorHit{key, value_of_packet(record.key), value_of_packet(record.value)});
+            }
+        } else {
+            const JsValue key = value_of_packet(record.key);
+            if (cursor.has_range && !in_range(key, cursor.range)) continue;
+            hits.push_back(CursorHit{key, key, value_of_packet(record.value)});
+        }
+    }
+    // The records are kept in primary-key order, so a stable sort on the key
+    // leaves equal keys in that order; reversing then gives descending key and,
+    // within a key, descending primary key, which is what `prev` asks for.
+    std::stable_sort(hits.begin(), hits.end(),
+                     [](const CursorHit& left, const CursorHit& right) { return compare_keys(left.key, right.key) < 0; });
+    if (!forward_direction(cursor.direction)) std::reverse(hits.begin(), hits.end());
+    if (unique_direction(cursor.direction)) {
+        std::vector<CursorHit> kept;
+        for (CursorHit& hit : hits) {
+            if (!kept.empty() && compare_keys(kept.back().key, hit.key) == 0) continue;
+            kept.push_back(std::move(hit));
+        }
+        hits.swap(kept);
+    }
+}
+
+/// A query that is a key is the range of that key alone.
+void only_range(const JsValue& key, RangeState& out) {
+    out = RangeState{};
+    out.has_lower = out.has_upper = true;
+    out.lower_open = out.upper_open = false;
+    clone_of(key, out.lower);
+    out.upper = out.lower;
+}
+
+/// Reads the query a cursor was given: nothing, a range, or a key.
+void cursor_query(Args& args, bool& has_range, RangeState& range) {
+    has_range = false;
+    range = RangeState{};
+    if (args.empty() || absent(args[0])) return;
+    if (auto found = idb_state_of<RangeState>(args[0])) {
+        has_range = true;
+        range = *found;
+        return;
+    }
+    if (!is_key(args[0])) refuse_now("DataError", "The parameter is not a valid key.");
+    has_range = true;
+    only_range(args[0], range);
+}
+
+/// Whether a hit is past where the cursor stands, in its own direction.
+bool hit_after_position(const CursorHit& hit, const CursorState& cursor) {
+    if (!cursor.positioned) return true;
+    const int by_key = compare_keys(hit.key, cursor.key);
+    // A position that is a key alone — `continue(key)` — accepts any record
+    // with that key, so only the keys strictly before it are skipped.
+    if (cursor.key_only) return forward_direction(cursor.direction) ? by_key >= 0 : by_key <= 0;
+    const int by_primary = compare_keys(hit.primary, cursor.primary_key);
+    if (forward_direction(cursor.direction)) return by_key > 0 || (by_key == 0 && by_primary > 0);
+    return by_key < 0 || (by_key == 0 && by_primary < 0);
+}
+
 struct RequestState : JsExotic {
     std::shared_ptr<TransactionState> tx;
     JsValue object;
@@ -371,6 +982,8 @@ struct Prototypes {
     JsObject* open_request{nullptr};
     JsObject* range{nullptr};
     JsObject* index{nullptr};
+    JsObject* cursor{nullptr};
+    JsObject* cursor_with_value{nullptr};
 };
 
 template <typename T>
@@ -390,7 +1003,7 @@ JsValue make_instance(JsObject* proto, std::shared_ptr<JsExotic> state) {
 
 void set_tag(JsValue& proto, const char* tag) {
     if (!proto.object_val) return;
-    auto& slot = proto.object_val->properties.entry("@@toStringTag");
+    auto& slot = proto.object_val->properties.entry("@@\x01toStringTag");
     slot.second = JsValue::make_string(tag);
     slot.flags = PropertyMap::Configurable;
 }
@@ -512,6 +1125,7 @@ void commit_now(const std::shared_ptr<TransactionState>& tx) {
     if (object.type == JsType::Object) {
         call_handler(object, "complete", make_event(current_realm(), "Event", "complete", false, false));
     }
+    if (tx->db) persist_origin_databases(tx->db->origin);
     finish_transaction(tx);
 }
 
@@ -541,6 +1155,15 @@ bool may_be_used(const std::shared_ptr<TransactionState>& tx) {
     if (!tx || tx->finished) return false;
     const uint64_t now = EventLoop::default_loop().current_task();
     return now == tx->creation_task || now == tx->active_task;
+}
+
+/// A write in a transaction that cannot write. The mode is the whole of it:
+/// `readonly` reads and nothing else, `readwrite` does both, and the version
+/// change transaction makes and drops stores and indexes.
+void refuse_readonly(const std::shared_ptr<TransactionState>& tx, const char* method, const char* interface) {
+    if (!tx || tx->mode != "readonly") return;
+    refuse_now("ReadOnlyError", std::string("Failed to execute '") + method + "' on '" + interface +
+                                    "': The transaction is read-only.");
 }
 
 /// Every transaction that has not finished, per database. Only the ordering of
@@ -677,6 +1300,7 @@ void abort_transaction(const std::shared_ptr<TransactionState>& tx, const char* 
     tx->undo.clear();
     Realm& realm = current_realm();
     tx->error = make_dom_exception(realm, name, message);
+    if (tx->db) persist_origin_databases(tx->db->origin);
     std::vector<JsValue> live = tx->live_requests;
     tx->live_requests.clear();
     tx->pending = 0;
@@ -700,11 +1324,16 @@ void abort_unless_prevented(const std::shared_ptr<TransactionState>& tx, const J
 }
 
 JsValue make_transaction(const std::shared_ptr<DatabaseState>& db, const std::vector<std::string>& stores,
-                         const std::string& mode, const Prototypes& protos) {
+                         const std::string& mode, const Prototypes& protos, bool upgrade = false) {
     auto state = std::make_shared<TransactionState>();
     state->db = db;
     state->stores = stores;
     state->mode = mode;
+    // The transaction an `open` makes is the version change transaction, and
+    // must be one *before* it is registered: an upgrade transaction is never
+    // finished, so one that joined the queue would hold every later `readwrite`
+    // of its database for ever.
+    state->upgrade = upgrade;
     state->creation_task = EventLoop::default_loop().current_task();
     JsValue transaction = make_instance(protos.transaction, state);
     state->object = transaction;
@@ -726,6 +1355,63 @@ JsValue make_index_object(const std::shared_ptr<TransactionState>& tx, const std
     state->name = name;
     state->store_object = store_object;
     return make_instance(protos.index, state);
+}
+
+JsValue make_cursor_object(const std::shared_ptr<TransactionState>& tx, const std::shared_ptr<CursorState>& state,
+                           const Prototypes& protos) {
+    JsValue cursor = make_instance(state->keys_only ? protos.cursor : protos.cursor_with_value, state);
+    state->object = cursor;
+    (void)tx;
+    return cursor;
+}
+
+/// One step of a cursor: the next hit in its direction, or `null` when there is
+/// none left. `steps` is 1 for an open and a `continue`, and what `advance` was
+/// asked for.
+void step_cursor(const std::shared_ptr<CursorState>& cursor, const JsValue& request, int steps) {
+    if (!cursor || !cursor->tx || cursor->tx->finished) return;
+    JsValue answering = JsValue::make_null();
+    {
+        std::lock_guard<std::recursive_mutex> guard(registry_mutex());
+        auto found = registry().find(cursor->tx->db->key);
+        StoreData* store = found == registry().end() ? nullptr : find_store(found->second, cursor->store);
+        if (!store) {
+            refuse(request, "InvalidStateError", "The object store is not in the transaction's scope.");
+            settle(cursor->tx);
+            return;
+        }
+        const IndexData* index = nullptr;
+        if (!cursor->index.empty()) {
+            for (const IndexData& candidate : store->indexes) {
+                if (candidate.name == cursor->index) index = &candidate;
+            }
+            if (!index) {
+                refuse(request, "InvalidStateError", "The index is not in the transaction's scope.");
+                settle(cursor->tx);
+                return;
+            }
+        }
+        std::vector<CursorHit> hits;
+        cursor_hits(store, index, *cursor, hits);
+        std::vector<const CursorHit*> walked;
+        for (const CursorHit& hit : hits) {
+            if (hit_after_position(hit, *cursor)) walked.push_back(&hit);
+        }
+        const CursorHit* chosen =
+            static_cast<int>(walked.size()) >= steps ? walked[static_cast<size_t>(steps) - 1] : nullptr;
+        if (chosen) {
+            cursor->key = chosen->key;
+            cursor->primary_key = chosen->primary;
+            cursor->positioned = true;
+            cursor->key_only = false;
+            cursor->exhausted = false;
+            answering = cursor->object;
+        } else {
+            cursor->exhausted = true;
+        }
+    }
+    answer(request, answering);
+    settle(cursor->tx);
 }
 
 JsValue make_store_object(const std::shared_ptr<TransactionState>& tx, const std::string& name,
@@ -765,6 +1451,8 @@ IndexedDbGlobals make_indexed_db_globals(const std::string& origin_key) {
     JsValue open_request_proto = JsValue::make_object();
     JsValue version_change_event_proto = JsValue::make_object();
     JsValue index_proto = JsValue::make_object();
+    JsValue cursor_proto = JsValue::make_object();
+    JsValue cursor_with_value_proto = JsValue::make_object();
     set_tag(factory_proto, "IDBFactory");
     set_tag(database_proto, "IDBDatabase");
     set_tag(transaction_proto, "IDBTransaction");
@@ -773,6 +1461,8 @@ IndexedDbGlobals make_indexed_db_globals(const std::string& origin_key) {
     set_tag(open_request_proto, "IDBOpenDBRequest");
     set_tag(version_change_event_proto, "IDBVersionChangeEvent");
     set_tag(index_proto, "IDBIndex");
+    set_tag(cursor_proto, "IDBCursor");
+    set_tag(cursor_with_value_proto, "IDBCursorWithValue");
 
     auto protos = std::make_shared<Prototypes>();
     protos->database = database_proto.object_val.get();
@@ -835,6 +1525,7 @@ IndexedDbGlobals make_indexed_db_globals(const std::string& origin_key) {
             if (!may_be_used(tx)) {
                 refuse_now("TransactionInactiveError", "The transaction is not active: this is not the task that made it.");
             }
+            refuse_readonly(tx, only_add ? "add" : "put", "IDBObjectStore");
             if (args.empty()) refuse_now("TypeError", "Failed to execute 'put' on 'IDBObjectStore': 1 argument required, but only 0 present.");
 
             StoreData* store = nullptr;
@@ -894,6 +1585,14 @@ IndexedDbGlobals make_indexed_db_globals(const std::string& origin_key) {
                         settle(tx);
                         return;
                     }
+                    // A write is measured against the origin's quota in the bytes
+                    // its file would be, so what a page is refused is the size a
+                    // person means by what the site keeps — and the record it was
+                    // refused for is not in the store afterwards.
+                    const bool watching_quota = origin_limit_bytes() != 0;
+                    const std::vector<StoredRecord> before_records = watching_quota ? store->records
+                                                                                    : std::vector<StoredRecord>{};
+                    const int64_t before_next_key = store->next_key;
                     if (no_key) {
                         answer_key = JsValue::make_number(static_cast<double>(store->next_key++));
                     }
@@ -947,6 +1646,14 @@ IndexedDbGlobals make_indexed_db_globals(const std::string& origin_key) {
                             return compare_keys(value_of_packet(left.key), value_of_packet(right.key)) < 0;
                         });
                     }
+                    if (watching_quota && origin_cost_locked(tx->db->origin) > origin_limit_bytes()) {
+                        store->records = before_records;
+                        store->next_key = before_next_key;
+                        refuse(request, "QuotaExceededError",
+                               "The quota for this origin in IndexedDB has been exceeded.");
+                        settle(tx);
+                        return;
+                    }
                 }
                 answer(request, answer_key);
                 settle(tx);
@@ -976,6 +1683,7 @@ IndexedDbGlobals make_indexed_db_globals(const std::string& origin_key) {
             if (!found_range && what != 2 && !has_key) {
                 refuse_now("DataError", "The parameter is not a valid key.");
             }
+            if (what == 1) refuse_readonly(tx, "delete", "IDBObjectStore");
             JsStructuredClone key_clone;
             if (has_key) clone_of(args[0], key_clone);
             const bool ranged = found_range != nullptr;
@@ -1039,6 +1747,7 @@ IndexedDbGlobals make_indexed_db_globals(const std::string& origin_key) {
             if (!may_be_used(tx)) {
                 refuse_now("TransactionInactiveError", "The transaction is not active: this is not the task that made it.");
             }
+            refuse_readonly(tx, "clear", "IDBObjectStore");
             const std::string name = state->name;
             snapshot_store(tx, name);
             JsValue request = make_request(tx, protos->request);
@@ -1247,6 +1956,46 @@ IndexedDbGlobals make_indexed_db_globals(const std::string& origin_key) {
 
         js_define_method(proto, "getAll", 2, [bulk](Args args) { return bulk(args, false); });
         js_define_method(proto, "getAllKeys", 2, [bulk](Args args) { return bulk(args, true); });
+
+        /// `openCursor` and `openKeyCursor`: a request that answers with the
+        /// first record in the query (or `null`), and then again on every
+        /// `continue` — the same request, answered again, which is what a cursor
+        /// is in the standard.
+        auto open_cursor = [protos](Args args, bool keys_only) -> JsValue {
+            const JsValue self = JsValue::current_this();
+            auto state = idb_state_of<StoreState>(self);
+            if (!state || !state->tx) refuse_now("TransactionInactiveError", "The transaction is not active.");
+            auto tx = state->tx;
+            if (!may_be_used(tx)) {
+                refuse_now("TransactionInactiveError", "The transaction is not active: this is not the task that made it.");
+            }
+            bool has_range = false;
+            RangeState range;
+            cursor_query(args, has_range, range);
+            auto cursor = std::make_shared<CursorState>();
+            cursor->tx = tx;
+            cursor->store = state->name;
+            cursor->keys_only = keys_only;
+            cursor->source = self;
+            cursor->has_range = has_range;
+            cursor->range = range;
+            if (args.size() > 1 && !absent(args[1])) cursor->direction = direction_argument(args[1]);
+            JsValue object = make_cursor_object(tx, cursor, *protos);
+            cursor->object = object;
+            JsValue request = make_request(tx, protos->request);
+            request.set_property("source", self);
+            request.set_property("transaction", tx->object);
+            cursor->request = request;
+            queue_or_hold(tx, [cursor, request]() {
+                if (cursor->tx->finished) return;
+                cursor->tx->active_task = EventLoop::default_loop().current_task();
+                step_cursor(cursor, request, 1);
+            }, request);
+            return request;
+        };
+
+        js_define_method(proto, "openCursor", 2, [open_cursor](Args args) { return open_cursor(args, false); });
+        js_define_method(proto, "openKeyCursor", 2, [open_cursor](Args args) { return open_cursor(args, true); });
     }
 
     // ------------------------------------------------------- IDBIndex
@@ -1405,6 +2154,246 @@ IndexedDbGlobals make_indexed_db_globals(const std::string& origin_key) {
         js_define_method(proto, "count", 1, [ask](Args args) { return ask(args, 2); });
         js_define_method(proto, "getAll", 2, [ask](Args args) { return ask(args, 3); });
         js_define_method(proto, "getAllKeys", 2, [ask](Args args) { return ask(args, 4); });
+
+        /// The same two over this index: a cursor ordered by the index's key,
+        /// answering the record behind each one.
+        auto open_cursor = [protos](Args args, bool keys_only) -> JsValue {
+            const JsValue self = JsValue::current_this();
+            auto state = idb_state_of<IndexState>(self);
+            if (!state || !state->tx) refuse_now("TransactionInactiveError", "The transaction is not active.");
+            auto tx = state->tx;
+            if (!may_be_used(tx)) {
+                refuse_now("TransactionInactiveError", "The transaction is not active: this is not the task that made it.");
+            }
+            bool has_range = false;
+            RangeState range;
+            cursor_query(args, has_range, range);
+            auto cursor = std::make_shared<CursorState>();
+            cursor->tx = tx;
+            cursor->store = state->store;
+            cursor->index = state->name;
+            cursor->keys_only = keys_only;
+            cursor->source = self;
+            cursor->has_range = has_range;
+            cursor->range = range;
+            if (args.size() > 1 && !absent(args[1])) cursor->direction = direction_argument(args[1]);
+            JsValue object = make_cursor_object(tx, cursor, *protos);
+            cursor->object = object;
+            JsValue request = make_request(tx, protos->request);
+            request.set_property("source", self);
+            request.set_property("transaction", tx->object);
+            cursor->request = request;
+            queue_or_hold(tx, [cursor, request]() {
+                if (cursor->tx->finished) return;
+                cursor->tx->active_task = EventLoop::default_loop().current_task();
+                step_cursor(cursor, request, 1);
+            }, request);
+            return request;
+        };
+
+        js_define_method(proto, "openCursor", 2, [open_cursor](Args args) { return open_cursor(args, false); });
+        js_define_method(proto, "openKeyCursor", 2, [open_cursor](Args args) { return open_cursor(args, true); });
+    }
+
+    // -------------------------------------------------------- IDBCursor
+
+    if (cursor_proto.object_val) {
+        JsObject* proto = cursor_proto.object_val.get();
+        auto cursor_of = [](Args) -> std::shared_ptr<CursorState> {
+            auto state = idb_state_of<CursorState>(JsValue::current_this());
+            if (!state || !state->tx) refuse_now("TransactionInactiveError", "The transaction is not active.");
+            return state;
+        };
+        js_define_getter(proto, "source", [](Args) {
+            auto state = idb_state_of<CursorState>(JsValue::current_this());
+            return state ? state->source : JsValue::make_undefined();
+        });
+        js_define_getter(proto, "direction", [](Args) {
+            auto state = idb_state_of<CursorState>(JsValue::current_this());
+            return JsValue::make_string(state ? state->direction : std::string("next"));
+        });
+        js_define_getter(proto, "key", [](Args) {
+            auto state = idb_state_of<CursorState>(JsValue::current_this());
+            return state && state->positioned ? state->key : JsValue::make_undefined();
+        });
+        js_define_getter(proto, "primaryKey", [](Args) {
+            auto state = idb_state_of<CursorState>(JsValue::current_this());
+            return state && state->positioned ? state->primary_key : JsValue::make_undefined();
+        });
+        js_define_getter(proto, "request", [](Args) {
+            auto state = idb_state_of<CursorState>(JsValue::current_this());
+            return state ? state->request : JsValue::make_undefined();
+        });
+
+        /// `continue`, `advance` and `continuePrimaryKey` move the cursor: the
+        /// same request answers again from a task of the transaction.
+        auto move = [cursor_of](Args args, int what) -> JsValue {
+            auto cursor = cursor_of(args);
+            if (!may_be_used(cursor->tx)) {
+                refuse_now("TransactionInactiveError", "The transaction is not active: this is not the task that made it.");
+            }
+            if (!cursor->positioned || cursor->exhausted) {
+                refuse_now("InvalidStateError", "The cursor is not positioned on a record.");
+            }
+            int steps = 1;
+            if (what == 1) {
+                if (args.empty() || absent(args[0])) {
+                    refuse_now("TypeError", "Failed to execute 'advance' on 'IDBCursor': 1 argument required, but only 0 present.");
+                }
+                steps = static_cast<int>(js_to_number(args[0]));
+                if (steps <= 0) {
+                    refuse_now("TypeError", "Failed to execute 'advance' on 'IDBCursor': The count argument must be greater than 0.");
+                }
+            } else if (what == 0 && args.size() > 0 && !absent(args[0])) {
+                if (!is_key(args[0])) refuse_now("DataError", "The parameter is not a valid key.");
+                const int by_key = compare_keys(args[0], cursor->key);
+                const bool past = forward_direction(cursor->direction) ? by_key > 0 : by_key < 0;
+                if (!past) {
+                    refuse_now("DataError", "Failed to execute 'continue' on 'IDBCursor': The parameter is not greater than the cursor's key.");
+                }
+                cursor->key = args[0];
+                cursor->key_only = true;
+            } else if (what == 2) {
+                if (args.size() < 2 || !is_key(args[0]) || !is_key(args[1])) {
+                    refuse_now("DataError", "The parameter is not a valid key.");
+                }
+                const int by_key = compare_keys(args[0], cursor->key);
+                const bool past = forward_direction(cursor->direction)
+                                      ? by_key > 0 || (by_key == 0 && compare_keys(args[1], cursor->primary_key) > 0)
+                                      : by_key < 0 || (by_key == 0 && compare_keys(args[1], cursor->primary_key) < 0);
+                if (!past) {
+                    refuse_now("DataError", "Failed to execute 'continuePrimaryKey' on 'IDBCursor': The parameters do not come after the cursor.");
+                }
+                cursor->key = args[0];
+                cursor->primary_key = args[1];
+                cursor->key_only = false;
+            }
+            cursor->exhausted = false;
+            queue_or_hold(cursor->tx, [cursor, steps]() {
+                if (cursor->tx->finished) return;
+                cursor->tx->active_task = EventLoop::default_loop().current_task();
+                step_cursor(cursor, cursor->request, steps);
+            }, cursor->object);
+            return JsValue::make_undefined();
+        };
+
+        js_define_method(proto, "continue", 1, [move](Args args) { return move(args, 0); });
+        js_define_method(proto, "advance", 1, [move](Args args) { return move(args, 1); });
+        js_define_method(proto, "continuePrimaryKey", 2, [move](Args args) { return move(args, 2); });
+
+        /// `update` writes a value over the record the cursor is on, and
+        /// `delete` removes it — both as requests of their own, in the
+        /// cursor's transaction, keeping the cursor where it is.
+        auto touch = [protos, cursor_of](Args args, bool removing) -> JsValue {
+            auto cursor = cursor_of(args);
+            if (!may_be_used(cursor->tx)) {
+                refuse_now("TransactionInactiveError", "The transaction is not active: this is not the task that made it.");
+            }
+            if (!cursor->positioned || cursor->exhausted) {
+                refuse_now("InvalidStateError", "The cursor is not positioned on a record.");
+            }
+            refuse_readonly(cursor->tx, removing ? "delete" : "update", "IDBCursor");
+            if (cursor->keys_only) {
+                refuse_now("InvalidStateError",
+                           "The cursor is a key cursor: it has no value to update or delete.");
+            }
+            if (!removing && args.empty()) {
+                refuse_now("TypeError", "Failed to execute 'update' on 'IDBCursor': 1 argument required, but only 0 present.");
+            }
+            JsStructuredClone value_clone;
+            if (!removing && !clone_of(args[0], value_clone)) {
+                refuse_now("DataError", "The value could not be cloned.");
+            }
+            auto tx = cursor->tx;
+            const std::string store_name = cursor->store;
+            // A value whose in-line key is not the cursor's key is refused where
+            // it is asked and not on a task: the standard checks the key path of
+            // a cursor's `update` before it makes a request of it.
+            if (!removing) {
+                std::lock_guard<std::recursive_mutex> guard(registry_mutex());
+                auto found = registry().find(tx->db->key);
+                StoreData* store = found == registry().end() ? nullptr : find_store(found->second, store_name);
+                if (store && store->has_key_path) {
+                    const JsValue named = value_at_path(value_of_packet(value_clone), store->key_path);
+                    if (!is_key(named) || compare_keys(named, cursor->primary_key) != 0) {
+                        refuse_now("DataError",
+                                   "The object store uses in-line keys and the key path of the value is not the cursor's key.");
+                    }
+                }
+            }
+            JsStructuredClone key_clone;
+            clone_of(cursor->primary_key, key_clone);
+            snapshot_store(tx, store_name);
+            JsValue request = make_request(tx, protos->request);
+            request.set_property("source", cursor->object);
+            request.set_property("transaction", tx->object);
+            queue_or_hold(tx, [request, tx, store_name, key_clone, value_clone, removing]() mutable {
+                if (tx->finished) return;
+                tx->active_task = EventLoop::default_loop().current_task();
+                const JsValue key = value_of_packet(key_clone);
+                JsValue answering = JsValue::make_undefined();
+                {
+                    std::lock_guard<std::recursive_mutex> guard(registry_mutex());
+                    auto found = registry().find(tx->db->key);
+                    StoreData* store = found == registry().end() ? nullptr : find_store(found->second, store_name);
+                    if (!store) {
+                        refuse(request, "InvalidStateError", "The object store is not in the transaction's scope.");
+                        settle(tx);
+                        return;
+                    }
+                    auto at = std::find_if(store->records.begin(), store->records.end(), [&](const StoredRecord& record) {
+                        return compare_keys(value_of_packet(record.key), key) == 0;
+                    });
+                    if (at == store->records.end()) {
+                        // The record went out from under the cursor: the standard
+                        // refuses the request rather than writing nothing.
+                        refuse(request, "InvalidStateError", "The cursor's record is no longer in the store.");
+                        settle(tx);
+                        return;
+                    }
+                    std::vector<StoredRecord> before_records;
+                    const bool watching_quota = !removing && origin_limit_bytes() != 0;
+                    if (watching_quota) before_records = store->records;
+                    if (removing) {
+                        store->records.erase(at);
+                    } else {
+                        at->value = value_clone;
+                        answering = key;
+                    }
+                    if (watching_quota && origin_cost_locked(tx->db->origin) > origin_limit_bytes()) {
+                        store->records = before_records;
+                        refuse(request, "QuotaExceededError",
+                               "The quota for this origin in IndexedDB has been exceeded.");
+                        settle(tx);
+                        return;
+                    }
+                }
+                answer(request, answering);
+                settle(tx);
+            }, request);
+            return request;
+        };
+
+        js_define_method(proto, "update", 1, [touch](Args args) { return touch(args, false); });
+        js_define_method(proto, "delete", 0, [touch](Args args) { return touch(args, true); });
+    }
+
+    if (cursor_with_value_proto.object_val) {
+        JsObject* proto = cursor_with_value_proto.object_val.get();
+        js_define_getter(proto, "value", [](Args) {
+            auto state = idb_state_of<CursorState>(JsValue::current_this());
+            if (!state || !state->positioned) return JsValue::make_undefined();
+            std::lock_guard<std::recursive_mutex> guard(registry_mutex());
+            auto found = registry().find(state->tx->db->key);
+            StoreData* store = found == registry().end() ? nullptr : find_store(found->second, state->store);
+            if (!store) return JsValue::make_undefined();
+            for (const StoredRecord& record : store->records) {
+                if (compare_keys(value_of_packet(record.key), state->primary_key) == 0) {
+                    return value_of_packet(record.value);
+                }
+            }
+            return JsValue::make_undefined();
+        });
     }
 
     // -------------------------------------------------- IDBTransaction
@@ -1566,6 +2555,8 @@ IndexedDbGlobals make_indexed_db_globals(const std::string& origin_key) {
     set_tag(range_proto, "IDBKeyRange");
     protos->range = range_proto.object_val.get();
     protos->index = index_proto.object_val.get();
+    protos->cursor = cursor_proto.object_val.get();
+    protos->cursor_with_value = cursor_with_value_proto.object_val.get();
 
     auto key_argument = [](Args args, const char* method, const char* iface) -> JsValue {
         if (args.empty() || args[0].type == JsType::Undefined) {
@@ -1685,6 +2676,10 @@ IndexedDbGlobals make_indexed_db_globals(const std::string& origin_key) {
                 int64_t old_version = 0;
                 int64_t new_version = 0;
                 bool upgrade = false;
+                // The origin's file is read before its database is looked for,
+                // so a page that opens a database it made last time gets it back
+                // at the version it left, with no `upgradeneeded` to run.
+                load_origin_databases(origin);
                 {
                     std::lock_guard<std::recursive_mutex> guard(registry_mutex());
                     const std::string key = database_key(origin, name);
@@ -1719,9 +2714,8 @@ IndexedDbGlobals make_indexed_db_globals(const std::string& origin_key) {
                     std::vector<std::string> store_names;
                     for (const StoreData& store : data.stores) store_names.push_back(store.name);
                     JsValue transaction = make_transaction(database_state, store_names,
-                                                           upgrade ? "versionchange" : "readonly", *protos);
+                                                           upgrade ? "versionchange" : "readonly", *protos, true);
                     auto transaction_state = idb_state_of<TransactionState>(transaction);
-                    if (transaction_state) transaction_state->upgrade = true;
                     request.set_property("transaction", transaction);
                     database_state->upgrade_tx = idb_state_of<TransactionState>(transaction);
 
@@ -1768,6 +2762,7 @@ IndexedDbGlobals make_indexed_db_globals(const std::string& origin_key) {
                     std::lock_guard<std::recursive_mutex> guard(registry_mutex());
                     registry().erase(database_key(origin, name));
                 }
+                persist_origin_databases(origin);
                 answer(request, JsValue::make_undefined());
             }, request);
             return request;
@@ -1782,10 +2777,41 @@ IndexedDbGlobals make_indexed_db_globals(const std::string& origin_key) {
     globals.request_ctor = make_illegal_constructor("IDBRequest", request_proto.object_val.get());
     globals.open_request_ctor = make_illegal_constructor("IDBOpenDBRequest", open_request_proto.object_val.get());
     globals.index_ctor = make_illegal_constructor("IDBIndex", index_proto.object_val.get());
+    if (cursor_with_value_proto.object_val) cursor_with_value_proto.object_val->prototype = cursor_proto.object_val.get();
+    globals.cursor_ctor = make_illegal_constructor("IDBCursor", cursor_proto.object_val.get());
+    globals.cursor_with_value_ctor =
+        make_illegal_constructor("IDBCursorWithValue", cursor_with_value_proto.object_val.get());
     globals.key_range_ctor = range_ctor;
     globals.version_change_event_ctor =
         make_illegal_constructor("IDBVersionChangeEvent", version_change_event_proto.object_val.get());
     return globals;
+}
+
+// ---------------------------------------------------------------- the disk
+//
+// What the engine itself asks of the disk (a page cannot reach these): the
+// browser a person uses keeps its databases between sessions, and every other
+// mode is one run of one page and starts empty.
+
+void enable_indexeddb_persistence(const std::string& dir) {
+    persist_dir() = dir;
+    origins_loaded().clear();
+}
+
+void restart_indexeddb_storage() {
+    {
+        std::lock_guard<std::recursive_mutex> guard(registry_mutex());
+        registry().clear();
+    }
+    origins_loaded().clear();
+}
+
+void set_indexeddb_origin_limit(uint64_t bytes) {
+    origin_limit_bytes() = bytes;
+}
+
+uint64_t indexeddb_origin_limit() {
+    return origin_limit_bytes();
 }
 
 }  // namespace litebird

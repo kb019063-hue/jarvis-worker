@@ -842,7 +842,7 @@ void install_promise_builtins(JsIntrinsics& realm) {
     });
     ctor.define_property("prototype", js_object_value(pp), 0);
     js_define_hidden(pp, "constructor", ctor);
-    js_object_value(pp).define_property("@@toStringTag", JsValue::make_string("Promise"), PropertyMap::Configurable);
+    js_object_value(pp).define_property("@@\x01toStringTag", JsValue::make_string("Promise"), PropertyMap::Configurable);
 
     // Promise[Symbol.species] (§27.2.4.7): returns `this`; consulted by
     // `Promise.prototype.then` and `Promise.prototype.finally` via SpeciesConstructor.

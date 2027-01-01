@@ -316,6 +316,9 @@ TEST(vm_delete_optional_spread_and_objects) {
         run(() => ({ get x() { delete super.x; } }).x)
     )JS", "ReferenceError:ReferenceError");
 
+    // Phase 1771 enabled `with` statements.
+    agree("with ({x:1}) { delete x + ',' + ('x' in {}) }", "true,false");
+
     // Retained boundary refusals stay explicitly refused.
-    refuse("with ({}) {}");
+    refuse("function* g() { yield 1; }");
 }

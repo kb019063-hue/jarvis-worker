@@ -182,6 +182,9 @@ TEST(the_bytecode_vm_evaluates_ecmascript_operators_and_bigint) {
     agree("void 0", "undefined", JsType::Undefined);
     agree("try { (function f() { 'use strict'; return f &&= 1; })(); } catch (e) { e.name }", "TypeError");
 
+    // Phase 1771 enabled `with` statements.
+    agree("with ({a:1}) { a }", "1", JsType::Number);
+
     // Retained boundary refusal.
-    refuse("with ({}) {}");
+    refuse("function* g() { yield 1; }");
 }

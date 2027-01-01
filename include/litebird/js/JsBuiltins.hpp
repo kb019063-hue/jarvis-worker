@@ -89,13 +89,20 @@ double js_parse_date_string(const std::string& text);
 // The subject is passed as the string value's own text, so that a pattern
 // applied again and again to one long string (an exec() loop) does not copy
 // or convert the string on every call.
-inline constexpr const char* kSymbolMatchKey    = "@@match";
-inline constexpr const char* kSymbolMatchAllKey = "@@matchAll";
-inline constexpr const char* kSymbolReplaceKey  = "@@replace";
-inline constexpr const char* kSymbolSearchKey   = "@@search";
-inline constexpr const char* kSymbolSplitKey              = "@@split";
-inline constexpr const char* kSymbolSpeciesKey            = "@@species";
-inline constexpr const char* kSymbolIsConcatSpreadableKey = "@@isConcatSpreadable";
+//
+// Each well-known symbol's key carries a byte after the `@@` that no script's
+// string carries, as `kIteratorKey` does since Phase 1726: a symbol's property
+// key must not be a string a script can spell, or a script's own
+// `{'@@species': 1}` is read as the symbol's slot and hidden from every
+// enumeration. The registry maps a key back to its symbol, and the two key
+// filters ask the registry rather than the spelling.
+inline constexpr const char* kSymbolMatchKey    = "@@\x01match";
+inline constexpr const char* kSymbolMatchAllKey = "@@\x01matchAll";
+inline constexpr const char* kSymbolReplaceKey  = "@@\x01replace";
+inline constexpr const char* kSymbolSearchKey   = "@@\x01search";
+inline constexpr const char* kSymbolSplitKey              = "@@\x01split";
+inline constexpr const char* kSymbolSpeciesKey            = "@@\x01species";
+inline constexpr const char* kSymbolIsConcatSpreadableKey = "@@\x01isConcatSpreadable";
 
 /// `SpeciesConstructor(O, defaultConstructor)` — ECMA-262 §7.3.21: the
 /// constructor an object names through `Symbol.species`, or the default when

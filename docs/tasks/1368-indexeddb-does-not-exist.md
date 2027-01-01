@@ -68,9 +68,27 @@ finding [1692](../findings/1692-the-in-line-key-path-ignored-its-dots.md) and
 `multiEntry` and dotted key paths (the second finding was that a store's in-line
 key path ignored its dots); and `getAll`/`getAllKeys` on the store itself. An
 index keeps no second copy of anything — a query walks the records and asks each
-for its keys — so it cannot disagree with what it indexes. **Cursors are the rest
-of step 4 and are not here**: `openCursor`, `openKeyCursor`, `continue`,
-`advance` and the four directions.
+for its keys — so it cannot disagree with what it indexes.
+
+**Step 4's cursor half is in since Phase 1772** ([phase](../phases/1772-indexeddb-step-4-cursors.md),
+[finding](../findings/1772-a-read-only-transaction-was-not-read-only.md)):
+`openCursor` and `openKeyCursor` on a store and on an index, with `continue`,
+`continue(key)`, `advance`, `continuePrimaryKey`, `update` and `delete`, and the
+four directions (`next`, `nextunique`, `prev`, `prevunique`); a cursor is one
+request answered again, so `null` at the end is the request's answer and not a
+second request. Two things of the standard are still not here: a direction the
+engine does not name is a `TypeError` where it is asked, but a `continue()`
+while the previous step's request is still unanswered is not an
+`InvalidStateError`. And the finding is worth a line of its own — **a `readonly`
+transaction was not read-only**: `put`, `add`, `delete` and `clear` on a store,
+and `update`/`delete` on a cursor, wrote in one, where a browser throws
+`ReadOnlyError`. They are refused now. **Step 4 is done.**
+
+What step 4 does not do, in its own words: a cursor has no "iterating" flag
+(above); `cursor.update()` writes over the record on a task, so a record that
+went out from under the cursor is an `error` event on the request rather than an
+exception; and `IDBCursor` is an illegal constructor whose `instanceof` answers
+only through the prototype, the same shape `IDBIndex` has.
 
 ## The other half of step 3, worked out before it is written
 
@@ -234,7 +252,8 @@ inactive mid-handler. The probes to write first, in this order: a `put` from a
 not; two overlapping `readwrite` transactions see each other's order and the
 earlier one's `complete` comes first.
 
-**Still open:** the rest of the row, in its own order:
+**The row's five steps, in its own order** — all five are in now, the last of
+them in this phase's pull request:
 
 1. `IDBFactory.open` and `deleteDatabase`, versions and `upgradeneeded`, object
    stores with key paths and key generators, `put`, `add`, `get`, `delete`,
@@ -246,6 +265,27 @@ earlier one's `complete` comes first.
    and what it puts back.
 4. Indexes and cursors.
 5. The disk, one file for each origin, and a limit on it (`QuotaExceededError`).
+
+**Step 5 is in since Phase 1785** ([phase](../phases/1785-indexeddb-step-5-the-disk.md),
+[finding](../findings/1785-a-database-opened-without-an-upgrade-blocked-every-write.md)):
+one directory for each origin and one `indexeddb.bin` in it, read the first time
+that origin's first database is opened and written whenever a transaction of it
+commits, aborts or is deleted; the values cross the file as the engine's
+structured clone, node by node; every ask of the filesystem goes through the
+kernel seam; and a per-origin quota — 16 MiB unless set — refuses a write that
+would pass it with `QuotaExceededError` and takes the write back. The browser
+keeps them (`src/main.cpp`, next to `localStorage` and the service workers). The
+finding is what the second open of a database found: **a database opened without
+an upgrade left a transaction in its database's queue that nothing could ever
+finish, and every later `readwrite` of that database waited for it for ever** —
+the open's transaction was marked as the version change transaction *after* it
+had been registered. **Step 5 is done, and with it the five steps of this row.**
+
+What step 5 does not do, in its own words: the file is rewritten whole on every
+commit (a `readonly` one included); the quota is measured after the write and
+the write taken back rather than anticipated; a `deleteDatabase()` with the
+database open elsewhere still deletes rather than asking; and the files are
+emptied, never removed, because the seam has no unlink.
 
 ## Files
 

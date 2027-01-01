@@ -197,7 +197,7 @@ JsValue make_resize_observer_constructor() {
     // its payload capture, reached from the body through `current_captured`.
     JsValue proto = JsValue::make_object();
     if (proto.object_val) {
-        auto& tag = proto.object_val->properties.entry("@@toStringTag");
+        auto& tag = proto.object_val->properties.entry("@@\x01toStringTag");
         tag.second = JsValue::make_string("ResizeObserver");
         tag.flags = PropertyMap::Configurable;
     }

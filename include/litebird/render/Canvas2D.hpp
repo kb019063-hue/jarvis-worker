@@ -279,6 +279,11 @@ public:
     int height() const { return m_nominal_height; }
     void resize(int w, int h);
 
+    /// HTML context lifetime is independent of bitmap reset or resize; an
+    /// OffscreenCanvas never marks its context as discarded.
+    void discard_html_document() { m_html_document_discarded = true; }
+    bool html_document_discarded() const { return m_html_document_discarded; }
+
     /// Dimensions of a glyph-anchored text run, as CSS pixels. Ink boxes are
     /// relative to the context's text alignment point and baseline; the font,
     /// em and alternate-baseline values are relative to that same baseline.
@@ -531,6 +536,7 @@ public:
 
 private:
     static constexpr size_t kMaxStateStackDepth = 256;
+    bool m_html_document_discarded{false};
 
     // The size of the backing store. Everything that touches pixels uses
     // these, never the nominal size.

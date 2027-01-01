@@ -197,8 +197,8 @@ with `--quiet`.
 The runner fails when a subtest fails that is not listed, and when a listed
 one passes, so the list stays what is true today.
 
-**20,328 of 20,856 subtests pass in 521 files. 528 are listed in 522 rows:** the 7 below from the DOM
-suites, the 1 of `dom/nodes`, the 8 in the section on `hr-time` above them, these 255 from the CSS parsing suites (247 grid and 8 flexbox), the 252 in the section on `dom/events` below,
+**20,329 of 20,856 subtests pass in 521 files. 527 are listed in 521 rows:** the 7 below from the DOM
+suites, the 1 of `dom/nodes`, the 8 in the section on `hr-time` above them, these 255 from the CSS parsing suites (247 grid and 8 flexbox), the 251 in the section on `dom/events` below,
 and the 5 in the section on `url/` after it (Phase 1457 vendored it, Phase 1539 took 36 of its rows out as a rule). The 73 rows that waited for `formData()` are gone from the list in Phase 1513, which
 taught the engine to read a `multipart/form-data` body back: the 3 of `fetch/api/response`
 (`no-body-form-data`) and the 70 of `url/urlencoded-parser.any.js` (35 inputs, each through a
@@ -273,14 +273,14 @@ builds a *dependent signal* of the signals that abort on their own, and
 marking the dependent closure first. The five listeners answered `41230` against
 `01234`, and either rule alone still failed.
 
-### `dom/events`: 252 of 869, and what the other 617 are
+### `dom/events`: 251 of 869, and what the other 618 are
 
 Phase 1440 vendored the family — 205 files under `dom/events/` at the pin, of
 which the copy keeps 201 (four were taken out again, named below), plus the six
 support files some of them load — and the runner takes 179 of them as test files, of which 869
 subtests are reported at the default sixty-second wall clock (860 at the copy of 14 November,
-9 more at the copy re-pinned in December: the family's own files grew). 617 pass. The 252
-that do not are 246 lines below, four of them a `glob:` for a name the harness
+9 more at the copy re-pinned in December: the family's own files grew). 618 pass. The 251
+that do not are 245 lines below, four of them a `glob:` for a name the harness
 only writes when it gets that far, and every one of them names something the
 engine does not have rather than a rule it gets wrong, which is why they can be
 said in ten words. Two of the fourteen it landed with are now engine rules:
@@ -349,8 +349,9 @@ nodding through a listing that has rotted.
 
 Three rules of the family shipped with Phase 1440 and are the reason the count was 569
 and not 522; a fourth, `body-handler-own-attribute`, came with Phase 1525, and Phase 1766
-retired a fifth, `shadow-retarget-related-target`, which is why the ten below are the 252
-subtests that are left:
+retired a fifth, `shadow-retarget-related-target`, and Phase 1796 a sixth,
+`is-trusted-not-an-own-accessor`, which is why the nine below are the 251 subtests
+that are left:
 
 | Reason | Subtests | What it is |
 | :--- | ---: | :--- |
@@ -363,7 +364,6 @@ subtests that are left:
 | `cross-realm-handle-event` | 5 | An object from another realm whose `handleEvent` is looked up by the ordinary rule is not recognized as a listener here: the internal slots do not cross realms, so the test reads `undefined` where it wanted `"object"` |
 | `incumbent-global-across-frames` | 4 | `EventListener-incumbent-global-1/2.sub.html` ask which global a listener is called with across a `postMessage`, and the answer needs the incumbent global of the call — which frame's settings object is on the stack — held across the boundary |
 | `error-event-across-globals` | 2 | An exception thrown in a listener is reported as an `error` event on the *listener's* global. `Event-dispatch-throwing-multiple-globals.html` puts the listener in an iframe's srcdoc and reads that iframe's `errorEvent`, which the engine leaves `undefined` |
-| `is-trusted-not-an-own-accessor` | 1 | `isTrusted` should be an own accessor of the instance the UA created; `Object.getOwnPropertyDescriptor(new Event(''), 'isTrusted')` is `undefined` here because the engine puts it on the prototype |
 
 ### `url/`: 5 subtests left, and the four listings that described them wrongly
 Phase 1457 vendored `url/` at the pin — 35 files, 44 blobs checked against the

@@ -278,7 +278,6 @@ dom/events/Event-dispatch-single-activation-behavior.html	When clicking child <F
 dom/events/Event-dispatch-single-activation-behavior.html	When clicking child <FORM><INPUT type=submit></INPUT></FORM> of parent <FORM><INPUT type=image></INPUT></FORM>, only child should be activated.	form-activation-on-dispatched-click
 dom/events/Event-dispatch-throwing-multiple-globals.html	exception thrown in event listener function should result in error event on listener's global	error-event-across-globals
 dom/events/Event-dispatch-throwing-multiple-globals.html	exception thrown in event listener interface object should result in error event on listener's global	error-event-across-globals
-dom/events/Event-isTrusted.any.js	Event-isTrusted.any.js	is-trusted-not-an-own-accessor
 dom/events/EventListener-handleEvent-cross-realm.html	EventListener is cross-realm callable revoked Proxy	cross-realm-handle-event
 dom/events/EventListener-handleEvent-cross-realm.html	EventListener is cross-realm non-callable revoked Proxy	cross-realm-handle-event
 dom/events/EventListener-handleEvent-cross-realm.html	EventListener is cross-realm plain object with non-callable 'handleEvent' property	cross-realm-handle-event

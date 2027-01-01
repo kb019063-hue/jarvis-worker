@@ -26,6 +26,15 @@ struct EventsPart : RealmPart {
     /// An uncaught exception is being reported; one thrown by the `error`
     /// listeners themselves is not reported again.
     bool reporting{false};
+    /// The `isTrusted` getter each event interface of this realm carries.
+    /// Chromium 158 makes one per interface, not one per event: two `Event`s
+    /// answer the same function and an `Event` and a `MouseEvent` do not,
+    /// while `class E extends Event {}` shares `Event`'s (measured; finding
+    /// 1794).
+    std::map<std::string, JsValue> is_trusted_getters;
+    void trace(Heap& heap) override {
+        for (auto& entry : is_trusted_getters) heap.mark_value(entry.second);
+    }
 };
 
 // ---------------------------------------------------------------------------
@@ -422,12 +431,17 @@ JsValue new_event(Realm& realm, const std::string& iface, const JsValue* derived
     // `isTrusted` and this engine had no own property at all (finding 946).
     // It reads the same `trusted` flag the prototype getter read, so a
     // dispatch that trusts the event still shows through it.
-    event.define_accessor(
-        "isTrusted",
-        js_make_native("isTrusted", 0, [](const std::vector<JsValue>&) {
+    // One getter for the interface, not one an event: the attribute is
+    // unforgeable on the interface, so two events of it answer the same
+    // function and a `MouseEvent` answers its own (Chromium 158, measured;
+    // finding 1794). The browser's getter is named `get isTrusted`.
+    JsValue& is_trusted = realm.part<EventsPart>().is_trusted_getters[iface];
+    if (!is_trusted.is_object_like()) {
+        is_trusted = js_make_native("get isTrusted", 0, [](const std::vector<JsValue>&) {
             return boolean(this_event().trusted);
-        }),
-        JsValue(), PropertyMap::Enumerable);
+        });
+    }
+    event.define_accessor("isTrusted", is_trusted, JsValue(), PropertyMap::Enumerable);
     return event;
 }
 

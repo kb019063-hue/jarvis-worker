@@ -420,6 +420,52 @@ const char* sign_display_name(SignDisplay sign) {
     return "auto";
 }
 
+/// How a rounding decides the last digit it keeps (ECMA-402 1.5's
+/// `roundingMode`): the four directed ones, and the five that answer a tie.
+enum class RoundingMode { Ceil, Floor, Expand, Trunc, HalfCeil, HalfFloor, HalfExpand, HalfTrunc, HalfEven };
+
+/// Which pair of digit options rounds (ECMA-402 1.5's `roundingPriority`): the
+/// fraction digits, the significant digits, or both — the finer answer
+/// (`morePrecision`) or the coarser one (`lessPrecision`) being kept.
+enum class RoundingPriority { Auto, MorePrecision, LessPrecision };
+
+/// The increments ECMA-402 1.5 allows: the multiples of a power of ten up to
+/// 5000, which is what Node v22.22.3 accepts and all it accepts.
+bool rounding_increment_allowed(int increment) {
+    switch (increment) {
+    case 1: case 2: case 5: case 10: case 20: case 25: case 50:
+    case 100: case 200: case 250: case 500: case 1000: case 2000: case 2500: case 5000:
+        return true;
+    default:
+        return false;
+    }
+}
+
+/// The names a `resolvedOptions()` reports, as Node v22.22.3 spells them.
+const char* rounding_mode_name(RoundingMode mode) {
+    switch (mode) {
+    case RoundingMode::Ceil: return "ceil";
+    case RoundingMode::Floor: return "floor";
+    case RoundingMode::Expand: return "expand";
+    case RoundingMode::Trunc: return "trunc";
+    case RoundingMode::HalfCeil: return "halfCeil";
+    case RoundingMode::HalfFloor: return "halfFloor";
+    case RoundingMode::HalfExpand: return "halfExpand";
+    case RoundingMode::HalfTrunc: return "halfTrunc";
+    case RoundingMode::HalfEven: return "halfEven";
+    }
+    return "halfExpand";
+}
+
+const char* rounding_priority_name(RoundingPriority priority) {
+    switch (priority) {
+    case RoundingPriority::MorePrecision: return "morePrecision";
+    case RoundingPriority::LessPrecision: return "lessPrecision";
+    case RoundingPriority::Auto: break;
+    }
+    return "auto";
+}
+
 struct NumberFormatState : JsExotic {
     std::string locale{"en-US"};
     NumberStyle style{NumberStyle::Decimal};
@@ -432,10 +478,20 @@ struct NumberFormatState : JsExotic {
     int max_fraction{3};
     Notation notation{Notation::Standard};
     CompactDisplay compact_display{CompactDisplay::Short};
-    /// `roundingPriority: "morePrecision"`, which the compact notation asks for
-    /// when no digit option is given: the fraction digits and the significant
-    /// digits both round, and the finer of the two answers (ECMA-402 1.5).
-    bool more_precision{false};
+    /// `roundingPriority`, which `morePrecision` names by default under the
+    /// compact notation when no digit option is given: the fraction digits and
+    /// the significant digits both round, and the finer of the two answers
+    /// (ECMA-402 1.5).
+    RoundingPriority rounding_priority{RoundingPriority::Auto};
+    /// `roundingMode`, `halfExpand` out of the box, which is the rounding this
+    /// engine answered every number with before Phase 1802.
+    RoundingMode rounding_mode{RoundingMode::HalfExpand};
+    /// `roundingIncrement`: the kept digit is a multiple of this, 1 to 5000 and
+    /// one of the ten the standard allows.
+    int rounding_increment{1};
+    /// `trailingZeroDisplay: "stripIfInteger"`: a rounded value that is an
+    /// integer keeps no fraction digits at all.
+    bool strip_if_integer{false};
     /// The significant-digit options, when either was given: they take the
     /// rounding over from the fraction digits (ECMA-402 1.5, "SetNumberFormatDigitOptions").
     bool sig_digits{false};
@@ -578,39 +634,178 @@ std::string shortest_decimal(double value, bool general_format = false) {
     return out;
 }
 
-/// Rounds a fixed-point string to `keep` fraction digits, ties away from zero,
-/// and then to at least `min_fraction` of them.
-std::string round_fraction(std::string digits, int keep, int min_fraction) {
-    const std::size_t point = digits.find('.');
-    std::string integer = point == std::string::npos ? digits : digits.substr(0, point);
-    std::string fraction = point == std::string::npos ? std::string() : digits.substr(point + 1);
+// ---------------------------------------------------------------------------
+// The rounding a number format asks for
+// ---------------------------------------------------------------------------
+//
+// `roundingMode`, `roundingIncrement` and `trailingZeroDisplay` are ECMA-402
+// 1.5's, and the answers here are Node v22.22.3's: the nine modes all named and
+// applied to the sign of the value, the increment the standard's ten multiples
+// of a power of ten, and the strip that takes every fraction zero off a rounded
+// integer. The mode this engine had before Phase 1802 is `halfExpand`, which is
+// also the default.
 
-    if (fraction.size() > static_cast<std::size_t>(keep)) {
-        // The first digit past the ones kept decides, and a bare 5 is a tie
-        // and takes the half-expand rule (away from zero).
-        const bool round_up = fraction[static_cast<std::size_t>(keep)] >= '5';
-        fraction.resize(static_cast<std::size_t>(keep));
-        if (round_up) {
-            int carry = 1;
-            for (int i = static_cast<int>(fraction.size()) - 1; i >= 0 && carry; --i) {
-                if (fraction[static_cast<std::size_t>(i)] == '9') {
-                    fraction[static_cast<std::size_t>(i)] = '0';
-                } else {
-                    fraction[static_cast<std::size_t>(i)] = static_cast<char>(fraction[static_cast<std::size_t>(i)] + 1);
-                    carry = 0;
-                }
-            }
-            for (int i = static_cast<int>(integer.size()) - 1; i >= 0 && carry; --i) {
-                if (integer[static_cast<std::size_t>(i)] == '9') {
-                    integer[static_cast<std::size_t>(i)] = '0';
-                } else {
-                    integer[static_cast<std::size_t>(i)] = static_cast<char>(integer[static_cast<std::size_t>(i)] + 1);
-                    carry = 0;
-                }
-            }
-            if (carry) integer.insert(integer.begin(), '1');
+/// The digits of a non-negative fixed-point text as one string, and how many of
+/// them are left of the point.
+void split_fixed(const std::string& text, std::string& digits, int& integer_digits) {
+    digits.clear();
+    integer_digits = 0;
+    bool after_point = false;
+    for (const char c : text) {
+        if (c == '.') {
+            after_point = true;
+            continue;
+        }
+        if (!after_point) ++integer_digits;
+        digits.push_back(c);
+    }
+}
+
+/// The decimal string `digits`, with no point, modulo `m`.
+int digits_mod(const std::string& digits, int m) {
+    long long remainder = 0;
+    for (const char c : digits) remainder = (remainder * 10 + (c - '0')) % m;
+    return static_cast<int>(remainder);
+}
+
+/// `digits` minus `m`, in place: `m` is never more than the value.
+void digits_subtract(std::string& digits, int m) {
+    int borrow = m;
+    for (int i = static_cast<int>(digits.size()) - 1; i >= 0 && borrow; --i) {
+        int value = (digits[static_cast<std::size_t>(i)] - '0') - borrow % 10;
+        borrow /= 10;
+        if (value < 0) {
+            value += 10;
+            ++borrow;
+        }
+        digits[static_cast<std::size_t>(i)] = static_cast<char>('0' + value);
+    }
+    const std::size_t lead = digits.find_first_not_of('0');
+    digits = lead == std::string::npos ? std::string("0") : digits.substr(lead);
+}
+
+/// `digits` plus `m`, in place.
+void digits_add(std::string& digits, int m) {
+    int carry = m;
+    for (int i = static_cast<int>(digits.size()) - 1; i >= 0 && carry; --i) {
+        const int value = (digits[static_cast<std::size_t>(i)] - '0') + carry % 10;
+        carry /= 10;
+        if (value >= 10) {
+            digits[static_cast<std::size_t>(i)] = static_cast<char>('0' + value - 10);
+            ++carry;
+        } else {
+            digits[static_cast<std::size_t>(i)] = static_cast<char>('0' + value);
         }
     }
+    while (carry) {
+        digits.insert(digits.begin(), static_cast<char>('0' + carry % 10));
+        carry /= 10;
+    }
+}
+
+/// `0.digits` against one half: -1, 0 or 1.
+int tail_against_half(const std::string& tail) {
+    if (tail.empty()) return -1;
+    if (tail[0] < '5') return -1;
+    if (tail[0] > '5') return 1;
+    return tail.find_first_not_of('0', 1) == std::string::npos ? 0 : 1;
+}
+
+/// Rounds a non-negative fixed-point text to a multiple of `increment` at
+/// `place` — the exponent of the digit the increment counts in, 0 being the
+/// units digit and -2 the hundredths — the way `mode` says, `negative` naming
+/// the value's side of zero, since a directed mode's up is away from it.
+std::string round_fixed(const std::string& text, int place, int increment, RoundingMode mode, bool negative) {
+    std::string digits;
+    int integer_digits = 0;
+    split_fixed(text, digits, integer_digits);
+    // Where the digits kept end, in the same coordinates as `digits`: the
+    // `place` digit is the last one kept, and the integer digits come first.
+    const int cut = integer_digits - place;
+    std::string kept;
+    std::string tail;
+    if (cut <= 0) {
+        kept = "0";
+        tail = std::string(static_cast<std::size_t>(-cut), '0') + digits;
+    } else if (cut >= static_cast<int>(digits.size())) {
+        // A value written with fewer fraction digits than the rounding keeps
+        // has zeros there, which the kept digits carry all the same.
+        kept = digits + std::string(static_cast<std::size_t>(cut) - digits.size(), '0');
+    } else {
+        kept = digits.substr(0, static_cast<std::size_t>(cut));
+        tail = digits.substr(static_cast<std::size_t>(cut));
+    }
+    const int remainder = digits_mod(kept, increment);
+    const bool tail_nonzero = tail.find_first_not_of('0') != std::string::npos;
+    std::string down = kept;
+    if (remainder != 0) digits_subtract(down, remainder);
+    bool up = false;
+    if (remainder != 0 || tail_nonzero) {
+        switch (mode) {
+        case RoundingMode::Trunc: up = false; break;
+        case RoundingMode::Expand: up = true; break;
+        case RoundingMode::Ceil: up = !negative; break;
+        case RoundingMode::Floor: up = negative; break;
+        default: {
+            // The removed part against the increment's half. Twice the
+            // remainder and the tail are compared with the increment: the
+            // tail's own digits only settle it when the remainder is one
+            // short of half, so that is the only case they are read in.
+            const int twice = 2 * remainder;
+            int compared = 0;
+            if (twice > increment) {
+                compared = 1;
+            } else if (twice == increment) {
+                compared = tail_nonzero ? 1 : 0;
+            } else if (twice < increment - 1) {
+                compared = -1;
+            } else {
+                compared = tail_against_half(tail);
+            }
+            if (compared != 0) {
+                up = compared > 0;
+                break;
+            }
+            switch (mode) {
+            case RoundingMode::HalfCeil: up = !negative; break;
+            case RoundingMode::HalfFloor: up = negative; break;
+            case RoundingMode::HalfExpand: up = true; break;
+            case RoundingMode::HalfTrunc: up = false; break;
+            default:  // halfEven: an odd multiple goes up, to the even one.
+                up = digits_mod(down, 2 * increment) == increment;
+                break;
+            }
+            break;
+        }
+        }
+    }
+    std::string result = down;
+    if (up) digits_add(result, increment);
+    // The digits written where the point is: `place` counts zeros after an
+    // integer result, or digits before the point for a negative one.
+    if (place >= 0) {
+        result += std::string(static_cast<std::size_t>(place), '0');
+    } else {
+        const std::size_t fraction_digits = static_cast<std::size_t>(-place);
+        if (result.size() <= fraction_digits) {
+            result = "0." + std::string(fraction_digits - result.size(), '0') + result;
+        } else {
+            result.insert(result.size() - fraction_digits, 1, '.');
+        }
+    }
+    return result;
+}
+
+/// Rounds a fixed-point string to `keep` fraction digits the way the format's
+/// `roundingMode` and `roundingIncrement` say — ties away from zero by default,
+/// which is `halfExpand` — and then to at least `min_fraction` of them.
+std::string round_fraction(const std::string& digits, int keep, int min_fraction, const NumberFormatState& state,
+                           bool negative) {
+    const std::string written =
+        round_fixed(digits, -keep, state.rounding_increment, state.rounding_mode, negative);
+    const std::size_t point = written.find('.');
+    std::string integer = point == std::string::npos ? written : written.substr(0, point);
+    std::string fraction = point == std::string::npos ? std::string() : written.substr(point + 1);
     while (static_cast<int>(fraction.size()) < min_fraction) fraction.push_back('0');
     while (static_cast<int>(fraction.size()) > min_fraction && fraction.back() == '0') fraction.pop_back();
     return fraction.empty() ? integer : integer + "." + fraction;
@@ -675,26 +870,22 @@ int floor_div(int a, int b) {
 /// Rounds to `keep` digits, half away from zero. A carry that makes the number
 /// one digit longer moves the point instead of the value: 9.99 at one digit is
 /// `10`, which is the digit `1` and an exponent one higher.
-void round_at(RawDigits& raw, int keep) {
+void round_at(RawDigits& raw, int keep, const NumberFormatState& state, bool negative) {
     if (keep < 1) keep = 1;
-    if (static_cast<int>(raw.digits.size()) <= keep) return;
-    const bool up = raw.digits[static_cast<std::size_t>(keep)] >= '5';
-    raw.digits.resize(static_cast<std::size_t>(keep));
-    if (!up) return;
-    int i = keep - 1;
-    for (; i >= 0; --i) {
-        char& digit = raw.digits[static_cast<std::size_t>(i)];
-        if (digit == '9') {
-            digit = '0';
-        } else {
-            digit = static_cast<char>(digit + 1);
-            break;
-        }
+    // Without an increment to answer to, a number that already has no more
+    // digits than it keeps has nothing to round.
+    if (state.rounding_increment == 1 && static_cast<int>(raw.digits.size()) <= keep) return;
+    std::string text;
+    if (raw.exp >= static_cast<int>(raw.digits.size())) {
+        text = raw.digits + std::string(static_cast<std::size_t>(raw.exp) - raw.digits.size(), '0');
+    } else if (raw.exp > 0) {
+        text = raw.digits.substr(0, static_cast<std::size_t>(raw.exp)) + "." +
+               raw.digits.substr(static_cast<std::size_t>(raw.exp));
+    } else {
+        text = "0." + std::string(static_cast<std::size_t>(-raw.exp), '0') + raw.digits;
     }
-    if (i < 0) {
-        raw.digits.insert(raw.digits.begin(), '1');
-        ++raw.exp;
-    }
+    raw = raw_digits_of(
+        round_fixed(text, raw.exp - keep, state.rounding_increment, state.rounding_mode, negative));
 }
 
 /// A number split where it prints: the integer digits and the fraction ones.
@@ -728,9 +919,10 @@ SplitText split_at_exponent(const RawDigits& raw, int width) {
 /// stripped of its trailing zeros and then padded so that `min_sig`
 /// significant digits are written, which for a value below one is the zeros
 /// between the point and the digits counted in.
-SplitText precision_split(const std::string& fixed, int min_sig, int max_sig) {
+SplitText precision_split(const std::string& fixed, int min_sig, int max_sig, const NumberFormatState& state,
+                          bool negative) {
     RawDigits raw = raw_digits_of(fixed);
-    round_at(raw, max_sig);
+    round_at(raw, max_sig, state, negative);
     const int e = raw.exp - 1;
     SplitText out;
     if (e < 0) {
@@ -760,11 +952,11 @@ SplitText precision_split(const std::string& fixed, int min_sig, int max_sig) {
 /// `engineering` notations: a mantissa of one significant digit (scientific)
 /// or of one to three integer digits (engineering), rounded at the fraction
 /// digits the options asked for, and the exponent written after an `E`.
-SplitText exponent_split(const std::string& fixed, const NumberFormatState& state, int& exponent) {
+SplitText exponent_split(const std::string& fixed, const NumberFormatState& state, int& exponent, bool negative) {
     RawDigits raw = raw_digits_of(fixed);
     exponent = state.notation == Notation::Scientific ? raw.exp - 1 : 3 * floor_div(raw.exp - 1, 3);
     int width = raw.exp - exponent;
-    round_at(raw, state.sig_digits ? state.max_sig : width + state.max_fraction);
+    round_at(raw, state.sig_digits ? state.max_sig : width + state.max_fraction, state, negative);
     // A carry moves the exponent, and with it the width the mantissa keeps.
     exponent = state.notation == Notation::Scientific ? raw.exp - 1 : 3 * floor_div(raw.exp - 1, 3);
     width = raw.exp - exponent;
@@ -781,6 +973,39 @@ std::string split_text(const SplitText& split, int min_integer, const LocaleData
     integer = grouped_integer(integer, locale, grouping);
     if (split.fraction.empty()) return integer;
     return integer + std::string(locale.decimal) + split.fraction;
+}
+
+/// Which of the two roundings a priority keeps: the finer one under
+/// `morePrecision` and the coarser one under `lessPrecision`, the position of
+/// their last digit deciding. A tie — both round at the same digit — goes to
+/// the significant one under `morePrecision` and to the fraction one under
+/// `lessPrecision`, which is Node v22.22.3's answer.
+bool significant_answer_wins(int sig_last, int fraction_last, RoundingPriority priority) {
+    return priority == RoundingPriority::MorePrecision ? sig_last <= fraction_last : sig_last > fraction_last;
+}
+
+/// The answer both digit pairs give, the finer one kept under `morePrecision`
+/// and the coarser one under `lessPrecision` (ECMA-402 1.5): the fraction
+/// rounding writes its last digit at `-max_fraction`, the significant one at
+/// `exp - max_sig`, and the smaller of the two is the finer.
+SplitText either_precision(const std::string& fixed, const NumberFormatState& state, bool negative) {
+    const std::string text = round_fraction(fixed, state.max_fraction, state.min_fraction, state, negative);
+    SplitText by_fraction;
+    const std::size_t point = text.find('.');
+    by_fraction.integer = point == std::string::npos ? text : text.substr(0, point);
+    by_fraction.fraction = point == std::string::npos ? std::string() : text.substr(point + 1);
+    const SplitText by_sig = precision_split(fixed, state.min_sig, state.max_sig, state, negative);
+    const RawDigits raw = raw_digits_of(fixed);
+    return significant_answer_wins(raw.exp - state.max_sig, -state.max_fraction, state.rounding_priority) ? by_sig
+                                                                                                        : by_fraction;
+}
+
+/// `trailingZeroDisplay: "stripIfInteger"`: a rounded value that is an integer
+/// keeps no fraction digits at all, the minimum ones included, which is what
+/// Node v22.22.3 answers.
+SplitText strip_integer_zeros(SplitText split, bool strip) {
+    if (strip && split.fraction.find_first_not_of('0') == std::string::npos) split.fraction.clear();
+    return split;
 }
 
 // ---------------------------------------------------------------------------
@@ -891,10 +1116,11 @@ struct CompactDigits {
 /// the two is used (`123.456` keeps `123` from the fraction rounding, where two
 /// significant digits would answer `120`; `1.5` keeps `1.5`, where no fraction
 /// digit at all would answer `2`).
-CompactDigits compact_round(const std::string& fixed, int min_fraction, int max_fraction, int min_sig, int max_sig) {
+CompactDigits compact_round(const std::string& fixed, int min_fraction, int max_fraction, int min_sig, int max_sig,
+                            const NumberFormatState& state, bool negative) {
     const RawDigits raw = raw_digits_of(fixed);
     CompactDigits by_fraction;
-    const std::string text = round_fraction(fixed, max_fraction, 0);
+    const std::string text = round_fraction(fixed, max_fraction, 0, state, negative);
     const std::size_t point = text.find('.');
     by_fraction.split.integer = point == std::string::npos ? text : text.substr(0, point);
     by_fraction.split.fraction = point == std::string::npos ? std::string() : text.substr(point + 1);
@@ -906,10 +1132,10 @@ CompactDigits compact_round(const std::string& fixed, int min_fraction, int max_
     }
 
     CompactDigits by_sig;
-    by_sig.split = precision_split(fixed, min_sig, max_sig);
+    by_sig.split = precision_split(fixed, min_sig, max_sig, state, negative);
     by_sig.last = raw.exp - max_sig;
 
-    return by_sig.last < by_fraction.last ? by_sig : by_fraction;
+    return significant_answer_wins(by_sig.last, by_fraction.last, state.rounding_priority) ? by_sig : by_fraction;
 }
 
 /// The `one` category of a rounded compact number, which French and German
@@ -923,7 +1149,8 @@ bool compact_one(const std::string& locale, const SplitText& split) {
 /// The compact form of a finite, non-negative value: the pattern whose
 /// magnitude the value falls in, the digits rounded the way the notation rounds
 /// them, and the pattern's text after them.
-std::string compact_text(const NumberFormatState& state, const LocaleData& locale, const std::string& fixed) {
+std::string compact_text(const NumberFormatState& state, const LocaleData& locale, const std::string& fixed,
+                         bool negative) {
     const Grouping grouping = state.grouping == Grouping::Auto ? Grouping::Min2 : state.grouping;
     RawDigits raw = raw_digits_of(fixed);
     if (raw.digits == "0") {
@@ -944,13 +1171,14 @@ std::string compact_text(const NumberFormatState& state, const LocaleData& local
     CompactDigits rounded;
     for (int attempt = 0; attempt < 3; ++attempt) {
         const std::string scaled = digits_text(raw, raw.exp - divisor);
-        if (state.more_precision) {
-            // Neither digit option was named, so both pairs round.
-            rounded = compact_round(scaled, state.min_fraction, state.max_fraction, state.min_sig, state.max_sig);
+        if (state.rounding_priority != RoundingPriority::Auto) {
+            // Both pairs round, and the priority says which answer is kept.
+            rounded = compact_round(scaled, state.min_fraction, state.max_fraction, state.min_sig, state.max_sig, state,
+                                    negative);
         } else if (state.sig_digits) {
-            rounded.split = precision_split(scaled, state.min_sig, state.max_sig);
+            rounded.split = precision_split(scaled, state.min_sig, state.max_sig, state, negative);
         } else {
-            const std::string text = round_fraction(scaled, state.max_fraction, state.min_fraction);
+            const std::string text = round_fraction(scaled, state.max_fraction, state.min_fraction, state, negative);
             const std::size_t point = text.find('.');
             rounded.split.integer = point == std::string::npos ? text : text.substr(0, point);
             rounded.split.fraction = point == std::string::npos ? std::string() : text.substr(point + 1);
@@ -975,13 +1203,16 @@ std::string compact_text(const NumberFormatState& state, const LocaleData& local
         divisor = plain ? 0 : std::min(magnitude, 14) - (pattern.digits - 1);
     }
 
-    if (plain) return split_text(rounded.split, state.min_integer, locale, grouping);
+    if (plain) {
+        return split_text(strip_integer_zeros(rounded.split, state.strip_if_integer), state.min_integer, locale, grouping);
+    }
 
     const bool one = compact_one(state.locale, rounded.split);
     const bool exact_one = entry.exact_one && rounded.split.integer == "1" && rounded.split.fraction.empty();
     if (exact_one) return entry.exact_one;
     const CompactPattern chosen = compact_pattern((one && entry.one) ? entry.one : entry.other);
-    return split_text(rounded.split, state.min_integer, locale, grouping) + chosen.suffix;
+    return split_text(strip_integer_zeros(rounded.split, state.strip_if_integer), state.min_integer, locale, grouping) +
+           chosen.suffix;
 }
 
 std::string apply_number_affixes(const NumberFormatState& state, const LocaleData& locale,
@@ -1023,13 +1254,14 @@ std::string format_number(const NumberFormatState& state, const JsValue& argumen
         if (state.style == NumberStyle::Percent && !zero) integer += "00";
         std::string number;
         if (state.notation == Notation::Compact) {
-            return apply_number_affixes(state, locale, compact_text(state, locale, integer), negative, zero, false);
+            return apply_number_affixes(state, locale, compact_text(state, locale, integer, negative), negative, zero,
+                                        false);
         }
         if (!state.sig_digits && state.notation == Notation::Standard) {
             while (static_cast<int>(integer.size()) < state.min_integer) integer.insert(integer.begin(), '0');
             integer = grouped_integer(integer, locale, state.grouping);
             number = integer;
-            if (state.min_fraction > 0) {
+            if (state.min_fraction > 0 && !state.strip_if_integer) {
                 number += std::string(locale.decimal) + std::string(static_cast<std::size_t>(state.min_fraction), '0');
             }
             return apply_number_affixes(state, locale, number, negative, zero, false);
@@ -1040,11 +1272,11 @@ std::string format_number(const NumberFormatState& state, const JsValue& argumen
         // exponential notations.
         std::string text;
         if (state.notation == Notation::Standard) {
-            text = split_text(precision_split(integer, state.min_sig, state.max_sig), state.min_integer, locale,
-                              state.grouping);
+            text = split_text(precision_split(integer, state.min_sig, state.max_sig, state, negative), state.min_integer,
+                              locale, state.grouping);
         } else {
             int exponent = 0;
-            const SplitText split = exponent_split(integer, state, exponent);
+            const SplitText split = exponent_split(integer, state, exponent, negative);
             text = split_text(split, state.min_integer, locale, state.grouping) + "E" + std::to_string(exponent);
         }
         return apply_number_affixes(state, locale, text, negative, zero, false);
@@ -1069,31 +1301,39 @@ std::string format_number(const NumberFormatState& state, const JsValue& argumen
         std::string text;
         if (state.notation == Notation::Compact) {
             zero = value == 0.0;
-            number = compact_text(state, locale, shortest_decimal(value));
+            number = compact_text(state, locale, shortest_decimal(value), negative);
             return apply_number_affixes(state, locale, number, negative, zero, nan);
         }
-        if (state.notation == Notation::Standard && !state.sig_digits) {
+        if (state.notation == Notation::Standard && state.rounding_priority != RoundingPriority::Auto) {
+            const SplitText split = strip_integer_zeros(either_precision(shortest_decimal(value), state, negative),
+                                                        state.strip_if_integer);
+            const std::string all = split.integer + split.fraction;
+            zero = all.find_first_not_of('0') == std::string::npos;
+            text = split_text(split, state.min_integer, locale, state.grouping);
+        } else if (state.notation == Notation::Standard && !state.sig_digits) {
             // The plain path keeps the rounding it had: a fixed-point text
             // rounded at so many fraction digits and padded to the minimum.
-            const std::string digits = round_fraction(shortest_decimal(value), state.max_fraction,
-                                                      state.min_fraction);
+            const std::string digits = round_fraction(shortest_decimal(value), state.max_fraction, state.min_fraction,
+                                                      state, negative);
             zero = digits.find_first_not_of("0.") == std::string::npos;
             const std::size_t point = digits.find('.');
             SplitText split;
             split.integer = point == std::string::npos ? digits : digits.substr(0, point);
             split.fraction = point == std::string::npos ? std::string() : digits.substr(point + 1);
-            text = split_text(split, state.min_integer, locale, state.grouping);
+            text = split_text(strip_integer_zeros(split, state.strip_if_integer), state.min_integer, locale,
+                              state.grouping);
         } else {
             SplitText split;
             int exponent = 0;
             if (state.notation == Notation::Standard) {
-                split = precision_split(shortest_decimal(value), state.min_sig, state.max_sig);
+                split = precision_split(shortest_decimal(value), state.min_sig, state.max_sig, state, negative);
             } else {
-                split = exponent_split(shortest_decimal(value), state, exponent);
+                split = exponent_split(shortest_decimal(value), state, exponent, negative);
             }
-            const std::string all = split.integer + split.fraction;
+            const SplitText written = strip_integer_zeros(split, state.strip_if_integer);
+            const std::string all = written.integer + written.fraction;
             zero = all.find_first_not_of('0') == std::string::npos;
-            text = split_text(split, state.min_integer, locale, state.grouping);
+            text = split_text(written, state.min_integer, locale, state.grouping);
             if (state.notation != Notation::Standard) text += "E" + std::to_string(exponent);
         }
         number = text;
@@ -1277,24 +1517,71 @@ void apply_options(const JsValue& options_in, NumberFormatState& state) {
             js_throw_range_error("maximumSignificantDigits value is out of range.");
         }
     }
-    if (state.notation == Notation::Compact) {
-        // Both pairs round only while the script named neither: one named pair
-        // takes the rounding over, which is ECMA-402 1.5's `roundingPriority:
-        // "auto"`. A script that asks for both keeps `morePrecision`.
-        state.more_precision = !state.sig_digits && !fraction_named;
-    }
+    // Under the compact notation both pairs round — the finer answer kept —
+    // while the script names neither a digit option nor a priority: one named
+    // pair takes the rounding over, which is ECMA-402 1.5's `roundingPriority:
+    // "auto"`, and a script that asks for both keeps `morePrecision`.
 
-    // The rounding options of 2023 are read and validated in the standard's
-    // order; the rounding they ask for is not implemented.
+    // The rounding options of 2023 (ECMA-402 1.5, SetNumberFormatDigitOptions):
+    // the multiple the kept digit is a multiple of, how that digit is decided,
+    // which pair of digit options rounds, and whether a rounded integer keeps
+    // its fraction zeros. Read in the standard's order — after the digit
+    // options they round, before `compactDisplay` — and refused the way Node
+    // v22.22.3 refuses them.
+    bool priority_named = false;
     {
-        const JsValue rounding_increment = options.get_property("roundingIncrement");
-        if (!rounding_increment.is_undefined()) (void)js_to_number(rounding_increment);
+        const JsValue increment_value = options.get_property("roundingIncrement");
+        const std::string mode_text = read_enum_option(
+            options, "roundingMode",
+            {"ceil", "floor", "expand", "trunc", "halfCeil", "halfFloor", "halfExpand", "halfTrunc", "halfEven"},
+            "NumberFormat");
+        const std::string priority_text =
+            read_enum_option(options, "roundingPriority", {"auto", "morePrecision", "lessPrecision"}, "NumberFormat");
+        const std::string strip_text =
+            read_enum_option(options, "trailingZeroDisplay", {"auto", "stripIfInteger"}, "NumberFormat");
+        priority_named = !priority_text.empty();
+        if (priority_text == "morePrecision") state.rounding_priority = RoundingPriority::MorePrecision;
+        else if (priority_text == "lessPrecision") state.rounding_priority = RoundingPriority::LessPrecision;
+        if (mode_text == "ceil") state.rounding_mode = RoundingMode::Ceil;
+        else if (mode_text == "floor") state.rounding_mode = RoundingMode::Floor;
+        else if (mode_text == "expand") state.rounding_mode = RoundingMode::Expand;
+        else if (mode_text == "trunc") state.rounding_mode = RoundingMode::Trunc;
+        else if (mode_text == "halfCeil") state.rounding_mode = RoundingMode::HalfCeil;
+        else if (mode_text == "halfFloor") state.rounding_mode = RoundingMode::HalfFloor;
+        else if (mode_text == "halfTrunc") state.rounding_mode = RoundingMode::HalfTrunc;
+        else if (mode_text == "halfEven") state.rounding_mode = RoundingMode::HalfEven;
+        if (strip_text == "stripIfInteger") state.strip_if_integer = true;
+        if (!increment_value.is_undefined()) {
+            const double number = js_to_number(increment_value);
+            const double integer = std::isnan(number) ? 0.0 : std::trunc(number);
+            if (!(integer >= 1 && integer <= 5000) || !rounding_increment_allowed(static_cast<int>(integer))) {
+                js_throw_range_error("roundingIncrement value is out of range.");
+            }
+            state.rounding_increment = static_cast<int>(integer);
+            if (state.rounding_increment != 1) {
+                // A multiple of the increment counts in fraction digits only:
+                // the rounding type is `fractionDigits` while the script names
+                // no significant digits and asks for no priority — the compact
+                // notation's own `morePrecision` counting as one, since it is
+                // set when nothing is named.
+                const bool compact_default = state.notation == Notation::Compact && !priority_named &&
+                                             !state.sig_digits && !fraction_named;
+                const bool type_is_fraction =
+                    !state.sig_digits && state.rounding_priority == RoundingPriority::Auto && !compact_default;
+                if (!type_is_fraction) {
+                    js_throw_type_error(
+                        "roundingIncrement value is not 1 with significant digits or a roundingPriority: "
+                        "RoundingType is not fractionDigits");
+                }
+                if (state.min_fraction != state.max_fraction) {
+                    js_throw_range_error("maximumFractionDigits value is out of range.");
+                }
+            }
+        }
     }
-    (void)read_enum_option(options, "roundingMode",
-                           {"ceil", "floor", "expand", "trunc", "halfCeil", "halfFloor", "halfExpand", "halfTrunc", "halfEven"},
-                           "NumberFormat");
-    (void)read_enum_option(options, "roundingPriority", {"auto", "morePrecision", "lessPrecision"}, "NumberFormat");
-    (void)read_enum_option(options, "trailingZeroDisplay", {"auto", "stripIfInteger"}, "NumberFormat");
+    if (state.notation == Notation::Compact && !priority_named && !state.sig_digits && !fraction_named) {
+        state.rounding_priority = RoundingPriority::MorePrecision;
+    }
     // `compactDisplay` names the width of the compact patterns, and is read
     // whether or not the notation is compact (a bad value is a RangeError
     // either way); it answers only under `compact`.
@@ -2753,7 +3040,9 @@ struct PluralOperands {
 };
 
 PluralOperands plural_operands(double value, const PluralRulesState& state) {
-    const std::string text = round_fraction(shortest_decimal(std::fabs(value)), state.max_fraction, state.min_fraction);
+    const NumberFormatState rounding_defaults;
+    const std::string text = round_fraction(shortest_decimal(std::fabs(value)), state.max_fraction, state.min_fraction,
+                                            rounding_defaults, false);
     const std::size_t point = text.find('.');
     const std::string integer = point == std::string::npos ? text : text.substr(0, point);
     const std::string fraction = point == std::string::npos ? std::string() : text.substr(point + 1);
@@ -4518,7 +4807,7 @@ void install_intl_builtins(JsEnvironment& global) {
         // The rounding options are reported as the pair that rounds, in the
         // order Node v22.22.3 reports them: the significant digits when they
         // were asked for, else the fraction digits.
-        if (state->notation == Notation::Compact && state->more_precision) {
+        if (state->rounding_priority != RoundingPriority::Auto) {
             // Both pairs round under `morePrecision`, and both are reported, in
             // the order Node v22.22.3 and Chromium 158 report them.
             out.define_property("minimumFractionDigits", JsValue::make_number(state->min_fraction), PropertyMap::Default);
@@ -4547,6 +4836,20 @@ void install_intl_builtins(JsEnvironment& global) {
                                 PropertyMap::Default);
         }
         out.define_property("signDisplay", JsValue::make_string(sign_display_name(state->sign_display)),
+                            PropertyMap::Default);
+        // The four rounding options of 2023, as they were asked for (ECMA-402
+        // 1.5 reports each of them, and Node v22.22.3 in this order).
+        if (state->rounding_priority != RoundingPriority::Auto) {
+            out.define_property("roundingPriority", JsValue::make_string(rounding_priority_name(state->rounding_priority)),
+                                PropertyMap::Default);
+        } else {
+            out.define_property("roundingPriority", JsValue::make_string("auto"), PropertyMap::Default);
+        }
+        out.define_property("roundingIncrement", JsValue::make_number(state->rounding_increment), PropertyMap::Default);
+        out.define_property("roundingMode", JsValue::make_string(rounding_mode_name(state->rounding_mode)),
+                            PropertyMap::Default);
+        out.define_property("trailingZeroDisplay",
+                            JsValue::make_string(state->strip_if_integer ? "stripIfInteger" : "auto"),
                             PropertyMap::Default);
         return out;
     });

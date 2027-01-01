@@ -263,6 +263,14 @@ public:
     // Bands inherited from the nearest ancestor that owns floats, plus this
     // box's content origin relative to that ancestor.
     const std::vector<FloatBand>* inherited_bands{nullptr};
+    // The floats this box placed that reach below its border edge, in this
+    // box's content coordinates (y from its content top; left and right
+    // measured from its content edges). They are the bands that the lines
+    // after this box in its block must be shortened by (CSS 2.1 §9.5: a float
+    // belongs to the formatting context it is in, not to the block it is
+    // written in). Set by `layout_block`; empty for a box that establishes a
+    // block formatting context, and for a box that was not laid out as a block.
+    std::vector<FloatBand> escaping_bands;
 
     // --- vertical margin collapse (CSS 2.1 §8.3.1) -------------------------
     // Computed by `layout()` for in-flow block-level boxes. `collapsed_margin_top`

@@ -44,3 +44,11 @@ position); `docs/tasks/873-an-absolutely-positioned-box-among-text.md`, the file
 
 Verify the line position with `getBoundingClientRect` of the sibling's span in Chromium,
 and with `--dump-paint` in the engine, which draws the word at its line's pen.
+
+## Done by Phase 1787
+
+A block child's floats that reach below it are carried to the block that holds it, in its
+coordinates, so the lines after it are shortened by them (
+[phase](../phases/1787-a-float-that-overflows-its-block-bands-the-following-sibling.md),
+[finding](../findings/1787-a-float-that-overflows-its-block-bands-the-following-sibling.md)).
+The rest of row 873 stays open: the `rtl` pen and the vertical block-start edge.

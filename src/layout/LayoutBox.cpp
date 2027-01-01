@@ -1389,6 +1389,7 @@ void LayoutBox::layout(float containing_width, float containing_height) {
     if (!needs_layout && !child_needs_layout) {
         return;
     }
+    escaping_bands.clear();
 
     // Every way layout goes one level deeper passes through here (block, flex,
     // grid, table and inline layout all call layout() on their children), so
@@ -2026,6 +2027,9 @@ void LayoutBox::layout_block(float containing_width, bool cb_intrinsic,
     float lowest_float = -1.0f;         // bottom of the lowest float; -1 without one, as clearance_y says it
     float lowest_left_float = -1.0f;
     float lowest_right_float = -1.0f;
+    // Every band this box placed itself: its own floats, and the floats a block
+    // child reached past its bottom (below). Inherited bands are not in it.
+    std::vector<FloatBand> placed_here;
     auto add_band = [&](const FloatBand& band) {
         has_floats = true;
         lowest_float = std::max(lowest_float, band.bottom);
@@ -2034,6 +2038,31 @@ void LayoutBox::layout_block(float containing_width, bool cb_intrinsic,
         if (band.bottom > band.top) {
             float_bands.push_back(band);
             placement_index->add(band);
+            placed_here.push_back(band);
+        }
+    };
+    // CSS 2.1 §9.5: a float of a block child that reaches below that child is
+    // in this box's formatting context, so the lines after it are shortened by
+    // it too. A box with no floats of its own takes its inherited bands in
+    // first, as the inline pass does, so that they keep shortening those lines.
+    auto add_escaped_band = [&](const FloatBand& band) {
+        if (!placement_index) placement_index.emplace(dimensions.content.width);
+        if (!has_floats && inherited_bands && !inherited_bands->empty()) {
+            for (FloatBand inherited : *inherited_bands) {
+                inherited.top += inherited_bands_offset_y;
+                inherited.bottom += inherited_bands_offset_y;
+                float_bands.push_back(inherited);
+            }
+        }
+        add_band(band);
+    };
+    // The escaping bands of this box, for its parent (see `escaping_bands`).
+    auto export_escapes = [&]() {
+        escaping_bands.clear();
+        if (establishes_bfc()) return;
+        const float border_bottom = dimensions.content.height + dimensions.padding.bottom + dimensions.border.bottom;
+        for (const FloatBand& band : placed_here) {
+            if (band.bottom > border_bottom) escaping_bands.push_back(band);
         }
     };
 
@@ -2370,6 +2399,24 @@ void LayoutBox::layout_block(float containing_width, bool cb_intrinsic,
             pending_has_clearance = child->bottom_margin_has_clearance;
         }
 
+        // A block child's floats that reach below it are in this box's
+        // formatting context: the child is where it is now, so they are moved
+        // from its coordinates to this box's (the child's content origin, and
+        // the right edge, which is measured from this box's right edge).
+        if (!child->escaping_bands.empty() && !child->style->is_out_of_flow()) {
+            const float dx = child->dimensions.content.x - dimensions.content.x;
+            const float dy = child->dimensions.content.y - dimensions.content.y;
+            const float right_gap = (dimensions.content.x + dimensions.content.width) -
+                                    (child->dimensions.content.x + child->dimensions.content.width);
+            for (FloatBand band : child->escaping_bands) {
+                band.top += dy;
+                band.bottom += dy;
+                if (band.left > 0.0f) band.left += dx;
+                if (band.right > 0.0f) band.right += right_gap;
+                add_escaped_band(band);
+            }
+        }
+
         // A float that follows comes on this run's last line box when it fits
         // there (CSS 2.1 §9.5.1); any other child ends the run.
         if (child->box_type == BoxType::AnonymousBlock && !child->line_boxes.empty()) {
@@ -2407,6 +2454,7 @@ void LayoutBox::layout_block(float containing_width, bool cb_intrinsic,
         has_collapsed_margins = true;
         margin_self_collapsing = true;
         bottom_margin_has_clearance = false;
+        export_escapes();
         return;
     }
 
@@ -2629,6 +2677,7 @@ void LayoutBox::layout_block(float containing_width, bool cb_intrinsic,
                             child->dimensions.margin_box().width;
         }
     }
+    export_escapes();
 }
 
 namespace {

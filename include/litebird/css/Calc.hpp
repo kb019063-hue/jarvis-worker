@@ -1076,7 +1076,7 @@ inline bool folded_unit(const std::string& unit, std::string& key, double& facto
     if (unit == "turn") { key = "deg"; factor = 360.0; return true; }
     // Snipe: the container units are lengths too (grid_length_unit knows
     // them), so a value holding one is kept, not called a type error.
-    static const char* const kRelative[] = {"em", "rem", "ex", "ch", "vh", "vw", "vmin", "vmax",
+    static const char* const kRelative[] = {"em", "rem", "ex", "ch", "lh", "vh", "vw", "vmin", "vmax",
                                             "dvh", "dvw", "svh", "svw", "lvh", "lvw",
                                             "cqw", "cqh", "cqi", "cqb", "cqmin", "cqmax"};
     for (const char* known : kRelative) {

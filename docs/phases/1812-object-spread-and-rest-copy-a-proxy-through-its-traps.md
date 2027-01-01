@@ -92,6 +92,10 @@ called for an excluded key, `get` not called for a non-enumerable one, the
 proxy, a revoked proxy's `TypeError`, a throwing `get`'s message, and the
 `{...p, a: 9}` precedence.
 
+`make test`: 1,033 suites pass, then the run aborts at suite 906's timing
+budget (`getcomputedstyle_with_many_container_rules`, 200 ms for its 2-rule
+window) — the sandbox's own, which `main`'s tree aborts at here as well.
+
 ## Still open
 
 Nothing of this row. What the same helper still does not do is the `$262`

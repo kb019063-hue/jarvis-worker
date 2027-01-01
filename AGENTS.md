@@ -711,6 +711,8 @@ was when the last watch ended.
 | | | | |
 | [Accessibility beyond Element’s ARIA string reflection](docs/tasks/1421-accessibility-beyond-aria-strings.md) | `src/js/DomElementBindings.cpp`, `src/js/DomHtmlBindings.cpp`, `include/litebird/dom/Element.hpp` | Phase 1421 | L |
 | | | | |
+| **DOM accessor functions omit their get and set prefixes** ([task](docs/tasks/1804-dom-accessor-functions-omit-get-set-prefixes.md)) | | | |
+| | | | |
 | **Worker startup fails after the full suite but passes alone** ([task](docs/tasks/1638-worker-startup-fails-after-the-full-suite.md)) | | | |
 | | | | |
 | **The approved own-sanitizer-suite build exhausts sandbox headroom** ([task](docs/tasks/1638-own-sanitizer-suite-build-exhausts-sandbox-headroom.md)) | | | |

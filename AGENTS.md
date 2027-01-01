@@ -719,7 +719,7 @@ was when the last watch ended.
 | | | | |
 | **`font-variant`'s other components are dropped** ([task](docs/tasks/1349-small-caps-a-font-does-not-have.md)) | | [phase 1349](docs/phases/1349-font-variant-caps-asks-the-font-for-its-caps.md), [phase 1395](docs/phases/1395-small-caps-a-font-does-not-have-are-synthesized.md), [phase 1487](docs/phases/1487-font-feature-settings-asks-the-font-for-its-caps.md) (the raw tags), [phase 1506](docs/phases/1506-canvas-synthesised-caps-paint-at-the-size-they-measure.md) | found by 1349 |
 | | | | |
-| **A string that begins `@@` is a symbol key** ([task](docs/tasks/symbol-keys-have-their-own-key-type.md)) | | | |
+| **A string that begins `@@` is a symbol key** ([task](docs/tasks/1811-symbol-keys-have-their-own-key-type.md)) | | | |
 | | | | |
 | **The objects a tree hands out, by three implementations** ([task](docs/tasks/913-the-objects-a-tree-hands-out.md)) | | | |
 | | | | |

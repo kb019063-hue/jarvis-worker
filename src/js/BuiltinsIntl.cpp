@@ -787,12 +787,11 @@ SplitText exponent_split(const std::string& fixed, const NumberFormatState& stat
     return out;
 }
 
-/// The text of a split number: the integer part padded to the minimum and
-/// grouped, then the locale's decimal point and the fraction.
-/// The same split as `formatToParts` reads it: the integer digits in the
-/// groups the locale's separator makes, then the locale's decimal point and
-/// the fraction. The grouped text is split where `grouped_integer` put the
-/// separators, so the parts and `format()` cannot disagree.
+/// The split as `formatToParts` reads it: the integer part padded to the
+/// minimum and grouped, the integer digits in the groups the locale's
+/// separator makes, then the locale's decimal point and the fraction. The
+/// grouped text is split where `grouped_integer` put its separators, so the
+/// parts and `format()` cannot disagree.
 std::vector<NumberText> split_parts(const SplitText& split, int min_integer, const LocaleData& locale,
                                     Grouping grouping) {
     std::vector<NumberText> out;
@@ -818,6 +817,8 @@ std::vector<NumberText> split_parts(const SplitText& split, int min_integer, con
     return out;
 }
 
+/// The text of a split number, which is the parts above written one after
+/// another.
 std::string split_text(const SplitText& split, int min_integer, const LocaleData& locale, Grouping grouping) {
     return parts_text(split_parts(split, min_integer, locale, grouping));
 }

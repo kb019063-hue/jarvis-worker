@@ -349,7 +349,7 @@ nodding through a listing that has rotted.
 
 Three rules of the family shipped with Phase 1440 and are the reason the count was 569
 and not 522; a fourth, `body-handler-own-attribute`, came with Phase 1525, and Phase 1766
-retired a fifth, `shadow-retarget-related-target`, and Phase 1794 a sixth,
+retired a fifth, `shadow-retarget-related-target`, and Phase 1796 a sixth,
 `is-trusted-not-an-own-accessor`, which is why the nine below are the 251 subtests
 that are left:
 

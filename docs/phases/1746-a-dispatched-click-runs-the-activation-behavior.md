@@ -6,8 +6,10 @@ big half of `url/` out of the listing; the biggest piece of `dom/events` left th
 rather than a missing subsystem was 28 rows under
 [`form-activation-on-dispatched-click`](../findings/1746-a-word-that-named-the-test-and-not-the-cause.md),
 spread over `Event-dispatch-click.html` (7), its `.tentative` sibling (2) and
-`Event-dispatch-single-activation-behavior.html` (19). They are gone: the family reads
-**642 of 868** and the listing has ten words for what remains.
+`Event-dispatch-single-activation-behavior.html` (19). They are gone: on the head that lands the
+family reads **644 of 868** and the listing has **nine** words for what remains — this phase took
+one of the ten its base carried, and Phase 1766, which landed on `main` while this one was going,
+took `shadow-retarget-related-target`.
 
 ## What was wrong, in the four places it was wrong
 
@@ -67,14 +69,14 @@ browsing context it does not have, and is named below rather than left implied.
 | check | result |
 | :-- | :-- |
 | the three files | `Event-dispatch-click.html` **33/33**, `Event-dispatch-click.tentative.html` 6/6, `Event-dispatch-single-activation-behavior.html` **132/132** |
-| `dom/events` | **642 of 868** in 179 files, **226** listed in 220 rows, 0 unlisted — the family's words went from eleven to ten |
-| `make wpt` | **20,342 of 20,836** in 513 files, **494** listed in 488 rows, 0 unlisted; `WPT_FLOOR` 20,314 → 20,342 |
+| `dom/events` | **644 of 868** in 179 files, **224** listed in 218 rows, 0 unlisted — eleven words on this phase's base, nine on the head that lands |
+| `make wpt` | **20,355 of 20,855** in 521 files, **500** listed in **494** rows, 0 unlisted; `WPT_FLOOR` 20,328 → 20,355 |
 | the listing | 28 lines out, none added, none renamed; `form-activation-on-dispatched-click` is retired |
 | `tests/suites/1746-…cpp` | 13 readings; with the four engine files back at `main` it stops at its `disabled` sentence |
 | the other families | css 255, domparsing 7, url 5, encoding/streams/fetch 0 — unchanged, counted by `--filter` |
-| the corpora | tree-construction 1,973/1,973; DOM 678/678; URL 1,188/1,188; XML 1,718/1,718; JS 1,202/1,203; `run_wpt.py --self-test` 42/42; `check_srcs` 144 sources 0 problems |
+| the corpora | JS 1,203/1,203; DOM 678/678; URL 1,188/1,188; XML 1,718/1,718; random trees 6,000/6,000 equal to corrected parse5 (`make diff-trees`); `run_wpt.py --self-test` 42/42; `check_srcs` 145 sources 0 problems |
 
-The total fell by one, from 20,837 to 20,836: `Event-dispatch-click.html` had a `(harness)` row
+The total fell by one, 20,856 to 20,855 (and the family with it, 869 to 868): `Event-dispatch-click.html` had a `(harness)` row
 beside its 27 real subtests, an error the harness reported because the page went wrong, and the run
 no longer reports it.
 
@@ -85,7 +87,7 @@ no longer reports it.
   browsing context here to create it in, so the value is read and dropped.
 - **`beforetoggle` on `<details>`.** The standard fires it for popovers and dialogs; a details
   element's open state change fires `toggle` only, which is what was needed and done.
-- **The remaining ten words of `dom/events`** are mostly absent machinery rather than rules: 78
+- **The remaining nine words of `dom/events`** are mostly absent machinery rather than rules: 78
   rows want a scroll that fires `scrollend`, 61 want a `testdriver` input channel this runner has
   no half of, 49 want scroll-linked animation timelines, and 12 are the fully-active listeners
   that open pull request #1515 already holds. `window-event-semantics` (6),

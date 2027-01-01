@@ -142,7 +142,7 @@ void register_fetch_proto(JsObject* FetchRealmProtos::* member, JsObject* proto)
 
 void set_to_string_tag(JsValue& proto, const char* tag) {
     if (!proto.object_val) return;
-    auto& slot = proto.object_val->properties.entry("@@toStringTag");
+    auto& slot = proto.object_val->properties.entry("@@\x01toStringTag");
     slot.second = JsValue::make_string(tag);
     slot.flags = PropertyMap::Configurable;
 }
@@ -276,7 +276,7 @@ bool is_valid_referrer_policy(std::string_view p) {
 
 bool is_url_search_params_js(const JsValue& val) {
     if (!val.is_object()) return false;
-    JsValue tag = val.get_property("@@toStringTag");
+    JsValue tag = val.get_property("@@\x01toStringTag");
     return tag.type == JsType::String && tag.to_string() == "URLSearchParams";
 }
 
@@ -1492,6 +1492,16 @@ JsValue FetchAPI::fetch(const std::vector<JsValue>& args,
     if (args.empty()) {
         return Promise::make_rejected(make_type_error_value("fetch requires at least 1 argument"));
     }
+    // A document the window's tree has let go of starts no request, and
+    // Chromium 158 answers one with a rejected promise rather than a throw:
+    // `TypeError: Failed to execute 'fetch' on 'Window': The global scope is
+    // shutting down.` This engine's realm is retained rather than shutting
+    // down, so the words are its own; the shape, a rejected `TypeError`, is
+    // the browser's (Phase 1759).
+    if (context.document_still_active && !context.document_still_active()) {
+        return Promise::make_rejected(make_type_error_value(
+            "Failed to execute 'fetch' on 'Window': this document is not fully active"));
+    }
 
     std::shared_ptr<RequestObject> req;
     try {
@@ -1602,6 +1612,18 @@ JsValue FetchAPI::fetch(const std::vector<JsValue>& args,
             return;
         }
 
+        // The document a `fetch()` was made from can leave the window's tree
+        // while the request is in flight. Chromium 158 answers such a fetch
+        // `TypeError: Failed to fetch`, the same rejection a network error
+        // gives, and this asks the host the same question before the request
+        // goes out and again before the answer is handed over (Phase 1759).
+        const auto document_gone = [&req_context]() {
+            return req_context.document_still_active && !req_context.document_still_active();
+        };
+        if (document_gone()) {
+            Promise::reject(pdata, make_type_error_value("Failed to fetch"));
+            return;
+        }
         if (req_context.csp && !req_context.csp->allows_url("connect-src", url, req_context.document_url)) {
             Promise::reject(pdata, make_type_error_value("Refused by Content-Security-Policy connect-src"));
             return;
@@ -1617,6 +1639,11 @@ JsValue FetchAPI::fetch(const std::vector<JsValue>& args,
                 : (signal->reason().is_truthy() ? signal->reason()
                                                 : JsValue::make_string("AbortError: The operation was aborted"));
             Promise::reject(pdata, reason);
+            return;
+        }
+
+        if (document_gone()) {
+            Promise::reject(pdata, make_type_error_value("Failed to fetch"));
             return;
         }
 

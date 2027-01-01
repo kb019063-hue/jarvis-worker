@@ -568,7 +568,7 @@ std::shared_ptr<CacheStorageExotic> storage_of(const JsValue& value) {
 
 void set_to_string_tag(JsValue& proto, const char* tag) {
     if (!proto.object_val) return;
-    auto& slot = proto.object_val->properties.entry("@@toStringTag");
+    auto& slot = proto.object_val->properties.entry("@@\x01toStringTag");
     slot.second = JsValue::make_string(tag);
     slot.flags = PropertyMap::Configurable;
 }

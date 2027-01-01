@@ -6,7 +6,7 @@
       "name": "cbr_44100.mp3",
       "path": "tests/media/mp3/cbr_44100.mp3",
       "kind": "mp3",
-      "made_by": "PyAV (ffmpeg) mux of libmp3lame CBR 128 kbps mono 44.1 kHz, 1 s; the decode is refused here (no MP3 decoder), the frame walk is graded against ffmpeg's demux",
+      "made_by": "PyAV (ffmpeg) mux of libmp3lame CBR 128 kbps mono 44.1 kHz, 1 s; the frame walk and the MPEG-1 Layer III decode are graded against ffmpeg",
       "pyav_opens": true,
       "expect": {
         "container": "mp3",
@@ -23,7 +23,14 @@
         "duration_ns_at_least": 40000000,
         "pyav_duration_us": 1018776,
         "xing_frames": 40,
-        "xing_bytes": 17135
+        "xing_bytes": 17135,
+        "decode": {
+          "layer": 3,
+          "pcm_written": true,
+          "pcm_frames": 44928,
+          "pcm_md5": "ac43bab537789fc6f6253a88ed4a795d",
+          "max_diff_bound": 1
+        }
       },
       "note": "the container's duration is frames times samples per frame; ffmpeg's is shorter by the encoder's delay, which is its own fact"
     },
@@ -45,9 +52,208 @@
         "samples_per_frame": 1152,
         "has_xing": true,
         "xing_frames": 40,
-        "xing_bytes": 16926
+        "xing_bytes": 16926,
+        "decode": {
+          "layer": 3,
+          "pcm_written": true,
+          "pcm_frames": 44928,
+          "pcm_md5": "bbfcb71088aae982577f02203b38e487",
+          "max_diff_bound": 1
+        }
       },
       "note": "the Xing count is lame's own (its delay frame is outside it), the frame walk's count is the file's; both are graded as recorded facts"
+    },
+    {
+      "name": "cbr_22050.mp3",
+      "path": "tests/media/mp3/cbr_22050.mp3",
+      "kind": "mp3",
+      "made_by": "PyAV (ffmpeg) mux of libmp3lame CBR 64 kbps mono 22050 Hz, 1 s of gated sines (the gating forces window switching); the frame walk and the MPEG2 Layer III decode are graded against ffmpeg",
+      "pyav_opens": true,
+      "expect": {
+        "container": "mp3",
+        "status": "Ok",
+        "version": "MPEG2",
+        "layer": 3,
+        "bitrate": 64,
+        "rate": 22050,
+        "channels": 1,
+        "frames": 42,
+        "pyav_packets": 42,
+        "samples_per_frame": 576,
+        "has_xing": true,
+        "duration_ns_at_least": 40000000,
+        "pyav_duration_us": 1018776,
+        "xing_frames": 41,
+        "xing_bytes": 8776,
+        "decode": {
+          "layer": 3,
+          "pcm_written": true,
+          "pcm_frames": 22464,
+          "pcm_md5": "9c6d94157ff7df05ac94086fc88851ab",
+          "max_diff_bound": 1
+        }
+      },
+      "note": "the container's duration is frames times samples per frame; ffmpeg's is shorter by the encoder's delay, which is its own fact"
+    },
+    {
+      "name": "cbr_24000.mp3",
+      "path": "tests/media/mp3/cbr_24000.mp3",
+      "kind": "mp3",
+      "made_by": "PyAV (ffmpeg) mux of libmp3lame CBR 64 kbps stereo 24000 Hz, 1 s of gated sines (the gating forces window switching); the frame walk and the MPEG2 Layer III decode are graded against ffmpeg",
+      "pyav_opens": true,
+      "expect": {
+        "container": "mp3",
+        "status": "Ok",
+        "version": "MPEG2",
+        "layer": 3,
+        "bitrate": 64,
+        "rate": 24000,
+        "channels": 2,
+        "frames": 45,
+        "pyav_packets": 45,
+        "samples_per_frame": 576,
+        "has_xing": true,
+        "duration_ns_at_least": 40000000,
+        "pyav_duration_us": 1008000,
+        "xing_frames": 44,
+        "xing_bytes": 8640,
+        "decode": {
+          "layer": 3,
+          "pcm_written": true,
+          "pcm_frames": 24192,
+          "pcm_md5": "4e4a77dea0f24ec3b3b37ef8e21df92a",
+          "max_diff_bound": 1
+        }
+      },
+      "note": "the container's duration is frames times samples per frame; ffmpeg's is shorter by the encoder's delay, which is its own fact"
+    },
+    {
+      "name": "cbr_16000.mp3",
+      "path": "tests/media/mp3/cbr_16000.mp3",
+      "kind": "mp3",
+      "made_by": "PyAV (ffmpeg) mux of libmp3lame CBR 64 kbps mono 16000 Hz, 1 s of gated sines (the gating forces window switching); the frame walk and the MPEG2 Layer III decode are graded against ffmpeg",
+      "pyav_opens": true,
+      "expect": {
+        "container": "mp3",
+        "status": "Ok",
+        "version": "MPEG2",
+        "layer": 3,
+        "bitrate": 64,
+        "rate": 16000,
+        "channels": 1,
+        "frames": 31,
+        "pyav_packets": 31,
+        "samples_per_frame": 576,
+        "has_xing": true,
+        "duration_ns_at_least": 40000000,
+        "pyav_duration_us": 1008000,
+        "xing_frames": 30,
+        "xing_bytes": 8928,
+        "decode": {
+          "layer": 3,
+          "pcm_written": true,
+          "pcm_frames": 16128,
+          "pcm_md5": "7a571a4461074411ad1de446fa7c985e",
+          "max_diff_bound": 1
+        }
+      },
+      "note": "the container's duration is frames times samples per frame; ffmpeg's is shorter by the encoder's delay, which is its own fact"
+    },
+    {
+      "name": "cbr_11025.mp3",
+      "path": "tests/media/mp3/cbr_11025.mp3",
+      "kind": "mp3",
+      "made_by": "PyAV (ffmpeg) mux of libmp3lame CBR 64 kbps mono 11025 Hz, 1 s of gated sines (the gating forces window switching); the frame walk and the MPEG2.5 Layer III decode are graded against ffmpeg",
+      "pyav_opens": true,
+      "expect": {
+        "container": "mp3",
+        "status": "Ok",
+        "version": "MPEG2.5",
+        "layer": 3,
+        "bitrate": 64,
+        "rate": 11025,
+        "channels": 1,
+        "frames": 23,
+        "pyav_packets": 23,
+        "samples_per_frame": 576,
+        "has_xing": true,
+        "duration_ns_at_least": 40000000,
+        "pyav_duration_us": 1044898,
+        "xing_frames": 22,
+        "xing_bytes": 9612,
+        "decode": {
+          "layer": 3,
+          "pcm_written": true,
+          "pcm_frames": 11520,
+          "pcm_md5": "9119c36b8832aa2dd5a00370bf98b82f",
+          "max_diff_bound": 1
+        }
+      },
+      "note": "the container's duration is frames times samples per frame; ffmpeg's is shorter by the encoder's delay, which is its own fact"
+    },
+    {
+      "name": "cbr_12000.mp3",
+      "path": "tests/media/mp3/cbr_12000.mp3",
+      "kind": "mp3",
+      "made_by": "PyAV (ffmpeg) mux of libmp3lame CBR 64 kbps stereo 12000 Hz, 1 s of gated sines (the gating forces window switching); the frame walk and the MPEG2.5 Layer III decode are graded against ffmpeg",
+      "pyav_opens": true,
+      "expect": {
+        "container": "mp3",
+        "status": "Ok",
+        "version": "MPEG2.5",
+        "layer": 3,
+        "bitrate": 64,
+        "rate": 12000,
+        "channels": 2,
+        "frames": 24,
+        "pyav_packets": 24,
+        "samples_per_frame": 576,
+        "has_xing": true,
+        "duration_ns_at_least": 40000000,
+        "pyav_duration_us": 1008000,
+        "xing_frames": 23,
+        "xing_bytes": 9216,
+        "decode": {
+          "layer": 3,
+          "pcm_written": true,
+          "pcm_frames": 12096,
+          "pcm_md5": "d6ffd48bfc1ddb432a38b92a4f719afc",
+          "max_diff_bound": 1
+        }
+      },
+      "note": "the container's duration is frames times samples per frame; ffmpeg's is shorter by the encoder's delay, which is its own fact"
+    },
+    {
+      "name": "cbr_8000.mp3",
+      "path": "tests/media/mp3/cbr_8000.mp3",
+      "kind": "mp3",
+      "made_by": "PyAV (ffmpeg) mux of libmp3lame CBR 64 kbps mono 8000 Hz, 1 s of gated sines (the gating forces window switching); the frame walk and the MPEG2.5 Layer III decode are graded against ffmpeg",
+      "pyav_opens": true,
+      "expect": {
+        "container": "mp3",
+        "status": "Ok",
+        "version": "MPEG2.5",
+        "layer": 3,
+        "bitrate": 64,
+        "rate": 8000,
+        "channels": 1,
+        "frames": 17,
+        "pyav_packets": 17,
+        "samples_per_frame": 576,
+        "has_xing": true,
+        "duration_ns_at_least": 40000000,
+        "pyav_duration_us": 1008000,
+        "xing_frames": 16,
+        "xing_bytes": 9792,
+        "decode": {
+          "layer": 3,
+          "pcm_written": true,
+          "pcm_frames": 8064,
+          "pcm_md5": "6294f56e65a5f5c99e66b8ea88ae7396",
+          "max_diff_bound": 1
+        }
+      },
+      "note": "the container's duration is frames times samples per frame; ffmpeg's is shorter by the encoder's delay, which is its own fact"
     },
     {
       "name": "xing_hand_44100.mp3",
@@ -72,7 +278,14 @@
         "has_xing": true,
         "xing_frames": 10,
         "xing_bytes": 4180,
-        "duration_ns": 261224489
+        "duration_ns": 261224489,
+        "decode": {
+          "layer": 3,
+          "pcm_written": true,
+          "pcm_frames": 10368,
+          "pcm_md5": "135bda876927d92beb4543ca84251df1",
+          "max_diff_bound": 1
+        }
       }
     },
     {

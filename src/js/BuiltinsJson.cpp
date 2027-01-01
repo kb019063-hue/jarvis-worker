@@ -892,7 +892,7 @@ void install_json_builtins(JsIntrinsics& realm) {
         return JsValue::make_boolean(is_raw_json(js_arg(args, 0)));
     });
 
-    json.define_property("@@toStringTag", JsValue::make_string("JSON"), PropertyMap::Configurable);
+    json.define_property("@@\x01toStringTag", JsValue::make_string("JSON"), PropertyMap::Configurable);
     realm.add_global("JSON", json);
 }
 

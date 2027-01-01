@@ -540,8 +540,8 @@ void setup_decoder(JsObject* proto, JsValue& constructor) {
     });
 
     // `@@toStringTag`, so `Object.prototype.toString.call(d)` says what it is.
-    proto->properties.entry("@@toStringTag").second = JsValue::make_string("TextDecoder");
-    proto->properties.entry("@@toStringTag").flags = PropertyMap::Configurable;
+    proto->properties.entry("@@\x01toStringTag").second = JsValue::make_string("TextDecoder");
+    proto->properties.entry("@@\x01toStringTag").flags = PropertyMap::Configurable;
 
     constructor.define_property("prototype", JsValue::make_object(proto), 0);
 }
@@ -641,8 +641,8 @@ void setup_encoder(JsObject* proto, JsValue& constructor) {
         return result;
     });
 
-    proto->properties.entry("@@toStringTag").second = JsValue::make_string("TextEncoder");
-    proto->properties.entry("@@toStringTag").flags = PropertyMap::Configurable;
+    proto->properties.entry("@@\x01toStringTag").second = JsValue::make_string("TextEncoder");
+    proto->properties.entry("@@\x01toStringTag").flags = PropertyMap::Configurable;
 
     constructor.define_property("prototype", JsValue::make_object(proto), 0);
 }

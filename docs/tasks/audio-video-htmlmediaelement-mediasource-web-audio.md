@@ -125,8 +125,53 @@ refused them ([`docs/phases/1704-lsf-mpeg-audio-decode.md`](docs/phases/1704-lsf
 the mp3 family gains four LSF fixtures (encoded Layer II at
 22.05 kHz mono and 24 kHz stereo, hand-built Layer I at 22.05 kHz
 and MPEG-2.5 Layer II at 11.025 kHz) graded against FFmpeg's own
-decode, and the demux half stands at 565/565. Layer III (in both
-extensions) and the HTMLMediaElement wiring stay open.
+decode, and the demux half stands at 565/565.
+**#1728** (31 December 2026) lands MPEG-1 Layer III — the piece
+#1567 and #1704 both recorded as its own: side information and
+scalefactors (scfsi reuse included), the bit reservoir with the
+Xing/Info header frame skipped into it, the 34 Huffman codebooks
+with the count-1 rewind rule, mid/side and intensity stereo, the
+MDCT hybrid into the shared synthesis, and the LAME/Lavf tag's
+gapless trim through the 529-sample priming
+([`docs/phases/1728-mpeg1-layer-iii-decode.md`](docs/phases/1728-mpeg1-layer-iii-decode.md),
+[finding 1728](docs/findings/1728-the-band-the-count1-region-filled.md));
+the corpus's CBR, VBR and hand-built Layer III fixtures decode
+within one s16 step of FFmpeg, exact frame counts. The LSF
+extension's Layer III stays open.
+**#1711** (31 December 2026) wires the element to the demuxed
+containers — the wiring named open since #1464: the element's load
+path sniffs every container the row's demuxers parse and answers what
+the engine can honestly answer. Files whose audio decodes (WAV PCM,
+an MP4's PCM tracks, MPEG audio's layers I and II and MPEG-1
+layer III (the decoder #1728 landed), a TS or PS audio track whose PES payload is
+layer 1/2) load metadata —
+`HAVE_ENOUGH_DATA`, the container's own duration (the MP4 track's
+`mdhd` arithmetic, the MP3 demuxer's frames-times-samples, the
+TS/PS PES PTS span over the 90 kHz clock), `buffered` and
+`currentSrc` set; files whose codecs stay refused (vorbis, opus,
+flac, the extension's
+layer III, AAC, avc1, every WebM codec) answer the
+resource-selection failure the specification answers —
+`MEDIA_ERR_SRC_NOT_SUPPORTED` with the codec's recorded refusal
+reason, `HAVE_NOTHING`, NaN duration, `currentSrc` empty — so
+`play()` rejects `NotSupportedError` instead of resolving into
+silence. The corpus's `audio_video` half grows to 25 cases (38/38
+with the demux-fixtures arms' families), and `canPlayType`'s answers
+stay with a mended comment
+([`docs/phases/1711-media-element-container-wiring.md`](docs/phases/1711-media-element-container-wiring.md),
+[finding 1711](docs/findings/1711-the-demuxers-facts-are-not-the-elements-facts.md)).
+The compressed codecs themselves stay open.
+within one s16 step of FFmpeg, exact frame counts.
+**#1767** (31 December 2026) lands the extension's Layer III on
+the same machinery: the 8-bit main_data_begin side information
+with one granule per frame, the 9-bit scalefac_compress expansion
+and its band-count tables, six new rate tables (mixed blocks
+with six long bands), the start/stop blocks' wider first region,
+and the extension's power-of-two intensity ratios
+([`docs/phases/1767-lsf-layer-iii-decode.md`](docs/phases/1767-lsf-layer-iii-decode.md),
+[finding 1767](docs/findings/1767-twenty-seven-pairs-in-region-zero.md));
+the mp3 family gains six LSF fixtures, every rate covered, and
+the demux half stands at 760/760.
 
 ## Files
 

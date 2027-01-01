@@ -202,22 +202,26 @@ def main(probe: str, check_node: bool = False) -> int:
             if node.stdout != 'SyntaxError\n':
                 raise AssertionError(f'{case.source!r}: Node did not report SyntaxError: {node.stdout!r}')
 
-    # These are real programs; unlike the separate method-body compiler test,
-    # they currently refuse before the VM can execute the method. Assert the
-    # AST's observable error and independently verify its kind with Node.
-    for case in oracle.SUPER_REFUSES:
-        kind = 'TypeError' if 'null.boom' in case.source else 'ReferenceError'
-        actual = oracle.run_probe(probe, case.source)
+    # These `delete super` programs now execute on both AST and VM; verify
+    # that both throw the expected error kind and independently match Node.
+    super_delete_cases = [
+        ("class A{m(){delete super.x}} new A().m()", "ReferenceError"),
+        ("class A{m(){delete super[null.boom]}} new A().m()", "TypeError"),
+        ("class A{static m(){delete super.x}} A.m()", "ReferenceError"),
+        ("var o={m(){delete super.x}};o.m()", "ReferenceError"),
+    ]
+    for source, kind in super_delete_cases:
+        actual = oracle.run_probe(probe, source)
         if (not actual.get('ast', '').startswith(f'err:object:{kind}:') or
-                not oracle.is_refusal(actual.get('vm', ''))):
-            raise AssertionError(f'{case.source!r}: expected AST {kind} and VM refusal: {actual!r}')
+                actual.get('vm') != actual.get('ast')):
+            raise AssertionError(f'{source!r}: expected AST/VM {kind} agreement: {actual!r}')
         if check_node:
-            code = ('try{(0,eval)(' + json.dumps(case.source) +
+            code = ('try{(0,eval)(' + json.dumps(source) +
                     ');console.log("accepted")}catch(e){console.log(e.name)}')
             node = subprocess.run(['node', '-e', code], capture_output=True,
                                   text=True, timeout=10, check=True)
             if node.stdout != kind + '\n':
-                raise AssertionError(f'{case.source!r}: Node did not report {kind}: {node.stdout!r}')
+                raise AssertionError(f'{source!r}: Node did not report {kind}: {node.stdout!r}')
 
     # The expression itself runs once, but its result is not coerced into a
     # property key. Node independently checks the original source and result.
@@ -229,7 +233,7 @@ def main(probe: str, check_node: bool = False) -> int:
     ]
     for source, expected in super_witnesses:
         actual = oracle.run_probe(probe, source)
-        if actual.get('ast') != 'ok:string:' + expected or not oracle.is_refusal(actual.get('vm', '')):
+        if actual.get('ast') != 'ok:string:' + expected or actual.get('vm') != actual.get('ast'):
             raise AssertionError(f'{source!r}: unexpected observation {actual!r}')
         if check_node:
             node = subprocess.run(['node', '-e', 'console.log((0,eval)(' + json.dumps(source) + '))'],

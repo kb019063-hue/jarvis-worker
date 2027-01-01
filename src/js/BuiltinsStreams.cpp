@@ -2309,7 +2309,7 @@ JsObject* iterator_prototype(Realm& realm) {
                 return iter_result(kept[0], true);
             });
         });
-        auto& tag = cell->properties.entry("@@toStringTag");
+        auto& tag = cell->properties.entry("@@\x01toStringTag");
         tag.second = str("ReadableStream AsyncIterator");
         tag.flags = PropertyMap::Configurable;
         return value;

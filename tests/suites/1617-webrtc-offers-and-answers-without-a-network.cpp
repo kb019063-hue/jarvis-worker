@@ -181,7 +181,8 @@ TEST(webrtc_offers_and_answers_without_a_network) {
            "true,0,0,ufrag1");
     assert(ev("(function () { var j = cand.toJSON(); return [j.candidate !== undefined, j.sdpMid, j.sdpMLineIndex,"
               " j.usernameFragment].join(','); })()") == "true,0,0,ufrag1");
-    assert(ev("new RTCIceCandidate({candidate: 'candidate:1 1 UDP 2130706431 192.0.2.1 9 typ host'}).sdpMid") == "null");
+    assert(ev("new RTCIceCandidate({candidate: 'candidate:1 1 UDP 2130706431 192.0.2.1 9 typ host', sdpMLineIndex: 0}).sdpMid") == "null");
+    assert(ev("(function () { try { new RTCIceCandidate({candidate: 'candidate:1 1 UDP 2130706431 192.0.2.1 9 typ host'}); return 'no throw'; } catch (e) { return e.constructor.name; } })()") == "TypeError");
     assert(ev("(function () { try { new RTCIceCandidate({}); return 'no throw'; } catch (e) { return e.constructor.name; } })()") == "TypeError");
     assert(ev("(function () { try { RTCIceCandidate(); return 'no throw'; } catch (e) { return e.constructor.name; } })()") == "TypeError");
 

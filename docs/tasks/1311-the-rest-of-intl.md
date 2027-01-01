@@ -53,10 +53,18 @@ the component options — `weekday`, `era`, `year`, `month`, `day`, `hour`,
   ([finding 1678](../findings/1678-the-notation-was-read-and-ignored.md)): the
   mantissa carries the fraction digits, the significant digits are ECMA-402
   1.5's ToRawPrecision, the BigInt door answers both, and `resolvedOptions()`
-  reports `notation` and the significant pair. Two things that phase leaves
-  here: **`compact` notation is read and answers standard notation** (its three
-  widths are CLDR patterns per locale, which this engine does not carry), and
-  the four 2023 rounding options are still refused by name. One measured
+  reports `notation` and the significant pair. **`compact` notation landed in
+  [phase 1750](../phases/1750-the-compact-form-of-a-number.md)**
+  ([finding 1750](../findings/1750-compact-was-standard-under-another-name.md)):
+  CLDR's short and long patterns for the four locales over the magnitudes 10^3
+  to 10^14, ECMA-402 1.5's `morePrecision` rounding (fraction digits none,
+  significant digits two, the finer kept), `min2` grouping (`1000T`, `10,000T`),
+  `compactDisplay` and both rounding pairs in `resolvedOptions()`, and
+  `useGrouping` in its four values. That phase also mended a crash Phase 1678
+  left in `precision_split` (`{maximumSignificantDigits: 2}.format(9.99)`).
+  What is left here: the four 2023 rounding options are still refused by name,
+  and no compact pattern is carried above 10^14 (the last one is reused, as the
+  browser reuses it). One measured
   disagreement is written down there: Chromium 158 drops a currency's own
   fraction digits under an exponential notation (`€1.235E4`) where Node
   v22.22.3 keeps them (`€1.23E4`), and the engine follows the browser.
@@ -95,8 +103,19 @@ the component options — `weekday`, `era`, `year`, `month`, `day`, `hour`,
   uses for this pattern. `en-GB` followed in [phase 1568](../phases/1568-intl-relativetimeformat-en-gb.md),
   and `de` and `de-DE` in [phase 1600](../phases/1600-intl-relativetimeformat-de.md).
   `fr` and `fr-FR` landed in [phase 1628](../phases/1628-intl-relativetimeformat-fr.md),
-  including French patterns, narrow signs, spacing and plural operands. `ja`
-  and `supportedLocalesOf` remain open.
+  including French patterns, narrow signs, spacing and plural operands; `ja`
+  and `ja-JP` landed in [phase 1730](../phases/1730-intl-relativetimeformat-ja.md),
+  with Japanese unit words, the auto words (`今`, `1 分以内`, `一昨日`,
+  `先週`, `前四半期`, `今年`), the narrow style's missing space and `前`/`後`
+  suffixes. `supportedLocalesOf` remains open.
+- **A number at the ends of the range**, found by Phase 1750's fuzz of the
+  compact formatters and outside their path: `style: "percent"` scales by 100 as
+  a `double`, so `1e308` is `∞%` where Chromium 158 writes its 309 digits, and
+  `5e-324` loses the browser's last digit; and `Intl.PluralRules`'s French rule
+  puts a whole million at 10^18 in `many` where Chromium puts it in `one`, which
+  a French `compactDisplay: "long"` form above 10^14 shows as `billions` against
+  `billion` ([phase 1750](../phases/1750-the-compact-form-of-a-number.md),
+  [finding 1750](../findings/1750-compact-was-standard-under-another-name.md)).
 - **`Number.prototype.toLocaleString`, `BigInt.prototype.toLocaleString`,
   `Date.prototype.toLocale{,Date,Time}String`, and `Array` / `%TypedArray%`
   `toLocaleString` 2-arg forwarding** — done in
@@ -140,3 +159,10 @@ and write the answers into a suite before the implementation, the way
 `tests/suites/1311-intl-numberformat.cpp` was written. The four number
 patterns here were read that way, and two of them (`1.005` -> `1.01`, `US$`
 in `en-GB`) are answers a reading of CLDR gets wrong.
+
+- **A requested locale is answered as it was asked** — since
+  [phase 1677](../phases/1677-a-requested-locale-is-answered-as-it-was-asked.md)
+  one `BestAvailableLocale` over the tags the engine carries serves every
+  `Intl` object, so `en` is `en` and `en-ZZ` is `en` where both used to be
+  `en-US`; `fr-CA` is answered as itself and formatted from `fr-FR`'s data,
+  which is the one tag whose patterns are still missing.

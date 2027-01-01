@@ -508,7 +508,7 @@ void define_proto_getter(JsObject* proto, const char* name, JsValue::NativeFn ge
 
 void set_to_string_tag(JsObject* proto, const char* tag) {
     if (!proto) return;
-    auto& slot = proto->properties.entry("@@toStringTag");
+    auto& slot = proto->properties.entry("@@\x01toStringTag");
     slot.second = JsValue::make_string(tag);
     slot.flags = PropertyMap::Configurable;
 }

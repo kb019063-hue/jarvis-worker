@@ -49,12 +49,130 @@ still inside it with `AbortError` and fires `abort` with `error` set; a request
 that fails takes its transaction with it unless the page calls
 `preventDefault()` on the event; and a task that runs after the abort writes
 nothing and answers nothing — which was the fault the phase was written against.
-The other half is not: **transactions that run together** (two overlapping
-`readwrite` scopes may not interleave) and the **active/inactive lifetime**
-(`TransactionInactiveError` once the task that made the transaction has
-returned). The lifetime needs the engine to tell a binding when a task ends,
-which it does not do yet; step 3 is open until it does, and `put` from a
-`setTimeout` still works where a browser refuses it.
+**The other half is in since Phase 1692** ([phase](../phases/1692-indexeddb-step-3-lifetime.md),
+finding [1692](../findings/1692-the-transaction-outlived-the-task-that-made-it.md) and
+[again](../findings/1692-the-event-a-request-fired-had-no-target.md)):
+the **active/inactive lifetime** — `TransactionInactiveError` outside the task
+that made the transaction and outside its own requests' answers, while a
+microtask of that task is still inside it — and **transactions that run
+together**, an overlapping `readwrite` answering only after the one before it is
+complete. The engine counts tasks now (`EventLoop::begin_task` /
+`current_task`), which is what both needed; step 3 is done.
+
+**Step 4's index half is in since Phase 1692** ([phase](../phases/1692-indexeddb-step-4-indexes.md),
+finding [1692](../findings/1692-the-in-line-key-path-ignored-its-dots.md) and
+[1692](../findings/1692-null-is-a-query-the-standard-allows.md)): `createIndex`,
+`deleteIndex`, `index`, `indexNames` and the `IDBIndex` object with `get`,
+`getKey`, `count`, `getAll` and `getAllKeys` over a key, a range or nothing;
+`unique` enforced on the write and refused over records that already clash;
+`multiEntry` and dotted key paths (the second finding was that a store's in-line
+key path ignored its dots); and `getAll`/`getAllKeys` on the store itself. An
+index keeps no second copy of anything — a query walks the records and asks each
+for its keys — so it cannot disagree with what it indexes.
+
+**Step 4's cursor half is in since Phase 1772** ([phase](../phases/1772-indexeddb-step-4-cursors.md),
+[finding](../findings/1772-a-read-only-transaction-was-not-read-only.md)):
+`openCursor` and `openKeyCursor` on a store and on an index, with `continue`,
+`continue(key)`, `advance`, `continuePrimaryKey`, `update` and `delete`, and the
+four directions (`next`, `nextunique`, `prev`, `prevunique`); a cursor is one
+request answered again, so `null` at the end is the request's answer and not a
+second request. Two things of the standard are still not here: a direction the
+engine does not name is a `TypeError` where it is asked, but a `continue()`
+while the previous step's request is still unanswered is not an
+`InvalidStateError`. And the finding is worth a line of its own — **a `readonly`
+transaction was not read-only**: `put`, `add`, `delete` and `clear` on a store,
+and `update`/`delete` on a cursor, wrote in one, where a browser throws
+`ReadOnlyError`. They are refused now. **Step 4 is done.**
+
+What step 4 does not do, in its own words: a cursor has no "iterating" flag
+(above); `cursor.update()` writes over the record on a task, so a record that
+went out from under the cursor is an `error` event on the request rather than an
+exception; and `IDBCursor` is an illegal constructor whose `instanceof` answers
+only through the prototype, the same shape `IDBIndex` has.
+
+## The other half of step 3, worked out before it is written
+
+Investigated on 29 December 2026, at `21b231ce`, because the lifetime is the one
+part of step 3 that cannot be written without deciding what the engine is to
+tell a binding. **Nothing is changed by this section**: it is the plan, and the
+next phase is the code. Written for #1663, a document-only pull request, which
+takes no phase and no finding.
+
+**What the standard asks.** A transaction is *active* during the task that made
+it and during the task of each of its requests' handlers, and *inactive* at every
+other time: a `put` from a `setTimeout`, from a promise that resolves later, or
+from another transaction's handler is a `TransactionInactiveError`. Microtasks
+belong to the task that queued them, so they are still active.
+
+**What the engine has.** `EventLoop::run_callback` (`src/js/EventLoop.cpp:243`)
+is the one place a queued callback runs: `run_callback(task)` at `:344` (the task
+queue), `run_callback(callback)` at `:442` (a timer, wrapped into a
+`QueuedCallback` at `:430`), and `run_callback(job)` at `:302`, inside
+`run_microtasks`. `JsScriptScope` (`JsOps.hpp:201`) brackets a host→script call
+and counts script depth, but it carries no identity and announces no end.
+Nothing else knows what a task is: `run_until_idle` drives the loop, and a
+binding sees only "some script is running".
+
+The third call site is the trap, and it is why this was written down before it
+was coded: **a microtask is not a task**. `run_microtasks` sends every job
+through `run_callback`, so a counter incremented in `run_callback` would make
+each `.then()` its own task, a transaction made inside one inactive in the next,
+and `put` inside a `.then()` that the standard allows a `TransactionInactiveError`
+that no browser gives. The counter belongs at the two task call sites — or
+`run_callback` grows a `bool is_task` and only `:344` and `:442` pass true.
+
+**What it does today**, measured on 29 December 2026 at `21b231ce` with
+`./build/litebird --run-script` on a page that opens a store, writes once and
+then writes again from a `setTimeout` 20 ms later:
+
+```
+creating-task: ok
+microtask: allowed
+setTimeout: wrote 2 (a browser throws TransactionInactiveError)
+```
+
+The first two lines are right and must stay right; the third is the fault. It
+also shows that a transaction survives the `complete` it should have fired after
+its first request — so the lifetime and the auto-commit are one piece of work,
+not two.
+
+**The smallest thing that gives a binding what it needs** — two integers and one
+accessor:
+
+1. `EventLoop` counts tasks: `uint64_t m_task_counter`, incremented where a
+   *task* begins — `:344` and `:442`, never the microtask drain — and
+   `uint64_t current_task() const`. One increment per task, no allocation.
+2. A script entry with no task running — an `eval` from the host, a suite, a
+   deferred script at load — is a task of its own: increment when the script
+   depth rises from 0 to 1 and no callback is running. Without this a transaction
+   made from a suite's `js.eval` would look like it was made in whatever task ran
+   last, and every test of the lifetime would be testing the wrong thing.
+3. A transaction keeps `creation_task = current_task()`. When one of its requests
+   is served, it sets `active_task = current_task()` for the length of that
+   callback. A new request is allowed when `current_task()` is either of those
+   and refused otherwise — which is the standard's flag, exactly, and microtasks
+   stay inside the task that queued them for free.
+
+**Overlapping scopes** are the other half of the same step and want the same
+bookkeeping plus a queue: one ordered list per database of the transactions that
+are live, a `readwrite` whose scope overlaps an earlier live `readwrite` created
+inactive with its request tasks held, and those tasks released when the earlier
+one commits or aborts. `readonly` never waits on another `readonly`.
+
+**Built in Phase 1692** exactly as above, and the three probes it ends with are
+the three parts of `tests/suites/1692-indexeddb-step-3-lifetime.cpp`. The one
+thing this section did not foresee is that the empty transaction — nothing asked
+of it — never committed either, so it needed the loop's new task number to have
+a "when the task that made it is over" at all.
+
+**What it costs, and what could go wrong.** One integer per callback and two per
+transaction, which is nothing; the risk is in the second half of a test suite
+that drives the loop by hand (`EventLoop::tick()` in a `while`), where a task
+boundary must be counted exactly once per turn or a whole test's transactions go
+inactive mid-handler. The probes to write first, in this order: a `put` from a
+`setTimeout` throws `TransactionInactiveError`; a `put` inside `onsuccess` does
+not; two overlapping `readwrite` transactions see each other's order and the
+earlier one's `complete` comes first.
 
 ## The other half of step 3, worked out before it is written
 
@@ -134,7 +252,8 @@ inactive mid-handler. The probes to write first, in this order: a `put` from a
 not; two overlapping `readwrite` transactions see each other's order and the
 earlier one's `complete` comes first.
 
-**Still open:** the rest of the row, in its own order:
+**The row's five steps, in its own order** — all five are in now, the last of
+them in this phase's pull request:
 
 1. `IDBFactory.open` and `deleteDatabase`, versions and `upgradeneeded`, object
    stores with key paths and key generators, `put`, `add`, `get`, `delete`,
@@ -146,6 +265,27 @@ earlier one's `complete` comes first.
    and what it puts back.
 4. Indexes and cursors.
 5. The disk, one file for each origin, and a limit on it (`QuotaExceededError`).
+
+**Step 5 is in since Phase 1785** ([phase](../phases/1785-indexeddb-step-5-the-disk.md),
+[finding](../findings/1785-a-database-opened-without-an-upgrade-blocked-every-write.md)):
+one directory for each origin and one `indexeddb.bin` in it, read the first time
+that origin's first database is opened and written whenever a transaction of it
+commits, aborts or is deleted; the values cross the file as the engine's
+structured clone, node by node; every ask of the filesystem goes through the
+kernel seam; and a per-origin quota — 16 MiB unless set — refuses a write that
+would pass it with `QuotaExceededError` and takes the write back. The browser
+keeps them (`src/main.cpp`, next to `localStorage` and the service workers). The
+finding is what the second open of a database found: **a database opened without
+an upgrade left a transaction in its database's queue that nothing could ever
+finish, and every later `readwrite` of that database waited for it for ever** —
+the open's transaction was marked as the version change transaction *after* it
+had been registered. **Step 5 is done, and with it the five steps of this row.**
+
+What step 5 does not do, in its own words: the file is rewritten whole on every
+commit (a `readonly` one included); the quota is measured after the write and
+the write taken back rather than anticipated; a `deleteDatabase()` with the
+database open elsewhere still deletes rather than asking; and the files are
+emptied, never removed, because the seam has no unlink.
 
 ## Files
 

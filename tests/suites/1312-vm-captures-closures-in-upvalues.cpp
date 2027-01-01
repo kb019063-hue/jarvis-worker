@@ -102,6 +102,8 @@ TEST(vm_captures_closures_in_upvalues) {
     // Phase 1593 enabled per-iteration for(let) closures and strict NFE writes.
     agree("var fs=[];for(let i=0;i<3;i++){fs.push(()=>i);}fs.map(f=>f()).join(',')", "0,1,2");
     agree("var f = function self() { 'use strict'; try { self = 1; } catch (e) { return e.name; } }; f()", "TypeError");
-    // Retained boundary refusal (`with`).
-    refused("with ({x:1}) { (() => x)(); }");
+    // Phase 1771 enabled closures inside `with`.
+    agree("with ({x:1}) { (() => x)(); }", "1");
+    // Retained boundary refusal (async generator).
+    refused("async function* g() {}");
 }

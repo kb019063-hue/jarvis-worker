@@ -1286,6 +1286,11 @@ def pyav_decode_pcm(media_path: str) -> "dict | None":
         interleaved = np.concatenate([a.T.reshape(-1) for a in arrays])
     else:
         interleaved = np.concatenate([f.to_ndarray().reshape(-1) for f in frames])
+    if interleaved.dtype != np.int16:
+        # The float decoder's frames are scaled to s16 the way the
+        # verifier scales the engine's float decode.
+        interleaved = np.clip(np.rint(interleaved.astype(np.float64) * 32768),
+                              -32768, 32767).astype(np.int16)
     return {"samples": int(len(interleaved)),
             "md5": hashlib.md5(interleaved.astype(np.int16).tobytes()).hexdigest(),
             "bytes": interleaved.astype(np.int16).tobytes()}
@@ -1560,13 +1565,14 @@ def verify_demux(binary: Path, corpus: dict, quiet: bool = False) -> tuple[int, 
                 check(f"{fx['name']} engine duration floor",
                       int(kv.get("duration_ns") or 0) >= exp["duration_ns_at_least"],
                       f"probe {kv.get('duration_ns')} vs manifest floor {exp['duration_ns_at_least']}")
-            # The decode is refused for every MPEG audio layer, and the probe
-            # says so with its recorded reason, before any file is written.
+            # Without an output path the probe writes nothing and says so;
+            # the decode itself is graded just below.
             check(f"{fx['name']} pcm refused", kv.get("pcm_written") == "0" and bool(kv.get("pcm_refused")),
                   f"probe said pcm_written={kv.get('pcm_written')}, pcm_refused={kv.get('pcm_refused')!r}")
-            # The decode: layers I and II decode to planar float PCM through
-            # the WAVE path's contract; layer III stays refused with its
-            # recorded reason. The manifest records ffmpeg's own decode (the
+            # The decode: every layer decodes to planar float PCM through
+            # the WAVE path's contract (Layer III in the low-sampling
+            # extension stays refused with its recorded reason). The
+            # manifest records ffmpeg's own decode (the
             # sample count and the interleaved s16 md5, from the generator's
             # PyAV run at build time); where the wheel exists, the engine's
             # PCM is converted to s16 and compared sample against sample,

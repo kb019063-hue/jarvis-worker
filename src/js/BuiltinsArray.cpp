@@ -177,7 +177,15 @@ static bool as_array_index(const std::string& key, size_t& out) {
 /// symbols ("@@..."), internal slots ("%...") and the legacy "__name__"
 /// markers. `JsValue.cpp` has the same list; it is private to that file.
 static bool hidden_key(const std::string& key) {
-    if (key.size() >= 2 && key[0] == '@' && key[1] == '@') return true;
+    // Phase 1726: the registry decides a `@@` key, not the spelling — see
+    // `is_hidden_key` in JsValue.cpp.
+    if (key.size() >= 2 && key[0] == '@' && key[1] == '@') return js_is_symbol_key(key);
+    // is spelled: until Phase 1726 "begins with @@" stood in for the registry,
+    // which also hid a script's own property named `@@anything` from
+    // `Object.keys`, `JSON.stringify` and `for…in`. A script's string has no
+    // entry in the registry, so it enumerates like any other key.
+    JsValue ignored;
+    if (js_symbol_from_key(key, ignored)) return true;
     // `%` slots are in `JsObject::slots` (row 42), so `%` properties are ordinary.
     return key.size() >= 5 && key[0] == '_' && key[1] == '_' &&
            key[key.size() - 1] == '_' && key[key.size() - 2] == '_';
@@ -1316,7 +1324,7 @@ void js_install_iterator_prototype(JsObject* proto, const char* tag) {
         return iteration_result(JsValue::make_undefined(), true);
     });
     if (tag) {
-        auto& entry = proto->properties.entry("@@toStringTag");
+        auto& entry = proto->properties.entry("@@\x01toStringTag");
         entry.second = JsValue::make_string(tag);
         entry.flags = PropertyMap::Configurable;   // { writable: false, enumerable: false, configurable: true }
     }
@@ -3318,7 +3326,6 @@ void install_array_builtins(JsIntrinsics& realm) {
     JsValue values_iterator = js_make_native("values", 0, make_array_iterator(Kind::Values));
     js_define_hidden(ap, "values", values_iterator);
     js_define_hidden(ap, kIteratorKey, values_iterator);
-    js_define_hidden(ap, "Symbol.iterator", values_iterator);
 
     // Array.prototype[@@unscopables] (§23.1.3.34): the names a `with (array)`
     // block must not resolve to the array, so a page written before these
@@ -3338,7 +3345,7 @@ void install_array_builtins(JsIntrinsics& realm) {
                                        PropertyMap::Enumerable | PropertyMap::Writable |
                                            PropertyMap::Configurable);
         }
-        js_object_value(ap).define_property("@@unscopables", unscopables,
+        js_object_value(ap).define_property("@@\x01unscopables", unscopables,
                                            static_cast<uint8_t>(PropertyMap::Configurable));
     }
 

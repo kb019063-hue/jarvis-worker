@@ -4,8 +4,8 @@
 // tables, ISO/IEC 11172-3), embedded as hex: the unit suites read no
 // files. The suite grades the decode — the Layer I frame walk's twelve
 // granules, the Layer II columns' grouped codes and scalefactor groups,
-// the planar float PCM the WAVE path's contract answers, and the layer
-// III refusal the refusals promised — the same rules the
+// the planar float PCM the WAVE path's contract answers, and the
+// silent Layer III frames decode to silence — the same rules the
 // make verify-media-webgl-codecs demux half grades the corpus with.
 namespace {
 
@@ -111,7 +111,7 @@ static const char kL2Hand[] =
     "00000000000000000000000000000000000000000000000000000000000000000000000000000000"
     ;
 
-// two minimal Layer III frames: the parse locates them, the decode refuses.
+// two minimal Layer III frames: silent granules, decoding to silence.
 static const char kL3Tiny[] =
     "fffb90c000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
     "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
@@ -134,7 +134,7 @@ static const char kL3Tiny[] =
 
 } // namespace
 
-TEST(mp3_audio_layers_one_and_two_decode_to_pcm_and_layer_three_stays_refused) {
+TEST(mp3_audio_layers_one_two_and_three_decode_to_pcm) {
     using namespace litebird;
     std::string err;
     const auto l1 = unhex_mp3dec(kL1Hand);
@@ -181,14 +181,17 @@ TEST(mp3_audio_layers_one_and_two_decode_to_pcm_and_layer_three_stays_refused) {
         assert(a <= 2.3);  // the sparse subband signal's synthesis overshoot
     }
 
-    // Layer III stays refused, exactly as the refusals promised.
+    // The minimal Layer III frames carry silent granules only; the
+    // decode answers two frames of silence (MPEG-1 Layer III's own
+    // decode is graded in phase 1728's suite).
     const auto l3 = unhex_mp3dec(kL3Tiny);
     MpegAudioPcm pcm3;
-    err.clear();
-    const bool refused = decode_mpeg_audio_layers_1_2(l3.data(), l3.size(), pcm3, err);
-    assert(!refused);
-    assert(pcm3.status == MpegAudioPcm::Status::Unsupported);
+    assert(decode_mpeg_audio_layers_1_2(l3.data(), l3.size(), pcm3, err));
+    assert(pcm3.status == MpegAudioPcm::Status::Ok);
     assert(pcm3.layer == 3);
-    assert(err.find("layer III") != std::string::npos);
-    assert(err.find("layers I and II decode") != std::string::npos);
+    assert(pcm3.num_channels == 1);
+    assert(pcm3.mpeg_frames == 2);
+    assert(pcm3.num_frames == 2304);
+    assert(pcm3.channels.size() == 1 && pcm3.channels[0].size() == 2304);
+    for (const float v : pcm3.channels[0]) assert(v == 0.0f);
 }

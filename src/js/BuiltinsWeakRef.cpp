@@ -145,7 +145,7 @@ std::shared_ptr<Data> data_of(const JsValue& value, ObjectClass klass, const cha
 }
 
 void define_tag(JsObject* proto, const char* tag) {
-    auto& entry = proto->properties.entry("@@toStringTag");
+    auto& entry = proto->properties.entry("@@\x01toStringTag");
     entry.second = JsValue::make_string(tag);
     entry.flags = PropertyMap::Configurable;
 }

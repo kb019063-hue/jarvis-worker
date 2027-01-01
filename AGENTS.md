@@ -914,7 +914,7 @@ was when the last watch ended.
 | | | | |
 | **An `inline-flex` box is aligned by its last item's baseline, not its first's** ([task](docs/tasks/1546-an-inline-flex-box-is-aligned-by-its-first-items-baseline.md)) | | | |
 | | | | |
-| **A flex container lays its items out in document order: `order` is read, and never places an item** ([task](docs/tasks/1667-a-flex-container-places-its-items-in-document-order.md)) | | | |
+| ~~**A flex container lays its items out in document order: `order` is read, and never places an item**~~ **Done in Phases 1667, 1696 and 1791** ([phase](docs/phases/1667-a-flex-container-places-its-items-in-document-order.md), [phase](docs/phases/1696-a-flex-container-paints-its-items-in-order.md), [phase](docs/phases/1791-a-flex-containers-items-take-their-order-in-every-direction.md), [finding](docs/findings/1791-task-1667-was-done-twice-and-stayed-open.md)) ([task](docs/tasks/1667-a-flex-container-places-its-items-in-document-order.md)) | | | |
 | | | | |
 | **A flex container paints its items in document order: `order` moves their place, not their paint** ([task](docs/tasks/1696-a-flex-container-paints-its-items-in-order.md)) | | | |
 | | | | |

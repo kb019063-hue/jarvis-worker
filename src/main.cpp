@@ -18,6 +18,7 @@
 #include "litebird/js/Heap.hpp"
 #include "litebird/js/EventLoop.hpp"
 #include "litebird/js/Storage.hpp"
+#include "litebird/js/IndexedDb.hpp"
 #include "litebird/js/ServiceWorker.hpp"
 #include "litebird/net/DataUrl.hpp"
 #include "litebird/net/ResourceLoader.hpp"
@@ -388,6 +389,7 @@ int main(int argc, char* argv[]) {
     if (gui_mode) {
         litebird::Storage::local_storage().persist_to("/tmp/litebird_localstorage.db");
         litebird::enable_service_worker_persistence("/tmp/litebird-service-workers");
+        litebird::enable_indexeddb_persistence("/tmp/litebird-indexeddb");
         litebird::WebBrowserServer server(1120.0f, 700.0f);
         if (!server.start_background(gui_port, "0.0.0.0")) {
             std::cerr << "Error: Failed to bind Litebird GUI server on 0.0.0.0:" << gui_port << "\n";
@@ -411,6 +413,7 @@ int main(int argc, char* argv[]) {
         // Every other mode is one run of one page and starts empty.
         litebird::Storage::local_storage().persist_to("/tmp/litebird_localstorage.db");
         litebird::enable_service_worker_persistence("/tmp/litebird-service-workers");
+        litebird::enable_indexeddb_persistence("/tmp/litebird-indexeddb");
         litebird::BrowserShell shell;
         std::string start_url = input_file.empty() ? "examples/browser_portal.html" : input_file;
         shell.navigate_to(start_url);

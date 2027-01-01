@@ -147,6 +147,7 @@ SRCS = src/common/Color.cpp \
        src/net/Deflate.cpp \
        src/net/UrlParser.cpp \
        src/net/DataUrl.cpp \
+       src/net/ObjectUrl.cpp \
        src/net/TextEncoding.cpp \
        src/net/TextEncodingTables.cpp \
        src/net/Idna.cpp \

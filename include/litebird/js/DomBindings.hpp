@@ -933,6 +933,9 @@ bool is_blob(const JsValue& value);
 bool is_file(const JsValue& value);
 /// Copies the raw bytes of a Blob or File into `out`. False when `value` is not a Blob/File.
 bool blob_bytes(const JsValue& value, std::string& out);
+/// The media type a Blob or File carries (its `type`: lower case, printable
+/// ASCII, or empty). False when `value` is not a Blob/File.
+bool blob_type(const JsValue& value, std::string& out);
 /// A new Blob holding `bytes`.
 JsValue make_blob(Realm& realm, const std::string& bytes, const std::string& type);
 /// A new File holding `bytes`.
@@ -1111,6 +1114,11 @@ Realm* browsing_realm_of(const Document& document);
 /// (DOMParser's, an XML tree) is not one. Phase 1498.
 bool document_is_detached_frame(const Document& document);
 bool same_effective_origin(const Realm& a, const Realm& b);
+/// The origin a realm's `URL.createObjectURL` stamps into the object URL it
+/// makes: `window.origin`'s answer for a document's realm, and for a realm
+/// with no document (a worker's) the origin of the script its `location`
+/// names. `null` when the origin is opaque or nothing can be read.
+std::string realm_origin_string(Realm& realm);
 void register_interpreter_for_realm(uint64_t realm_id, void* interp);
 void* find_interpreter_for_realm(uint64_t realm_id);
 

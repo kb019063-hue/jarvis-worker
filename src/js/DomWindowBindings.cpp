@@ -2823,6 +2823,27 @@ std::string document_url(Realm& realm) {
     return realm.document ? realm.document->url() : std::string("about:blank");
 }
 
+std::string realm_origin_string(Realm& realm) {
+    // A document's realm answers what `window.origin` answers — `Location`'s
+    // own rule, effective origin and all (an about:blank frame inherits the
+    // origin of the page it was made in; an opaque one is `null`).
+    if (realm.document) return effective_origin_string(realm);
+    // A realm with no document is a worker's (or a script the host runs on
+    // its own). Its origin is the origin of the worker's script URL, which is
+    // its `location` — `make_worker_location` gives the plain object
+    // `{href, origin, ...}`, and the same answer `location.origin` gives.
+    if (auto scope = realm.global_scope.lock()) {
+        const JsValue location = scope->get("location");
+        if (location.is_object_like()) {
+            Url parsed;
+            if (Url::parse(location.get_property("href").to_string(), nullptr, parsed)) {
+                return parsed.origin();
+            }
+        }
+    }
+    return "null";
+}
+
 void set_script_runner(Realm& realm, ScriptRunner runner) {
     realm.part<WindowPart>().run_script = std::move(runner);
 }

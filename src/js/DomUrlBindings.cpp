@@ -8,6 +8,7 @@
 #include "litebird/js/DomBindings.hpp"
 #include "litebird/js/JsBuiltins.hpp"
 #include "litebird/js/JsString.hpp"
+#include "litebird/net/ObjectUrl.hpp"
 #include "litebird/net/UrlParser.hpp"
 
 #include <algorithm>
@@ -105,6 +106,39 @@ void setup_url(Iface& I) {
         require_args(args, 1, "URL.parse");
         Url url;
         return parse_arguments(args, url) ? make_url(r, std::move(url)) : null();
+    });
+    // `URL.createObjectURL(blob)` (File API §"The object URL store"): the
+    // blob's bytes go into the process-wide store under a fresh UUID and the
+    // URL `blob:` + this realm's origin + `/` + that UUID comes back. What
+    // Chromium 158 answers, measured: `URL.createObjectURL.length` is 1, the
+    // text is `blob:https://a.test/<uuid4>` (lower case, hyphenated) or
+    // `blob:null/<uuid4>` for an opaque origin; two calls on one Blob make two
+    // different URLs; an argument that is not a Blob is a TypeError whose
+    // sentence is `Overload resolution failed.`; no argument at all is one
+    // argument required, and only 0 present.
+    I.static_method("createObjectURL", 1, [](Realm& r, Args args) {
+        require_args(args, 1, "URL.createObjectURL");
+        const JsValue blob = js_arg(args, 0);
+        if (!is_blob(blob)) {
+            js_throw_type_error(
+                "Failed to execute 'createObjectURL' on 'URL': Overload resolution failed.");
+        }
+        std::string bytes;
+        std::string type;
+        blob_bytes(blob, bytes);
+        blob_type(blob, type);
+        ObjectUrlStore& store = ObjectUrlStore::instance();
+        return str(store.create(bytes, type, realm_origin_string(r)));
+    });
+    // `URL.revokeObjectURL(url)`: forgets the entry the string names. A string
+    // that names no entry — one never made, or already revoked — is not an
+    // error; the File API has nothing to say about it. The argument is a
+    // USVString, so anything else converts the way a string does, and no
+    // argument at all is the same TypeError any 1-argument operation gives.
+    I.static_method("revokeObjectURL", 1, [](Realm&, Args args) {
+        require_args(args, 1, "URL.revokeObjectURL");
+        ObjectUrlStore::instance().revoke(to_usv(js_arg(args, 0)));
+        return undefined();
     });
 
     I.accessor("href",

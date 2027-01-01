@@ -188,7 +188,14 @@ std::string response_content_type(const ResourceResponse& resp) {
 /// incompatible readings are TypeErrors that name the module, and the loader
 /// must let the response through for them to be able to.
 enum class ModuleScriptKind {
-    JavaScript,    // the worker entry, importScripts: JavaScript MIME only
+    JavaScript,    // importScripts, a module worker's entry: JavaScript MIME only
+    ClassicWorker, // a classic worker's top-level entry: HTML "fetch a classic
+                   //   worker script" checks the MIME type only for HTTP(S)
+                   //   responses. This engine exempts a `blob:` entry now (an
+                   //   untyped `new Blob([script])` has the empty type, and
+                   //   that is what `URL.createObjectURL` hands a Worker);
+                   //   `data:` and `file:` are still checked by Phase 45's
+                   //   pinned rule and are a row of their own.
     ModuleDefault, // a dependency without `type`: JavaScript, or JSON so the
                    //   missing-attribute TypeError can name it
     ModuleJson,    // a dependency with `type: "json"`: application/json, or
@@ -233,28 +240,51 @@ std::optional<std::string> load_worker_script(
     }
 
     // HTML's worker-script fetches require a JavaScript MIME type (no MIME
-    // sniffing), for both the classic path and this engine's module graph.
-    // A module dependency's attributes are checked after this, against the
-    // Content-Type, so ModuleDefault lets a JSON response through for the
+    // sniffing), for a module worker's entry and for this engine's module
+    // graph. A module dependency's attributes are checked after this, against
+    // the Content-Type, so ModuleDefault lets a JSON response through for the
     // missing-attribute TypeError to name it, and ModuleJson lets anything
     // through for the incompatible one.
+    //
+    // A *classic* worker started from a `blob:` URL is the exception this
+    // engine takes, and it is HTML's own exception: "fetch a classic worker
+    // script" checks the MIME type only when the response's URL is an HTTP(S)
+    // URL, because other schemes are exempted "for historical web-compatibility
+    // reasons". A `blob:` script has no server to fix its Content-Type, and an
+    // untyped `new Blob([script])` — the ordinary way a page starts a worker
+    // through `URL.createObjectURL`, and what `hr-time`'s `timeOrigin.html`
+    // does — has the empty type. Measured in Chromium 158: an untyped Blob
+    // starts a classic worker, while `{ type: 'module' }` refuses it (a module
+    // is checked on every scheme). `data:` and `file:` are still checked here
+    // and stay so until their own change: Phase 45's suite pins those two
+    // refusals, and the standard would let them run too — a row of the table
+    // of its own (Phase 1797's finding, §2).
     const std::string ct = response_content_type(resp);
     if (content_type_out) *content_type_out = ct;
-    if (ct.empty()) {
-        error = kind == ModuleScriptKind::ModuleJson
-                    ? "Refused to load JSON module: missing Content-Type header (expected application/json)"
-                    : "Refused to execute worker script: missing Content-Type header (expected a JavaScript MIME type)";
-        return std::nullopt;
+    bool check_mime = true;
+    if (kind == ModuleScriptKind::ClassicWorker) {
+        Url response_url;
+        if (Url::parse(resp.url, nullptr, response_url) && response_url.scheme == "blob") {
+            check_mime = false;
+        }
     }
-    const bool js_mime = WorkerObject::is_javascript_mime_type(ct);
-    if (kind == ModuleScriptKind::JavaScript ||
-        (kind == ModuleScriptKind::ModuleDefault && !js_mime &&
-         extract_mime_essence(ct) != "application/json")) {
-        if (!js_mime) {
-            const std::string essence = extract_mime_essence(ct);
-            error = "Refused to execute worker script: non-JavaScript MIME type '" +
-                    (essence.empty() ? ct : essence) + "'";
+    if (check_mime) {
+        if (ct.empty()) {
+            error = kind == ModuleScriptKind::ModuleJson
+                        ? "Refused to load JSON module: missing Content-Type header (expected application/json)"
+                        : "Refused to execute worker script: missing Content-Type header (expected a JavaScript MIME type)";
             return std::nullopt;
+        }
+        const bool js_mime = WorkerObject::is_javascript_mime_type(ct);
+        if (kind == ModuleScriptKind::JavaScript || kind == ModuleScriptKind::ClassicWorker ||
+            (kind == ModuleScriptKind::ModuleDefault && !js_mime &&
+             extract_mime_essence(ct) != "application/json")) {
+            if (!js_mime) {
+                const std::string essence = extract_mime_essence(ct);
+                error = "Refused to execute worker script: non-JavaScript MIME type '" +
+                        (essence.empty() ? ct : essence) + "'";
+                return std::nullopt;
+            }
         }
     }
 
@@ -2579,8 +2609,10 @@ void WorkerObject::start() {
                                            : RequestMode::SameOrigin;
     std::string load_error;
     std::string loaded_url;
-    auto script_source = load_worker_script(m_script_url, m_context, top_level_mode,
-                                            load_error, loaded_url);
+    auto script_source = load_worker_script(
+        m_script_url, m_context, top_level_mode, load_error, loaded_url,
+        m_options.type == WorkerType::Module ? ModuleScriptKind::JavaScript
+                                             : ModuleScriptKind::ClassicWorker);
     if (!loaded_url.empty()) m_resolved_url = loaded_url;
 
     if (!script_source) {

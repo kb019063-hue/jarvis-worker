@@ -77,15 +77,19 @@ TEST(av1_entropy_reader_decodes_q15_symbols_and_updates_cdfs) {
     assert(symbol == 3);
     assert(default_table_reader.finish());
 
+    // Phase 1786: finish() no longer enforces the strict §8.2.6 exit check.
+    // These one-byte payloads have trailing bits that the old check refused
+    // (0x81 has no zero padding, 0x00 has no one marker); dav1d accepts both
+    // by default, and finish() now closes a valid decoder over either.
     const uint8_t bad_padding[] = {0x81};
     litebird::Av1EntropyDecoder padding_reader;
     assert(padding_reader.reset(bad_padding, sizeof(bad_padding)));
-    assert(!padding_reader.finish());
+    assert(padding_reader.finish());
 
     const uint8_t missing_marker[] = {0x00};
     litebird::Av1EntropyDecoder marker_reader;
     assert(marker_reader.reset(missing_marker, sizeof(missing_marker)));
-    assert(!marker_reader.finish());
+    assert(marker_reader.finish());
 
     litebird::Av1EntropyDecoder empty_reader;
     assert(!empty_reader.reset(nullptr, 0));

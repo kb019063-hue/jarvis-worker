@@ -83,6 +83,7 @@ JsInterpreter::JsInterpreter(std::shared_ptr<Document> doc)
     : m_realm(create_realm()), m_alive(std::make_shared<std::atomic<bool>>(true)),
       m_global_env(std::make_shared<JsEnvironment>()), m_document(std::move(doc)),
       m_history(std::make_shared<History>()), m_vm(m_document) {
+    m_vm.set_interpreter(this);
     if (m_realm && m_realm->dom_realm) {
         dom::register_interpreter_for_realm(static_cast<dom::Realm*>(m_realm->dom_realm)->id, this);
     }

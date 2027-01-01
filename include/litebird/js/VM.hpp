@@ -14,12 +14,16 @@
 
 namespace litebird {
 
+class JsInterpreter;
 class VmMappedArguments;
+
+bool js_with_has_binding(const JsValue& obj, const std::string& name);
 
 struct CallFrame {
     const BytecodeFunction* function{nullptr};
     const uint8_t* ip{nullptr};
     size_t slots_offset{0};
+    bool pushed_script_scope{false};
     uint64_t tdz_bits[4]{};
     uint64_t const_bits[4]{};
 
@@ -68,6 +72,7 @@ public:
     const std::unordered_map<std::string, JsValue>& globals() const { return m_globals; }
     std::unordered_map<std::string, JsValue>& globals() { return m_globals; }
     void set_document(std::shared_ptr<Document> doc);
+    void set_interpreter(JsInterpreter* interpreter) { m_interpreter = interpreter; }
 
     void push(JsValue value);
     JsValue pop();
@@ -150,6 +155,7 @@ private:
     JsValue m_global_object;
     uint64_t m_next_private_id{0};
     std::shared_ptr<Document> m_document;
+    JsInterpreter* m_interpreter{nullptr};
 };
 
 } // namespace litebird

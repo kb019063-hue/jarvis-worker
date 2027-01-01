@@ -14539,10 +14539,14 @@ TEST(runaway_js_recursion_reports_range_error) {
         assert(js.global_env()->get("r").is_undefined());
     }
 
-    // Infinitely recursive function: must not hang or crash.
+    // Infinitely recursive function: must not hang or crash. The recursion is
+    // not in tail position on purpose: a proper tail call runs to completion
+    // by design (Phase 1708) — an infinite one is an infinite loop, as in
+    // every engine that implements the specification. The bounds this pin
+    // guards belong to the ordinary evaluation.
     {
         JsInterpreter js;
-        js.eval_ast("{ function forever(){ return forever(); } var r = forever(); }");
+        js.eval_ast("{ function forever(){ var t = forever(); return t; } var r = forever(); }");
         assert(js.global_env()->get("r").is_undefined());
     }
 

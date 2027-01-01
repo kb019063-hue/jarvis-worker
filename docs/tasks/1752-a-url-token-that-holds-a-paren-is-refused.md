@@ -115,6 +115,30 @@ The four reads this row left open at the cut and main closed meanwhile were the 
 an unterminated url used to swallow its rule's `}`; Phase 1721's url scan is what mended them, and
 this branch merges that scan with this row's mark in the same three scans.
 
+**Mended in Phase 1784**
+([phase](../phases/1784-css-supports-asks-the-declaration-question.md),
+[finding](../findings/1784-the-function-door-answered-from-another-validator.md)):
+the whole second family above, the seven `CSS.supports(property, value)` reads.
+`declaration_is_accepted` (`src/js/DomStyleBindings.cpp`), the validator the
+function door installs as `g_declaration_validator`, now asks
+`css_holds_bad_url_token` and recovers the `)` frames that EOF supplies for an
+unclosed `(` before it reads the grammars, so the two feature-query doors
+answer from the same declaration. Asking it showed that the one-argument
+condition's `supports_clean_condition` (`src/css/CssParser.cpp`) turned a
+comment inside an unquoted url into a space, making `url(a/*q*/b)` a bad
+`url(a b)` before the validator saw it; it now copies the url token whole, as
+`strip_css_comments` does at the two-argument door, which is the §4.3.6 answer
+suite 1204 pinned at the other doors. `CSS.supports('mask-image','url(a(b))')` is
+false as both references have it, `CSS.supports('margin-top','var(--y')` is
+true, and `width: calc(1px + )` stays false. The wide instrument's 20
+agreeing-but-different reads fall to **13** on the same 350 reads, with the
+same 57 splits; a `set` difference of the two lists found no key added and
+exactly seven removed, all at `:supports`. The suite holds 34 answers of
+Chromium 158.0.0 read before the change, one per wide-instrument shape of that
+door plus nine controls, and fails on `main` with those seven rows. What is
+still open is the other two families of the table: eight reads inside
+`@keyframes` blocks and five EOF reads of a regular property's `var(`.
+
 This row is *not* the substitution scanner — Phase 1555 is that, landed.
 
 ## Files

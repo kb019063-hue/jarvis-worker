@@ -20621,10 +20621,23 @@ bool declaration_is_accepted(std::string_view property, std::string_view value) 
         if (!registered.count(name)) return false;
         return !value.empty();
     }
-    // A value whose brackets do not close is no declaration at all: `width:
-    // calc(1px + )` is refused by the browser in a rule and in a condition,
-    // and a recovered open calculation is a sheet's EOF case, not a
-    // declaration's text.
+    // CSS Syntax 3 §4.3.6 and §5.4.1: a bad url token takes its declaration
+    // with it. The sheet door asks this in `CssParser::parse_declaration` and
+    // the `@supports` rule door has had it since Phase 1752; the feature-query
+    // validator has to ask it too (`CSS.supports('mask-image','url(a(b))')` is
+    // false in Chromium 158 and jsdom 31.0.0, and was true here, finding 1784).
+    if (css_holds_bad_url_token(value)) return false;
+    // A closer that closes nothing is no declaration: `width: calc(1px + )`
+    // is refused by the browser in a rule and in a condition. An unclosed `(`
+    // at the *end of the value* is a different case (CSS Syntax 3 §4.3.7): the
+    // tokenizer consumes it as a function token whose block EOF closes, and
+    // so does an unterminated `url(` (§4.3.6). A feature query asks about a
+    // declaration's value as an input of its own, so both are recovered here
+    // by appending as many `)` as frames EOF closes, and the grammars below
+    // then see the value the syntax made: `url(a` is `url(a)`, `var(--y` is
+    // `var(--y)`, `calc(var(--y` is `calc(var(--y))`. No other imbalance is
+    // recovered -- a sheet's `}` or `;` is not the end of a CSSOM value.
+    std::string text(value);
     {
         int paren = 0, square = 0, curly = 0;
         char quote = '\0';
@@ -20643,13 +20656,13 @@ bool declaration_is_accepted(std::string_view property, std::string_view value) 
             else if (c == '{') ++curly;
             else if (c == '}') { if (--curly < 0) return false; }
         }
-        if (paren != 0 || square != 0 || curly != 0 || quote) return false;
+        if (square != 0 || curly != 0 || quote || paren < 0) return false;
+        text.append(static_cast<std::size_t>(paren), ')');
     }
     // A math function's arguments have to be operands: `calc(1px + )` is
     // refused where `calc(1px + 2px)` is kept, and Chromium answers the
     // condition `(width: calc(1px + ))` false for it.
     {
-        const std::string text(value);
         const std::string lower = ascii_lower(text);
         for (const char* fn : {"calc(", "min(", "max(", "clamp(", "abs(", "round("}) {
             std::size_t at = lower.find(fn);
@@ -20683,7 +20696,7 @@ bool declaration_is_accepted(std::string_view property, std::string_view value) 
     // holds in Chromium 158 for every property that takes a length, and the
     // substitution is what the grammar sees, not the function's shape.
     {
-        const std::string lower = ascii_lower(std::string(value));
+        const std::string lower = ascii_lower(text);
         std::size_t at = lower.find("attr(");
         while (at != std::string::npos) {
             if (at == 0 || !css_is_ident_char(lower[at - 1])) return true;
@@ -20691,7 +20704,7 @@ bool declaration_is_accepted(std::string_view property, std::string_view value) 
         }
     }
     Block block;
-    return block.set(name, std::string(value), false, /*inline_mode=*/true);
+    return block.set(name, text, false, /*inline_mode=*/true);
 }
 
 // Handed to the CSS layer when the program starts, so that a binary which links

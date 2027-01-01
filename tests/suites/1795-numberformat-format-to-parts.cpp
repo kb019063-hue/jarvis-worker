@@ -2,7 +2,7 @@
 // which Phase 1311 left open ("`formatToParts` exists on `DateTimeFormat`
 // since phase 1321 and on `NumberFormat` not yet"). Every line below is
 // Chromium 158.0.0's own output for this page and script, read through
-// `tools/watch/chrome.sh`; Node v22.22.3 answers the same 69 lines but one,
+// `tools/watch/chrome.sh`; Node v22.22.3 answers the same 77 lines but one,
 // `en scientific currency`, which is the deviation Phase 1678 wrote down
 // (Chromium drops a currency's own fraction digits under an exponential
 // notation, Node keeps them) and the engine follows the browser there.
@@ -71,6 +71,14 @@ TEST(number_format_format_to_parts) {
         F('en compact 1e16', 'en-US', {notation: 'compact'}, 1e16);
         F('en compact long', 'en-US', {notation: 'compact', compactDisplay: 'long'}, 1200000);
         F('en compact no grouping', 'en-US', {notation: 'compact', useGrouping: false}, 1e16);
+        F('en compact grouping always', 'en-US', {notation: 'compact', useGrouping: 'always'}, 1e16);
+        F('de compact currency code', 'de-DE', {notation: 'compact', style: 'currency', currency: 'EUR', currencyDisplay: 'code'}, 1200000);
+        F('fr compact long 1e12', 'fr-FR', {notation: 'compact', compactDisplay: 'long'}, 1e12);
+        F('en compact 999.9', 'en-US', {notation: 'compact'}, 999.9);
+        F('en grouping min2 12345', 'en-US', {useGrouping: 'min2'}, 12345);
+        F('en maximumFractionDigits 2 of 1.005', 'en-US', {maximumFractionDigits: 2}, 1.005);
+        F('en minimumSignificantDigits 5', 'en-US', {minimumSignificantDigits: 5}, 1.5);
+        F('en engineering BigInt', 'en-US', {notation: 'engineering'}, 123456789012345678901234567890n);
         F('en compact minimumIntegerDigits 5', 'en-US', {notation: 'compact', minimumIntegerDigits: 5}, 1200000);
         F('en compact maximumSignificantDigits 3', 'en-US', {notation: 'compact', maximumSignificantDigits: 3}, 1234567);
         F('en compact maximumFractionDigits 0', 'en-US', {notation: 'compact', maximumFractionDigits: 0}, 1234);
@@ -150,6 +158,14 @@ TEST(number_format_format_to_parts) {
         "en compact 1e16 => integer:10 group:, integer:000 compact:T\n"
         "en compact long => integer:1 decimal:. fraction:2 literal:  compact:million\n"
         "en compact no grouping => integer:10000 compact:T\n"
+        "en compact grouping always => integer:10 group:, integer:000 compact:T\n"
+        "de compact currency code => integer:1 decimal:, fraction:2 literal:\\u00A0 compact:Mio. literal:\\u00A0 currency:EUR\n"
+        "fr compact long 1e12 => integer:1 literal:  compact:billion\n"
+        "en compact 999.9 => integer:1 compact:K\n"
+        "en grouping min2 12345 => integer:12 group:, integer:345\n"
+        "en maximumFractionDigits 2 of 1.005 => integer:1 decimal:. fraction:01\n"
+        "en minimumSignificantDigits 5 => integer:1 decimal:. fraction:5000\n"
+        "en engineering BigInt => integer:123 decimal:. fraction:457 exponentSeparator:E exponentInteger:27\n"
         "en compact minimumIntegerDigits 5 => integer:00 group:, integer:001 decimal:. fraction:2 compact:M\n"
         "en compact maximumSignificantDigits 3 => integer:1 decimal:. fraction:23 compact:M\n"
         "en compact maximumFractionDigits 0 => integer:1 compact:K\n"

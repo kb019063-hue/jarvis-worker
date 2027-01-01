@@ -80,10 +80,10 @@ answer before the change.
 
 ## What is measured, and by what
 
-`tests/suites/1795-numberformat-format-to-parts.cpp`: one assert holding 69
+`tests/suites/1795-numberformat-format-to-parts.cpp`: one assert holding 77
 lines, every one of them Chromium 158.0.0's own output for the page and script
-of the phase, the same 69 in Node v22.22.3 but the exponential-currency line
-above, and the engine's 69 identical to the browser's.
+of the phase, the same 77 in Node v22.22.3 but the exponential-currency line
+above, and the engine's 77 identical to the browser's.
 
     tools/watch/chrome.sh /tmp/ftp/empty.html /tmp/ftp/suite.js > chrome.txt
     ./build/litebird --run-script /tmp/ftp/suite.js /tmp/ftp/empty.html > engine.txt

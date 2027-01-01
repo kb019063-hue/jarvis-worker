@@ -69,7 +69,7 @@ v22.22.3 on the same script, line for line:
   `235` in Chromium and `23` in Node: the browser drops a currency's own
   fraction digits under an exponential notation. Phase 1678 wrote that down and
   the engine follows the browser; the suite's expected text is the browser's,
-  and that is the only line of its 69 on which Node differs.
+  and that is the only line of its 77 on which Node differs.
 
 ## What it means for the task
 

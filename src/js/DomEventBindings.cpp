@@ -83,6 +83,7 @@ const std::vector<EventClass>& event_classes() {
         {"PopStateEvent", "Event", {f_any("state")}},
         {"ProgressEvent", "Event", {f_bool("lengthComputable"), f_double("loaded"), f_double("total")}},
         {"SubmitEvent", "Event", {f_object("submitter")}},
+        {"ResetEvent", "Event", {f_object("form")}},
         {"FormDataEvent", "Event", {f_object("formData")}},
         {"PageTransitionEvent", "Event", {f_bool("persisted")}},
         {"StorageEvent", "Event",
@@ -1704,8 +1705,16 @@ bool dispatch(Realm& realm, const JsValue& target, const JsValue& event, bool tr
     }
 
     // What a click does: a checkbox changes before its listeners run.
+    // The rule is keyed on the event being a click of the mouse interfaces, not
+    // on a `button` field the shell happens to fill in: DOM runs the legacy
+    // activation behaviour for a page's `dispatchEvent(new MouseEvent("click"))`
+    // exactly as it does for the shell's, while a plain `new Event("click")` has
+    // none (Phase 1746, `dom/events/Event-dispatch-click.html`). The interface is
+    // the brand the event was made with (`EventState::iface`), which a page cannot
+    // take away by touching a prototype (finding 1076).
     Activation activation;
-    const bool is_click = state.type == "click" && state.field("button") != nullptr;
+    const bool is_click = state.type == "click" &&
+                          (state.iface == "MouseEvent" || state.iface == "PointerEvent");
     if (is_click && !node_path.empty()) {
         NodeVector candidates;
         candidates.push_back(node_path.front());
@@ -1715,11 +1724,33 @@ bool dispatch(Realm& realm, const JsValue& target, const JsValue& event, bool tr
 
     std::shared_ptr<Event> native;
     if (!detached_target) {
+        // A form nested in a form — which HTML forbids ("A form element must not
+        // possibly be nested within a form element") and a script can build anyway,
+        // as `Event-dispatch-single-activation-behavior.html` does in sixteen of its
+        // rows — keeps its submission and its reset to itself: the event still
+        // travels the rest of the path, so a listener on the body, the document or
+        // the window hears it, but it is not delivered to the form that improperly
+        // contains it, in either phase. Measured here rather than read off the
+        // prose: HTML's form submission says the submit event bubbles, and says
+        // nothing about a second form on the way (Phase 1746, finding 1746).
+        const bool form_walk = state.iface == "SubmitEvent" || state.iface == "ResetEvent";
+        const JsValue dispatched_to = path.empty() ? JsValue() : path.front().object;
+        const auto skips = [form_walk, dispatched_to](const PathEntry& entry) {
+            if (!form_walk) return false;
+            // The form the event was fired at is the one that answers for it; only
+            // a *second* form on the way up is skipped.
+            if (entry.object.is_object() && entry.object.object_val &&
+                entry.object.object_val.get() == dispatched_to.object_val.get()) return false;
+            const Node* node = node_ptr(entry.object);
+            return node && is_html_element(*node, "form");
+        };
         for (std::size_t i = path.size(); i-- > 0;) {
+            if (skips(path[i])) continue;
             invoke_listeners(realm, state, event, path[i], true, native);
         }
         for (std::size_t i = 0; i < path.size(); ++i) {
             if (!path[i].at_target && !state.bubbles) continue;
+            if (skips(path[i])) continue;
             invoke_listeners(realm, state, event, path[i], false, native);
         }
     }

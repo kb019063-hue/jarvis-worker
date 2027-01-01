@@ -2964,8 +2964,52 @@ bool request_child_frame_navigation(Realm& child, const Url& target, const std::
                                     const std::string& body, const std::string& content_type);
 }
 
+// A javascript: URL's body arrives through the parser, which percent-encodes what
+// a query may not hold; the script is the decoded text (HTML: "parse a script from
+// the URL string"). The engine already decodes the same way for an iframe's
+// `src="javascript:…"`.
+std::string decode_script_url_body(const Url& target) {
+    const std::string body = target.pathname() + target.search();
+    auto hex = [](char c) -> int {
+        if (c >= '0' && c <= '9') return c - '0';
+        if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+        if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+        return -1;
+    };
+    std::string out;
+    out.reserve(body.size());
+    for (std::size_t i = 0; i < body.size(); ++i) {
+        if (body[i] == '%' && i + 2 < body.size() && hex(body[i + 1]) >= 0 && hex(body[i + 2]) >= 0) {
+            out += static_cast<char>(hex(body[i + 1]) * 16 + hex(body[i + 2]));
+            i += 2;
+            continue;
+        }
+        out += body[i];
+    }
+    return out;
+}
+
 void navigate(Realm& realm, const Url& target, bool replace) {
     if (!realm.document || !realm.window.is_object() || realm.part<WindowPart>().detached) return;
+    // HTML's "navigate to a javascript: URL": the address is a script, and it runs
+    // as a classic script in the realm of the document the navigation would land
+    // in — here, the document that holds the link, which is the realm this call is
+    // already in. Nothing about the document changes: no new address, no history
+    // entry, no `hashchange`, whatever the script returns. What the engine does not
+    // do yet is the second half of that algorithm — a script whose value is a
+    // string replaces the document, and this engine has no top-level loader to ask
+    // (Phase 1746, named in docs/phases/1746-…md). `Event-dispatch-click.html`
+    // needs the first half: "pick the first with activation behavior <a href>"
+    // counts which of two nested links ran its javascript: URL, and nothing runs
+    // until the click's activation reaches the scheme at all.
+    if (target.scheme == "javascript") {
+        WindowPart& part = realm.part<WindowPart>();
+        if (!part.run_script) return;
+        const std::string source = decode_script_url_body(target);
+        if (source.empty()) return;
+        part.run_script(source);
+        return;
+    }
     const std::string old_url = realm.document->url();
     Url current;
     if (!Url::parse(old_url, nullptr, current)) return;

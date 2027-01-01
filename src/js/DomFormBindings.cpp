@@ -859,7 +859,11 @@ void focus_element(Realm& realm, Element* element, const std::shared_ptr<Documen
 
 void reset_form(Realm& realm, Element& form) {
     auto keep = shared(form);
-    if (!fire(realm, form, "reset", true, true)) return;
+    // HTML fires a reset as a ResetEvent, the way submit fires a SubmitEvent: the
+    // interface is what the dispatch below reads to decide that a form which
+    // cancels its own reset reaches no further ancestor.
+    JsValue event = make_event(realm, "ResetEvent", "reset", true, true, {{"form", wrap(realm, form)}});
+    if (!dispatch(realm, wrap(realm, form), event, true)) return;
     for (const auto& control : forms::form_controls(form)) forms::reset_control(*control);
 }
 
@@ -1082,12 +1086,17 @@ Activation before_click(Realm&, const NodeVector& path) {
     }
     if (!activation.target) return activation;
     Element& target = *activation.target;
-    if (forms::is_disabled(target)) {
-        activation.target.reset();          // a disabled control does nothing when clicked
-        return activation;
-    }
+    // A disabled control is filtered where the click is *made*, not where it is
+    // dispatched: HTML says the user agent must not fire a click at a disabled
+    // control, and `Element.prototype.click()` returns early for one,
+    // while a page that dispatches its own `MouseEvent("click")` reaches the
+    // activation behaviour whatever the disabled attribute says — DOM's dispatch
+    // has no such step. `Event-dispatch-click.html` asks for both readings, and
+    // "disabled checkbox should be checked from dispatchEvent(new MouseEvent(
+    // "click"))" is the row this used to fail (Phase 1746).
     if (target.tag_name() != "input") return activation;
     const std::string type = forms::input_type(target);
+    activation.legacy_type = type;          // what the listeners may change under us
     if (type == "checkbox") {
         activation.legacy_pre = true;
         activation.checkbox_was_checked = forms::checked(target);
@@ -1106,15 +1115,27 @@ Activation before_click(Realm&, const NodeVector& path) {
 void after_click(Realm& realm, Activation& activation, const JsValue& event, bool cancelled) {
     Element& target = *activation.target;
     const std::string& tag = target.tag_name();
-    const std::string type = tag == "input" ? forms::input_type(target) : std::string();
+    // What the click was made against. A listener may change the type under us —
+    // `checkbox.type = "date"` inside `onclick` — and the standard's cancellation
+    // and post-click steps belong to the type the pre-click steps saw, which is the
+    // only reason `Event-dispatch-click.tentative.html` can say a morphed checkbox
+    // must not keep its mutated checked state (Phase 1746).
+    const std::string type = tag == "input" ? activation.legacy_type : std::string();
 
     if (cancelled) {
         // The change made ahead of the listeners is taken back.
         if (type == "checkbox") {
             forms::set_checked(target, activation.checkbox_was_checked);
         } else if (type == "radio") {
+            // The group goes back to what it was: the member that held the check,
+            // if there was one, and the clicked radio to the checkedness the
+            // pre-click steps recorded. Both, not one — a listener may have
+            // changed `type` underneath the element, which takes it out of the
+            // group, and then checking the previous member does nothing to the
+            // orphan (`radio morphed into another type should not steal the
+            // existing checked state`, Phase 1746).
             if (activation.radio_previous) forms::set_checked(*activation.radio_previous, true);
-            else forms::set_checked(target, activation.checkbox_was_checked);
+            forms::set_checked(target, activation.checkbox_was_checked);
         }
         return;
     }
@@ -1131,6 +1152,13 @@ void after_click(Realm& realm, Activation& activation, const JsValue& event, boo
             activate_popover(realm, target);
             return;
         }
+        // A listener may have disabled the control while the click was going
+        // round, and a submit button that is disabled when its activation runs
+        // submits nothing: "submit button should not activate if the event
+        // listener disables it". The checkbox and radio above are not filtered
+        // the same way, because for them the disabled attribute is not a step of
+        // the activation behaviour but a reason not to fire a click at all.
+        if (forms::is_disabled(target)) return;
         auto form = forms::form_owner(target);
         if (!form) return;
         const bool reset = tag == "input" ? type == "reset" : forms::button_type(target) == "reset";
@@ -1166,8 +1194,27 @@ void after_click(Realm& realm, Activation& activation, const JsValue& event, boo
         auto parent = target.parent();
         if (parent && is_html_element(*parent, "details")) {
             auto& details = static_cast<Element&>(*parent);
-            if (details.has_attribute("open")) details.remove_attribute("open");
+            const bool was_open = details.has_attribute("open");
+            if (was_open) details.remove_attribute("open");
             else details.set_attribute("open", "");
+            // HTML: when a details element's open state changes, the user agent
+            // must queue an element task on the DOM manipulation task source
+            // given the details element, to fire a `toggle` ToggleEvent at it.
+            // The attribute changed before; the event comes after, as a task, so
+            // a page that counts activations in the same turn sees the details
+            // element only when it is looked for later — which is how
+            // `Event-dispatch-single-activation-behavior.html` reads it too.
+            JsValue object = wrap(realm, details);
+            Realm* live = &realm;
+            const std::string old_state = was_open ? "open" : "closed";
+            const std::string new_state = was_open ? "closed" : "open";
+            EventLoop::default_loop().post_task([live, object, old_state, new_state]() {
+                if (!live->alive || !object.is_object()) return;
+                JsValue toggle = make_event(*live, "ToggleEvent", "toggle", false, false,
+                                            {{"oldState", str(old_state)},
+                                             {"newState", str(new_state)}}, false);
+                dispatch(*live, object, toggle, true);
+            });
         }
     }
 }

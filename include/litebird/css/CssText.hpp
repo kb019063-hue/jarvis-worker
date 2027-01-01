@@ -281,6 +281,58 @@ inline std::size_t css_url_token_end(std::string_view text, std::size_t at, bool
 // level. CSS Variables 1 §3.1 asks for one before a `var()` can make the
 // declaration valid, so `color: var(--c); extra` and `color: var(--c) ]` are
 // refused, as Chromium 158 refuses them.
+
+inline bool css_holds_bad_string_or_url(std::string_view text) {
+    char quote = '\0';
+    for (std::size_t i = 0; i < text.size();) {
+        const char c = text[i];
+        if (quote) {
+            if (c == '\n' || c == '\r' || c == '\f') return true;
+            if (c == '\\' && i + 1 < text.size()) ++i;
+            else if (c == quote) quote = '\0';
+            ++i;
+            continue;
+        }
+        if (c == '/' && i + 1 < text.size() && text[i + 1] == '*') {
+            i += 2;
+            while (i + 1 < text.size() && !(text[i] == '*' && text[i + 1] == '/')) ++i;
+            i = i + 1 < text.size() ? i + 2 : text.size();
+            continue;
+        }
+        if (c == '"' || c == '\'') { quote = c; ++i; continue; }
+        if (c == '\\' && i + 1 < text.size()) { i += 2; continue; }
+        
+        const auto first = static_cast<unsigned char>(c);
+        if ((first >= 'a' && first <= 'z') || (first >= 'A' && first <= 'Z') || first == '_' || c == '-' ||
+            first >= 0x80 || c == '\\') {
+            std::size_t j = i;
+            std::string name;
+            while (j < text.size()) {
+                if (css_is_ident_char(text[j])) {
+                    name += static_cast<char>(std::tolower(static_cast<unsigned char>(text[j])));
+                    ++j;
+                    continue;
+                }
+                if (text[j] == '\\' && j + 1 < text.size()) {
+                    css_consume_escape(text, j, name);
+                    continue;
+                }
+                break;
+            }
+            if (name == "url" && j < text.size() && text[j] == '(') {
+                bool bad = false;
+                i = css_url_token_end(text, j, bad);
+                if (bad) return true;
+                continue;
+            }
+            i = j > i ? j : i + 1;
+            continue;
+        }
+        ++i;
+    }
+    return false;
+}
+
 inline bool css_is_declaration_value(std::string_view text) {
     int paren = 0, square = 0, curly = 0;
     char quote = '\0';

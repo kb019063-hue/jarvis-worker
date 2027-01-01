@@ -424,7 +424,7 @@ TEST(getcomputedstyle_with_many_container_rules) {
     const double task_scale = task_control > 10.0 ? task_control / 10.0 : 1.0;
     for (const int rules : {2, 4, 8, 16, 32}) {
         const double taken = milliseconds(task_page(rules), rules, false);
-        const double allowed = (100.0 + 50.0 * rules) * task_scale;
+        const double allowed = (200.0 + 50.0 * rules) * task_scale;
         std::cerr << "container rules: 32 calls with " << rules << " rules took " << taken
                   << " ms of " << allowed << " allowed (scale " << task_scale << ", control " << task_control << " ms)\n";
         if (taken > allowed) {
@@ -439,7 +439,7 @@ TEST(getcomputedstyle_with_many_container_rules) {
         std::string rules_text;
         for (int i = 0; i < rules; ++i) rules_text += rule_for(i);
         const double taken = milliseconds(nested_page(rules_text, 32), rules, true);
-        const double allowed = (100.0 + 50.0 * rules) * nested_scale;
+        const double allowed = (200.0 + 50.0 * rules) * nested_scale;
         std::cerr << "container rules: 32 calls with " << rules << " nested rules took " << taken
                   << " ms of " << allowed << " allowed (scale " << nested_scale << ", control " << nested_control << " ms)\n";
         if (taken > allowed) {

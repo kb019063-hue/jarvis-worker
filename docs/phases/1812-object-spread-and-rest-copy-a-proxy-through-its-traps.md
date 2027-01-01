@@ -72,7 +72,18 @@ suite asks each of them of the tree-walker and of the bytecode VM.
 | `built-ins/Array` | 3,083/3,083 | unchanged |
 | `language/expressions/object` | 1,163/1,169 | **1,169/1,169** |
 
-The rest of the gates are measured below on this head.
+The rest of the gates, measured on this head and unmoved but for WPT's two:
+
+| the gate | this head |
+| :--- | :--- |
+| `make js-conformance` | 1,203/1,203 |
+| `make dom-conformance` | 678/678 |
+| `make url-conformance` | 1,188/1,188 |
+| `make xml-conformance` | 1,718/1,718 |
+| `make diff-trees` | 1,500/1,500, 0 differ (both scriptings) |
+| `make diff-xml` | 3,000/3,000 round trip |
+| `make wpt` | 20,328/20,856 in 521 files, 528 listed, **0 unlisted** (`main` `01681e5`: 20,326 and 530) |
+| `make verify-bytecode` | 0 failures |
 
 Suite `tests/suites/1812-object-spread-and-rest-copy-a-proxy-through-its-traps.cpp`:
 the fifteen expressions — the trap order of a spread and of a rest, `gopd` not

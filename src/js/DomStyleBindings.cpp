@@ -11487,6 +11487,23 @@ bool flex_number(const std::string& part, std::string& word) {
     return true;
 }
 
+// The grammar's bound on a <flex-grow> or <flex-shrink> number: a plain
+// number is <number [0,∞]>, so a negative one is refused, while a calc()
+// is kept as it was written — Chromium takes `calc(-1)` and resolves its
+// sign in the computed value (floored at zero), and refuses only the plain
+// negative `-2` and `1 -1`. The flex shorthand's grammar is
+// `none | [ <'flex-grow'> <'flex-shrink'>? || <'flex-basis'> ]`
+// (Phase 1492).
+bool flex_number_plain_nonnegative(const std::string& part) {
+    if (is_plain_number(part)) {
+        double literal = 0;
+        std::size_t at = 0;
+        parse_css_number(part, at, literal);
+        return literal >= 0.0;
+    }
+    return true; // a calc(): kept, its sign is not checked here
+}
+
 bool decompose(const std::string& name, const std::string& value, Parts& out) {
     const std::vector<std::string>* longhands = parts_of(name);
     if (!longhands) return false;
@@ -11572,47 +11589,66 @@ bool decompose(const std::string& name, const std::string& value, Parts& out) {
             grow = shrink = "0";
             basis = "auto";
         } else {
-            for (const auto& part : parts) {
+            // The grammar is `[ <'flex-grow'> <'flex-shrink'>? || <'flex-basis'> ]`:
+            // the basis stands first or last, never between the two numbers, so
+            // `3px 1 2` is taken and `1 3px 2` is refused (Phase 1492). The
+            // walk records where the basis stands and checks that at the end.
+            bool basis_seen = false;
+            bool basis_first = false;
+            bool basis_last = false;
+            for (std::size_t i = 0; i < parts.size(); ++i) {
+                const std::string& part = parts[i];
                 if (ascii_lower(part) == "none") return false; // "none" stands alone or not at all
                 std::string number_word;
                 const bool is_number = flex_number(part, number_word);
-                if (is_number && grow.empty()) {
-                    grow = number_word;
-                    continue;
-                }
-                if (is_number && shrink.empty()) {
-                    shrink = number_word;
-                    continue;
-                }
-                if (basis.empty()) {
-                    if (is_number) {
-                        // Three numbers: the last one would be a unitless
-                        // basis, where only a literal zero is a length.
-                        if (!is_plain_number(part)) return false;
-                        double literal = 0;
-                        std::size_t at = 0;
-                        parse_css_number(part, at, literal);
-                        if (literal != 0) return false;
-                        basis = "0px";
+                if (is_number) {
+                    if (!flex_number_plain_nonnegative(part)) return false; // <flex-grow>/<flex-shrink> plain numbers are non-negative
+                    if (grow.empty()) {
+                        grow = number_word;
                         continue;
                     }
-                    if (!litebird::grid_calc_family(part).empty()) {
-                        litebird::CalcNode ast;
-                        if (!litebird::calc_parse(part, ast)) {
-                            // Something the grammar does not know: keep it as
-                            // it was written.
-                            basis = part;
-                            continue;
-                        }
-                        if (litebird::calc_classify(ast) == 0) return false; // a number, not a <length-percentage>
+                    if (shrink.empty()) {
+                        shrink = number_word;
+                        continue;
+                    }
+                    // Three numbers: the last one would be a unitless basis,
+                    // where only a literal zero is a length.
+                    if (!is_plain_number(part)) return false;
+                    double literal = 0;
+                    std::size_t at = 0;
+                    parse_css_number(part, at, literal);
+                    if (literal != 0) return false;
+                    basis = "0px";
+                    basis_seen = true;
+                    basis_first = (i == 0);
+                    basis_last = (i == parts.size() - 1);
+                    continue;
+                }
+                // A basis token: a length, auto, content, or a calc() that is
+                // a <length-percentage>. A second basis, or one that would
+                // stand between the two numbers, is refused.
+                if (basis_seen) return false;
+                if (!litebird::grid_calc_family(part).empty()) {
+                    litebird::CalcNode ast;
+                    if (!litebird::calc_parse(part, ast)) {
+                        // Something the grammar does not know: keep it as
+                        // it was written.
+                        basis = part;
+                    } else if (litebird::calc_classify(ast) == 0) {
+                        // A calc() that is a number is a grow/shrink, not a
+                        // basis: it cannot stand where a basis stands.
+                        return false;
+                    } else {
                         basis = litebird::canonicalize_calc(part);
-                        continue;
                     }
+                } else {
                     basis = part; // auto, content, a length, a percentage, a non-static calc(...)
-                    continue;
                 }
-                return false;
+                basis_seen = true;
+                basis_first = (i == 0);
+                basis_last = (i == parts.size() - 1);
             }
+            if (basis_seen && !basis_first && !basis_last) return false;
             // `flex: 30px` grows and shrinks; `flex: 2` has no basis to keep.
             if (grow.empty()) grow = "1";
             if (shrink.empty()) shrink = "1";

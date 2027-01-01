@@ -94,6 +94,17 @@ blocks, and every answer in it is Node v22.22.3's, measured on 1 January
 7. the message packet: the far end of a `MessageChannel` receives
    `[object SharedArrayBuffer]`, with the view's buffer shared as well.
 
+A second suite of this phase,
+`tests/suites/1799-a-shared-buffer-crosses-into-a-worker.cpp`, holds the
+cross-realm case: the packet is read in the realm that receives it, so the
+brand has to survive the crossing and the prototype the buffer answers
+`instanceof` against has to be the receiving realm's own. A `Worker` that
+receives a shared buffer answers `[object SharedArrayBuffer]`, `true` for
+`instanceof SharedArrayBuffer`, the source's byte length, and `true` for
+`Object.getPrototypeOf(buffer) === SharedArrayBuffer.prototype` — the same
+`[object SharedArrayBuffer]` a `new SharedArrayBuffer(1)` gives in that
+realm.
+
 Before the change, the same code answers "[object ArrayBuffer]" for the
 clone, and the packet answers "[object ArrayBuffer]" too. The suite fails on
 its first assertion without the change, and the packet's answer was measured

@@ -23,8 +23,8 @@ those, so a `Date`, binary key or `IDBKeyRange` is a `DataError`; the
 does not, since the object is not an event target the engine knows;
 `upgradeneeded` arrives as an `Event` carrying `oldVersion`/`newVersion` as own
 properties, so `instanceof IDBVersionChangeEvent` is false; a worker has no
-`indexedDB`; and `versionchange`, `blocked` and `close()`'s pending-request
-refusal are not modelled.
+`indexedDB`; and `versionchange`, `blocked` and a `close()` that closes were not
+modelled then — they are since [Phase 1801](../phases/1801-indexeddb-close-versionchange-and-blocked.md).
 
 **Step 2 is in since Phase 1618** ([phase](../phases/1618-indexeddb-step-2.md),
 [finding](../findings/1618-the-last-record-was-the-first.md)): keys in the
@@ -283,9 +283,26 @@ had been registered. **Step 5 is done, and with it the five steps of this row.**
 
 What step 5 does not do, in its own words: the file is rewritten whole on every
 commit (a `readonly` one included); the quota is measured after the write and
-the write taken back rather than anticipated; a `deleteDatabase()` with the
-database open elsewhere still deletes rather than asking; and the files are
-emptied, never removed, because the seam has no unlink.
+the write taken back rather than anticipated; and the files are emptied, never
+removed, because the seam has no unlink. Its fourth item —
+"a `deleteDatabase()` with the database open elsewhere still deletes rather than
+asking" — is done: since
+[Phase 1801](../phases/1801-indexeddb-close-versionchange-and-blocked.md) a
+delete, and an `open()` at a higher version, fire `versionchange` on the
+connections in the way, `blocked` on the request, and run when the last of them
+has closed.
+
+**`close()`, `versionchange` and `blocked` are in since Phase 1801** ([phase](../phases/1801-indexeddb-close-versionchange-and-blocked.md),
+[finding](../findings/1801-a-connection-outlived-the-page-that-opened-it.md)):
+`close()` closes — a closed connection makes no transaction and no store — and a
+version change asks the connections that are in its way, says `blocked` on its
+request while one refuses, and runs when the last of them has gone, on a task of
+its own. A connection belongs to the page that opened it, so a page that goes
+away takes its connections with it; the finding is what their not doing so cost.
+Still not modelled: `IDBVersionChangeEvent` as an interface, the other events
+through `addEventListener`, `closePending` (`close()` closes at once rather than
+at the connection's last `complete`), and a connection made while a change is
+already waiting, which is counted in the way but is never told.
 
 ## Files
 

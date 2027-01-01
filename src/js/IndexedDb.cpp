@@ -769,7 +769,11 @@ struct DatabaseState : JsExotic {
     std::string origin;
     std::string name;
     bool version_change{false};   // true while this database's upgrade runs
-    bool closed{false};           // `close()`, or the page that held it went away
+    bool closed{false};           // `close()`; a closed one makes no transaction
+    /// The realm that opened it. A connection belongs to its page: when the
+    /// page is gone the connection is gone, and a version change stops waiting
+    /// for it (see `live_connections`).
+    std::uint64_t realm_id{0};
     std::shared_ptr<TransactionState> upgrade_tx;   // the versionchange transaction
     JsValue object;
     /// The open (or `deleteDatabase`) request that is waiting for this
@@ -1074,13 +1078,22 @@ std::map<std::string, std::vector<std::weak_ptr<DatabaseState>>>& connections() 
     return open_connections;
 }
 
-/// The connections to one database that have not been closed (or collected).
+/// Whether the realm that opened a connection is still there. A page that has
+/// gone took its connections with it, as a browser's document does, whether or
+/// not a collection has got round to its objects yet.
+bool realm_lives(std::uint64_t id) {
+    Realm* realm = find_realm(id);
+    return realm && realm->alive;
+}
+
+/// The connections to one database that have not been closed (or collected), and
+/// whose page is still there.
 std::vector<std::shared_ptr<DatabaseState>> live_connections(const std::string& key) {
     std::vector<std::shared_ptr<DatabaseState>> live;
     auto& all = connections()[key];
     all.erase(std::remove_if(all.begin(), all.end(), [](const std::weak_ptr<DatabaseState>& weak) {
                    auto held = weak.lock();
-                   return !held || held->closed;
+                   return !held || held->closed || !realm_lives(held->realm_id);
                }),
                all.end());
     for (const std::weak_ptr<DatabaseState>& weak : all) {
@@ -2849,6 +2862,7 @@ IndexedDbGlobals make_indexed_db_globals(const std::string& origin_key) {
                     database_state->origin = origin;
                     database_state->name = name;
                     database_state->version_change = upgrade;
+                    database_state->realm_id = realm.id;
                     database_object = make_instance(protos->database, database_state);
                     database_state->object = database_object;
                     request.set_property("result", database_object);

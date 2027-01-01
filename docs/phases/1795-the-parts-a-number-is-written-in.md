@@ -89,7 +89,7 @@ above, and the engine's 77 identical to the browser's.
     ./build/litebird --run-script /tmp/ftp/suite.js /tmp/ftp/empty.html > engine.txt
     diff chrome.txt engine.txt        # nothing
 
-Every byte outside ASCII is written as `\uXXXX` in the expected text, so the
+Every byte outside ASCII is written as a backslash, a `u` and four hex digits in the expected text, so the
 `U+00A0` before a French `%` and a currency code, the `U+202F` between French
 thousands, the `U+00A0` of `1,2 M` and the `U+0020` of `1.2 million` are all
 visible in the suite's own lines.

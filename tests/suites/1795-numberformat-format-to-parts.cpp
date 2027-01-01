@@ -8,7 +8,7 @@
 // notation, Node keeps them) and the engine follows the browser there.
 //
 // The parts are printed as `type:value`, with every byte outside ASCII
-// written as `\uXXXX`, so that the no-break space before a French `%`, the
+// written as a backslash, a `u` and four hex digits, so that the no-break space before a French `%`, the
 // narrow no-break space between French thousands and the plain space a
 // compact pattern writes are all visible in the expected text below.
 TEST(number_format_format_to_parts) {
@@ -23,7 +23,7 @@ TEST(number_format_format_to_parts) {
           for (var i = 0; i < s.length; i++) {
             var c = s.charCodeAt(i);
             if (c < 128) r += s[i];
-            else r += '\\u' + ('000' + c.toString(16).toUpperCase()).slice(-4);
+            else r += String.fromCharCode(92) + 'u' + ('000' + c.toString(16).toUpperCase()).slice(-4);
           }
           return r;
         }

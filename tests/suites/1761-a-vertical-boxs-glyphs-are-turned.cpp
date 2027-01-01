@@ -118,13 +118,18 @@ TEST(a_vertical_boxes_glyphs_are_turned) {
     // neither.
     bool saw_turned = false;
     bool saw_upright = false;
-    for (const auto& cmd : commands_of(page("<div style=\"writing-mode:vertical-rl\">abc</div>"), 800, 80)
-                               .commands()) {
+    // The lists are named: a range-for over a temporary's `commands()` walks a
+    // vector whose owner is already gone (AddressSanitizer's
+    // stack-use-after-scope, which sent this suite back from its first lot).
+    const DisplayList turned_list =
+        commands_of(page("<div style=\"writing-mode:vertical-rl\">abc</div>"), 800, 80);
+    const DisplayList upright_list = commands_of(page("<div>abc</div>"), 800, 80);
+    for (const auto& cmd : turned_list.commands()) {
         if (const auto* dt = std::get_if<DrawTextCommand>(&cmd)) {
             if (dt->text == "abc") saw_turned = dt->runs_down && std::abs(dt->position.x - 20.0f) < 0.01f;
         }
     }
-    for (const auto& cmd : commands_of(page("<div>abc</div>"), 800, 80).commands()) {
+    for (const auto& cmd : upright_list.commands()) {
         if (const auto* dt = std::get_if<DrawTextCommand>(&cmd)) {
             if (dt->text == "abc") {
                 saw_upright = !dt->runs_down && std::abs(dt->position.x) < 0.01f;

@@ -75,10 +75,14 @@ one in the pull request.
   `url("https://a.test/a%20b.png")` as a browser makes it; it stays the relative text. That is the other half
   of the task's URL clause and needs the base a declaration was parsed with, which is a change to declaration
   storage rather than to this serializer.
-- **Two declaration-side divergences, met while measuring and left open on task 972**: the declaration
-  `url(https://a.test/a\28 b.png)` is re-serialized through the setter as `url("https://a.test/a(b.png")` plus
-  a stray `)` where Chromium writes `url("https://a.test/a(b.png")`, and `content: url(https://a.test/a b.png)`,
-  whose url-token holds a raw space, is accepted where Chromium drops the declaration (`normal` through a
-  `style` attribute). Both are the declaration's grammar, not the computed value's.
+- **One declaration-side divergence, met while measuring and filed as a task of its own**: since Phase 1752
+  (`6e49c0458`, the url-token rule at the declaration doors) `style.setProperty('content', 'url(a\ b.png)')`
+  and `url(https://a.test/a\28 b.png)` are **dropped**, so the value before them stays; Chromium 158 accepts
+  both and computes `url("https://a.test/a%20b.png")` and `url("https://a.test/a(b.png")`, and this engine's
+  `style`-attribute door accepts them too and computes the same answers. The computed serializer is right on
+  the text it is given, so the suite reads those two rows through the attribute and the declaration door is
+  [its own task](../tasks/1760-the-declaration-door-refuses-an-escaped-url-token.md). The second divergence
+  this phase found — the setter writing a stray `)` for a hex-escaped parenthesis — went with Phase 1752's
+  rewrite of that serialiser and no longer exists: five of five declared values now agree with Chromium.
 - Counter argument serialization, alternative text, replacement-element and pseudo inheritance, typed or
   escaped-name `attr()` values and uppercase SVG names remain as the task file records them.

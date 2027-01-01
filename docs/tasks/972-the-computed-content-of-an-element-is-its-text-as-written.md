@@ -59,14 +59,14 @@ parenthesis, `\"` a quote) and, when the address is absolute, writes the URL
 parser's serialization with the space, the quote and the non-ASCII bytes
 percent-encoded — nine rows measured against Chromium 158.0.0, all nine agreed.
 The declaration's own text keeps the unencoded space, as the browser does. What
-the phase leaves: two declaration-side divergences it met on the way (the setter
-re-serializes `url(https://a.test/a\28 b.png)` with a stray `)` where Chromium
-does not, and `content: url(https://a.test/a b.png)`, an unquoted url-token with
-a raw space, is accepted where Chromium drops the declaration).
+the phase leaves is the declaration door, filed on its own: since Phase 1752
+`style.setProperty('content', 'url(a\ b.png)')` is dropped, where Chromium keeps
+it and this engine's `style`-attribute door keeps it too
+([task 1760](1760-the-declaration-door-refuses-an-escaped-url-token.md)).
 
 **Still open:** relative URLs need their parse-time base (so a relative address
-cannot be percent-encoded as the browser encodes it); the declaration grammars
-above; also
+cannot be percent-encoded as the browser encodes it); the declaration door of
+task 1760; also
 counter argument serialization, alternative text, replacement-element/pseudo inheritance and
 typed, non-string-fallback or escaped-name `attr()` values, and uppercase
 SVG names lost by declaration storage.

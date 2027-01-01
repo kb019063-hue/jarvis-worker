@@ -30,7 +30,8 @@ stopped the value from being rewritten at all. Refusing was the conservative hal
 was plain URLs; this phase supplies the parser that comment asks for, for `url()` alone.
 
 **What the finding does not say.** A relative address still resolves against nothing, so it cannot be
-percent-encoded as a browser encodes it; the two declaration-side divergences recorded in the phase doc (a
-hex-escaped parenthesis re-serialized with a stray `)`, and an unquoted url-token with a raw space accepted
-where Chromium drops the declaration) are the declaration's grammar and are open on task 972, not here. No
+percent-encoded as a browser encodes it. The declaration door is not this phase either: since Phase 1752
+`style.setProperty('content', 'url(a\ b.png)')` is dropped where Chromium keeps it, while the `style`
+attribute keeps it here — the computed serializer is right on the text it is handed, which is what this
+finding is about, and the door is `docs/tasks/1760-the-declaration-door-refuses-an-escaped-url-token.md`. No
 other property's `url()` serialization is measured or changed by this phase.

@@ -26,6 +26,23 @@ and Phase 1401's 78 readings have zero losses; Phase 1318 retains its three
 known differences among 308 readings, zero LOST. Suites 1762, 1724, 1318,
 1169, 426, 443, 499, 941 and 1401 pass individually.
 
+`PYTHONPATH=build/python python3 tests/canvas/check_1318.py --main /tmp/1792-watch/pm/litebird --candidate build/litebird`
+passes the historical controls with no LOST, including 17 removed-frame,
+269 coordinate and 113 lifetime readings and seven 480,000-pixel pages with
+no changed pixels (Pillow is installed in `build/python`).
+
+All 1,482 engine suites passed in eleven serial stretches using
+`LITEBIRD_SUITE_SHARD=K/11` for K = 0 through 10 with
+`LITEBIRD_SUITE_CUTS=service_workers_update_their_scripts,both_contexts_set_text_align_baseline,websocket_handshake_security_and_secure_transport,inner_html_of_an_xml_document_is_xml,deep_nesting_never_exhausts_the_native_stack,dom_trees_of_any_depth_can_be_walked_and_released,html_parser_void_element_with_a_slash_closes_nothing_else,svg_real_world_paths_arcs_gradients_use_clip_and_guards,text_codecs_are_installed_in_a_worker_scope,module_worker_static_graph_loading_and_refusal`.
+Cross-origin passed 114 checks. Render, general, JS, DOM, URL and XML
+conformance, WPT, tree/XML differentials, media/WebGL (38/38 and 548/548
+demux), and serial `make -j1 fuzz` passed. WPT reports 20,326/20,856
+with zero unlisted failures. `diff-xml` initially needed `lxml`; it passed
+after installing that dependency in `build/python`. The focused suite also
+passed address/undefined-behavior sanitizers with `make -j1 asan-suite
+'CXX=g++ --param=ggc-min-expand=5 --param=ggc-min-heapsize=16384'
+SUITE=tests/suites/1792-hit-test-fill-rule.cpp`.
+
 ## Still open
 
 Conversion-generated error realms, missing required arguments,

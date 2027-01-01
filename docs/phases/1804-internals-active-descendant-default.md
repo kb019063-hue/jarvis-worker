@@ -221,3 +221,32 @@ order and scaling intact in the [existing causal task](../tasks/1638-container-r
 No unsafe whole-local-run repeat; final normal CI and full landing-lot
 unit/sanitizer/deep coverage are pending, not implied by isolated or fuzz
 passes. No self merge.
+
+## Final-head CI and clean-current-main control: blocked, not ready
+
+Final real non-skip head `1b5ac8cce7dfb86feacccc4847db3020383c8bb4` runs
+[53093940934](https://github.com/kb019063-hue/jarvis-worker/actions/runs/53093940934):
+**completed failure, 10 passed / 1 failed / 11 policy-skipped jobs**. The
+single failure is unchanged 906 in the 415-second ordinary whole-unit step:
+216.601 ms / 200 ms, control 1.4555 ms, scale 1. All browser/layout/pixel,
+model, conformance and documentation jobs pass. No final-head green CI is
+claimed; no ready handoff is made from this failure.
+
+A single exclusive archived-current-main **normal** whole-run control now
+reproduces the same failure without this phase: `make -j1 test` on
+`01681e5b8a10eaee19db07d944896bc3eae82234`, fresh main observer-binding and
+original suite translation-unit compiles (unchanged ordinary objects reused).
+224.539 ms / 200 ms, control 2.17353 ms, scale 1; make exit 2 after
+1032 PASSED markers / 1033 tests started. Exact preparation/provenance and
+binary hash are recorded in the existing causal task. This finally supplies
+a local current-main whole-process reproduction, but is **not** a main GitHub
+CI run or proof of cause. It does not turn any failed run green.
+
+The watch #1798 report also records repeated 906 lot failures followed by
+one ordinary-unit lot pass; that latest lot failed sanitizer-unit coverage
+and was not landed. Its stated watch ends at 05:39 UTC. This feature stays
+**draft/WIP**, awaiting the landing owner's disposition of the reproduced
+pre-existing blocker, then genuine final normal CI and full landing-lot
+unit/sanitizer/deep passes. No failed-head rerun loop, test-policy workaround,
+unsafe memory-exhausting compilation, source push after ready, or self merge.
+All local build/test/fuzz and CI-wait processes have ended.

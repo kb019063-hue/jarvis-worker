@@ -5,6 +5,8 @@ PR #1638's reconciled whole-unit CI, without changing its assertions,
 scaling, suite order or process lifetime. The same suite passes alone on
 both the reconciled branch and clean current main. That is not a clean-main
 whole-process reproduction, proof of runner noise, or exoneration of #1638.
+A later Phase 1804 normal whole-process control **does reproduce the failure
+on current main**, as recorded at the end; the mechanism remains unproved.
 
 ## Files
 
@@ -93,3 +95,41 @@ No current-main whole-run reproduction, forced collection, allocator setting,
 threshold change, suite reorder, skipped case or new process policy is added.
 Phase 1804's independent browser/native API checks, normal corpora and
 exclusive CLI sanitizer fuzz pass; none substitutes for full unit CI.
+
+### Current-main whole-run control now reproduces the failure
+
+Phase 1804's first final-head CI
+[53093940934](https://github.com/kb019063-hue/jarvis-worker/actions/runs/53093940934)
+on `1b5ac8cce7dfb86feacccc4847db3020383c8bb4` completes with 10 passed jobs,
+1 failed and 11 policy-skipped. The failed ordinary whole-unit step is the
+same original 906 assertion: **216.601 / 200 ms**, control **1.4555 ms**,
+scale **1**, at 415 seconds. This run is not green, nor ready for landing.
+
+One clean current-main normal whole-run control was then made, exclusively:
+archive source `01681e5b8a10eaee19db07d944896bc3eae82234` under an ignored
+build directory; copy only source-identical ordinary objects; freshly compile
+main's original `DomObserverBindings.cpp` and original test translation unit;
+run **the unmodified `make -j1 test` target**, no filter, reordering, memory
+pressure intervention, forced collection, timing or allocator override. This
+is neither the branch test binary nor a sanitizer build. Its binary SHA256:
+`c95ee598bfadff3ec974db2c6693c27063fd753d0692671dec8a877a67583a02`.
+
+**Clean current main fails the same assertion**: 32 calls with 2 rules take
+**224.539 / 200 ms**, control **2.17353 ms**, scale **1**, make exit **2**,
+after **1032 PASSED markers / 1033 started tests**. The one-test difference
+from the branch prefix is its additional independent Phase 1804 suite. All
+processes ended. No whole-local retry was made of the branch after its
+failure. The current-main normal control is positive evidence that the
+problem exists without the new Internals accessor. It does not establish a
+root cause, prove a harmless timing fluctuation, explain earlier passes, or
+replace the still-required full passing unit/sanitizer/deep landing run.
+
+This supplies the previously missing local current-main whole-process
+reproduction; it is not a main-branch GitHub CI run. Main's most recent own
+push run 53073094433 is cancelled, not a reported 906 failure. The landing
+session's latest report on watch #1798 separately records three lot timing
+failures and one later lot ordinary-unit pass; that lot's sanitizer-unit job
+was killed, so it did not land. Diagnosis or a policy change remains a
+separate claim, not a hidden change inside the feature. The roadmap claim
+stays draft/WIP pending owner disposition, with no threshold relaxation,
+failed-head rerun loop or claim that isolated passes establish cause.

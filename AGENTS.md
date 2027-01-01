@@ -670,6 +670,7 @@ was when the last watch ended.
 | | | | |
 | ~~**Four rows of "Open tasks" are done: a dispatch, a form, a refusal and an inline background**~~ **Done in #1743** ([task](docs/tasks/1743-four-rows-of-open-tasks-are-done-dispatch-forms-refusals-inline.md)) | | | |
 | ~~**Five rows of "Open tasks" are done: backgrounds, text properties, a rectangle, generated boxes, canvas ops**~~ **Done in #1783** ([task](docs/tasks/1783-five-rows-of-open-tasks-are-done-backgrounds-properties-rectangle-pseudo-canvas.md)) | | | |
+| **Three rows of "Open tasks" are done: a selection, a wall clock and an offscreen canvas** ([task](docs/tasks/1807-three-rows-of-open-tasks-are-done-selection-wall-clock-offscreen.md)) | | | |
 | ~~**`ARCHITECTURE.md`'s Known gaps contradicts the tree in four clauses**~~ **Done in #1479** ([task](docs/tasks/1443-the-frozen-known-gaps-list-contradicts-the-tree.md)) | | | |
 | | | | |
 | **Two of three defects left; one was taken in Phase 1572** ([task](docs/tasks/1492-what-the-newer-tests-reveal.md)) | | | |

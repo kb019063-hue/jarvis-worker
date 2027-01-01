@@ -74,9 +74,21 @@ v22.22.3 on the same script, line for line:
 ## What it means for the task
 
 The bullet is answered, and the shape it left is `formatRange` and
-`formatRangeToParts`, which are still absent from the prototype. One defect
-found on the way is named in `docs/tasks/1311-the-rest-of-intl.md` and not
-fixed here: `{style:'percent', minimumFractionDigits:2}` is a `RangeError` in
-this engine where both references accept it, because ECMA-402 takes
-`max(mnfd, 0)` for a percent style's maximum when only the minimum is named.
-Nothing of `formatToParts` lies on that line.
+`formatRangeToParts`, which are still absent from the prototype.
+
+A fuzz of 2,538 lines (423 values, 400 of them drawn from a fixed seed, each
+against six option sets drawn the same way over the four locales) found 356
+lines the engine answers differently, and every one of them is a defect that was
+there before this phase: 189 are a compact form under `style:'currency'` with
+`compactDisplay:'long'`, where ICU's currency pattern writes the short word
+(`1234 €`, where the engine writes `1,2 Tausend €`); 111 are a digit option
+named without its pair, which both references accept and the engine refuses
+(`{style:'currency', maximumFractionDigits:0}` is `€1,234`, `{style:'percent',
+minimumFractionDigits:2}` is `12.34%`, `{minimumFractionDigits:5}` of `1.5` is
+`1.50000`); 54 are `style:'percent'`, nearly all the `double` scaling Phase 1750
+named; and 2 are a compact value that rounds to zero under
+`signDisplay:'negative'`, where the engine keeps a minus both references drop.
+All four are named in `docs/tasks/1311-the-rest-of-intl.md` and not fixed here,
+because none of them is on a line this phase wrote: `formatToParts` is no worse
+than the `format()` it reads, and the fuzz's remaining lines are that function's
+own answers.

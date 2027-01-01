@@ -19,7 +19,7 @@ answer before the change.
 | `{style:'currency',currency:'USD'}` of `-1234.5` | `minusSign:-`, `currency:$`, `integer:1`, `group:,`, `integer:234`, `decimal:.`, `fraction:50` | `TypeError` |
 | `{style:'percent'}`, fr-FR, of `0.123` | `integer:12`, `literal:U+00A0`, `percentSign:%` | `TypeError` |
 | `{notation:'compact'}` of `1234` | `integer:1`, `decimal:.`, `fraction:2`, `compact:K` | `TypeError` |
-| `{notation:'compact',compactDisplay:'long'}`, de-DE, of `1.2e6` | `integer:1`, `decimal:,`, `fraction:2`, `literal:`, `compact:Millionen` | `TypeError` |
+| `{notation:'compact',compactDisplay:'long'}`, de-DE, of `1.2e6` | `integer:1`, `decimal:,`, `fraction:2`, `literal:U+0020`, `compact:Millionen` | `TypeError` |
 | `{notation:'compact'}`, fr-FR long, of `1000` | `compact:mille` | `TypeError` |
 | `{notation:'scientific'}` of `0.000123` | `integer:1`, `decimal:.`, `fraction:23`, `exponentSeparator:E`, `exponentMinusSign:-`, `exponentInteger:4` | `TypeError` |
 | `NaN` | `nan:NaN` | `TypeError` |
@@ -125,11 +125,27 @@ and no `format()` line of those suites moved.
   bullet of the task.
 - **`unit` and `currencySign`** are still read and ignored, and the four 2023
   rounding options still refused by name.
-- **One defect found outside this slice, and named in the task**: a page that
-  asks `{style:'percent', minimumFractionDigits:2}` is given a `RangeError` by
-  this engine, where Chromium 158 and Node v22.22.3 both accept it and round at
-  two fraction digits (`12,34 %` for `0.1234`), because ECMA-402 takes
-  `max(mnfd, 0)` for a percent style's maximum when only the minimum is named.
-  The engine compares the minimum against the default maximum instead. Nothing
-  of `formatToParts` is on that line, so it is written down rather than changed
-  here.
+- **The fuzz found four defects outside this slice**, and each is written into
+  `docs/tasks/1311-the-rest-of-intl.md` rather than fixed here, because none of
+  them is on a line of `formatToParts`: 2,538 measured lines (423 values,
+  including 400 drawn from a fixed seed, each against six option sets drawn the
+  same way over the four locales) left 356 that the engine answers differently.
+  - 189 are a compact form under `style:'currency'` with `compactDisplay:'long'`:
+    both references write the short word, because ICU builds its currency
+    compact pattern from the short forms, and the engine writes the long one
+    (`1,2 Tausend €` for `1234` where both answer `1234 €`).
+  - 111 are a digit option named without its pair, which both references accept
+    and the engine refuses: `{style:'currency', maximumFractionDigits:0}` of
+    `1234` is `€1,234` in both and a `RangeError` here, `{style:'percent',
+    minimumFractionDigits:2}` is `12.34%`, and `{minimumFractionDigits:5}` of
+    `1.5` is `1.50000`. ECMA-402 takes `max(mnfd, default maximum)` for the
+    other side of a pair only half named.
+  - 54 are `style:'percent'`, nearly all the `double` scaling Phase 1750 named
+    (`1e308` is `∞%` here), which shows in the compact and exponential lines of
+    this fuzz as last-digit noise (`0.00708382` scaled by 100 is
+    `0.7083820000000001`), the rest a percent style's default fraction maximum.
+  - 2 are a compact value that rounds to zero under `signDisplay:'negative'`,
+    which keeps its minus here (`-0`) and loses it in both references (`0`).
+- **`formatToParts` itself has no open line on the page.** Every one of the
+  2,538 lines whose options it can answer joins to `format()`, and every one of
+  the 77 the suite pins is the browser's own.

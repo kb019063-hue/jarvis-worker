@@ -94,17 +94,24 @@ key. Node v22.22.3's order over the same fixture is
   duplicate-key invariant, the array target's indices, the excluded key of a
   rest pattern, and the primitives and ordinary objects whose answers did not
   move.
-- **The full unit suite**: **1,482 of 1,482 engine suites** green
+- **The same run on the head that has `main` in it** (`01681e5`, which is
+  after `SharedArrayBuffer` landed): **15,678 of 15,686, 8 fail** — the six
+  tail calls and the two private-field cases below, and the three
+  `SharedArrayBuffer` cases the earlier run counted now pass.
+- **The full unit suite**: **1,492 of 1,492 engine suites** green
   (`tools/ci/run_stretches.py ./build/test_suite 2`; one stretch was re-run by
   itself after the other ran out of memory beside it, and passed), this
   phase's suite included.
 
 ## What is left
 
-Eleven failures, none of them this algorithm:
+At the phase's base, eleven failures, none of them this algorithm; on the
+head that has `main` in it, eight, because `SharedArrayBuffer` has landed
+since:
 
-- three want `SharedArrayBuffer` (task 68's row, which is where the guard
-  belongs when it arrives);
+- ~~three want `SharedArrayBuffer`~~ **done on `main`** (task 68's row, and the
+  three `seal-sharedarraybuffer` / `subclass-SharedArrayBuffer` cases pass on
+  `01681e5`);
 - six want proper tail calls, Phase 1708's row, which is open;
 - two want a `TypeError` when a private field is added to a non-extensible
   object (`language/statements/class/elements/private-class-field-on-nonextensible-objects`

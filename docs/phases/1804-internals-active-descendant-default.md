@@ -129,3 +129,57 @@ Cost measurements, expanded regression browser pages, normal corpus and
 XML/tree differential targets, permitted exclusive fuzz, and final CI are
 still pending at this checkpoint. Those are not implied by the focused
 native/browser passes; keep draft/WIP.
+
+## Ordinary corpus, regression and cost checks on code 14738ba
+
+All eight unmodified make targets run sequentially, each exits 0:
+
+| Target | Actual result | Seconds |
+| --- | --- | ---: |
+| conformance | HTML 1973/1973 | 6.663 |
+| js-conformance | 1203/1203; everyday 90/90 | 17.311 |
+| dom-conformance | 678/678; everyday 68/68 | 2.918 |
+| url-conformance | 1188/1188 | 0.178 |
+| xml-conformance | 1718/1718 counted; 2585 documents and 261 canonical forms, no crash/timeout | 4.250 |
+| wpt | 20328/20856 in 521 files; 528 listed failures, zero unlisted | 30.207 |
+| diff-trees | Four 1500-page corrected-parse5 sets, zero differences | 37.030 |
+| diff-xml | 4000 documents, zero agreement-rule differences; 3000/3000 round trips | 9.738 |
+
+No scoreboard gain is attributed to this phase by comparing these counts to
+an older main: this branch includes the preceding landing lot. No corpus,
+floor, ledger or expected-failure entry is changed. The XML archive is the
+existing pinned GitHub mirror, SHA256
+`f9510b3532926e1b4c2e54855b021e4b8a66ec98a5337dcf4ff07e8a41968deb`;
+libxml2 reference is ignored `build/python-deps/lxml` 6.0.2. No dependency
+manifest or generated corpus is committed.
+
+Fresh `tools/watch/try.sh` regression pages, each with a fresh Chromium
+oracle and both baseline and changed binaries: 1511 (95), 1533 (130), 1577
+(797), 1605 (545), 1638 (66). All **1633 snapshots** agree with Chromium on
+both binaries, no mended or LOST line. The original 1421 page also compares
+**238/238 equal with jsdom 31**; unlike the new-member comparison, this is a
+supported, unchanged API on both implementations.
+
+`1804-internals-active-descendant-cost.js` runs three short batches of 2000
+pairs per workload, with `gc()` between batches. Run exclusively, first on
+the two identical baseline binary copies, then the implementation; median
+milliseconds copied from the logs:
+
+| Workload | Main copy 1 | Identical main copy 2 | Implementation |
+| --- | ---: | ---: | ---: |
+| Internals default write/read | 1.285 | 1.295 | 2.020 |
+| Unchanged host Element reference control | 3.085 | 3.035 | 2.940 |
+| Unchanged internals string control | 1.890 | 2.115 | 1.910 |
+
+Main's new property is only an expando, so its default pair is **not equivalent
+work**: the implementation adds branding, typed conversion, weak assignment
+and native wrapper lookup. The observed added batch time is about 0.7 ms per
+2000 pairs, not a speedup claim. Baseline string-control medians alone differ
+by about 12%; implementation is inside that observed control range. These
+small windows are a bounded added-cost observation, not a statistical proof
+of unaffected performance in every process history.
+
+Only `make -j1 asan-build` (CLI, ASAN_BUILD_ALSO empty) is now building,
+after the implementation push. No other heavy operation or timing runs
+beside it. Exclusive fuzz and final CI remain pending. The known combined
+unit-translation-unit headroom failure is not retried or called a pass.

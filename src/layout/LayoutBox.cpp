@@ -6847,11 +6847,13 @@ void LayoutBox::layout_inline_formatting_context(float containing_width,
             for (auto& frag : line.fragments) {
                 const float along = frag.rect.x;
                 const float reach = frag.rect.width;
-                if (frag.box) {
+                if (frag.box && frag.box->style->is_atomic_inline()) {
                     // An atomic inline-level box keeps its own size and its own
                     // place across the column: only where it stands along the
                     // line is new. Its own inline size in the mode, and the
                     // line thickness it asks for, are a phase of their own.
+                    // (A text fragment has a box too — its `TextBox` — and it
+                    // is the one the turn is for, so it takes the swap below.)
                     frag.rect.x = x;
                     frag.rect.y = dimensions.content.y + along;
                     continue;

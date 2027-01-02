@@ -758,13 +758,27 @@ void emit_text_decoration(const ComputedStyle& s, const Rect& rect, DisplayList&
     }
 }
 
+// A run of a box in a vertical writing mode goes down the page (Phase 1761):
+// the mode's inline axis is the page's vertical one, so a fragment's advance
+// runs downward and each glyph is drawn a quarter turn clockwise (CSS Writing
+// Modes 3 §5.1, §2.1). The two `sideways-` modes are not here: they have no
+// layout in this engine yet, and neither has the SVG `tb` spelling.
+bool runs_down_in(const ComputedStyle& s) {
+    return s.writing_mode == "vertical-rl" || s.writing_mode == "vertical-lr";
+}
+
 // The glyph run of one fragment of a line, as the painter draws it. The text
 // of a fragment and the mask a `background-clip: text` layer paints through
 // are the same glyphs at the same place, so both ask here.
 DrawTextCommand fragment_text_command(const InlineFragment& frag) {
     const ComputedStyle& fs = *frag.style;
     DrawTextCommand text_cmd;
-    text_cmd.position = Point(frag.rect.x, frag.rect.y);
+    // In the mode a fragment's `x` is its column's block-start edge and its
+    // `width` the thickness of the line it is on, so the ascent edge the
+    // baseline is measured back from is the column's far side.
+    text_cmd.runs_down = runs_down_in(fs);
+    text_cmd.position = text_cmd.runs_down ? Point(frag.rect.x + frag.rect.width, frag.rect.y)
+                                           : Point(frag.rect.x, frag.rect.y);
     text_cmd.baseline_offset = FontRenderer::instance().css_baseline_offset(
         fs.font_size > 0.0f ? fs.font_size : 16.0f, fs.font_weight, fs.font_family,
         fs.font_style != FontStyle::Normal, fs.font_width_class(), fs.effective_line_height());
@@ -827,7 +841,11 @@ void collect_text_clip_runs(const std::shared_ptr<LayoutBox>& box, std::vector<D
                 if (!fs.is_visible()) continue;
                 if (frag.text.empty()) continue;
                 DrawTextCommand cmd;
-                cmd.position = Point(frag.rect.x, frag.rect.y);
+                // The same place and the same turn `fragment_text_command`
+                // gives the run this mask is for.
+                cmd.runs_down = runs_down_in(fs);
+                cmd.position = cmd.runs_down ? Point(frag.rect.x + frag.rect.width, frag.rect.y)
+                                             : Point(frag.rect.x, frag.rect.y);
                 cmd.baseline_offset = FontRenderer::instance().css_baseline_offset(
                     fs.font_size > 0.0f ? fs.font_size : 16.0f, fs.font_weight,
                     fs.font_family, fs.font_style != FontStyle::Normal,

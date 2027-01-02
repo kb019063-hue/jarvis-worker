@@ -70,6 +70,25 @@ frames and column edges and no pixels — then `text-orientation: upright` and
 `text-combine-upright`, wrapping's finer rules, an atomic inline box's own
 inline size in a column, the selection's rects, and `vertical-align`.
 
+**The turn is mended in Phase 1761**
+([phase](../phases/1761-a-vertical-boxs-glyphs-are-turned.md),
+[finding](../findings/1761-a-vertical-boxs-text-was-painted-across-its-column.md)):
+the second of the four steps. A run of the mode now goes down the page on its
+paint command — `runs_down` on `DrawTextCommand`, its `position.x` the column's
+far side, the ascent edge — and `draw_text` emits each glyph's coverage mask read
+at `(r, c)` where the upright run reads `(c, r)`, so a turned glyph is the
+upright one transposed and nothing is re-rasterized: `l` is 7 by 13 upright and 13
+by 7 turned, `abc` 26 by 13 and 13 by 26. `abc` in `vertical-rl` now paints from
+`5,1` to `18,27`, inside the 20px column and along the 28.9 the browser's own
+text rect (`1,0,19,28.91`) gives it. It also mended a mistake of the phase before:
+the column pass took every fragment with a `box` for an atomic inline-level box,
+and a text fragment has one — its `TextBox` — so its advance was never swapped
+into its height and the paint began 28.9px into the 20px box. Still open:
+`text-orientation: upright` and `text-combine-upright`, an atomic inline box's own
+inline size in a column, the selection's rects, the inline painters of a fragment
+(background, border, decoration), `vertical-align`, floats and bidi across
+columns, and the `sideways-` and `tb` spellings.
+
 ## Files
 
 `src/layout/LayoutBox.cpp` (`layout_inline_formatting_context`, and the line

@@ -17,6 +17,8 @@
 
 namespace litebird {
 
+class Document;
+
 /// Safety ceiling for one-shot page settlement. The wall-time limit remains
 /// the second bound for a page that continuously queues work.
 inline constexpr size_t kPageSettleCallbackLimit = 1'000'000;
@@ -55,6 +57,11 @@ struct TimerTask {
     bool cancelled{false};          // clearTimeout/clearInterval was called
     bool consumed{false};           // a one-shot timer that has been picked up to run
     uint64_t sequence{0};           // creation order, the tie-break for equal due times
+    // The document a frame callback belongs to, if it is a frame: a frame's
+    // callbacks across documents run in document tree order, as a browser
+    // interleaves them by document, not in the order they were asked for
+    // (finding 1711). Null for every timer that is not a frame.
+    const Document* frame_doc{nullptr};
     std::vector<JsRootSet> roots;
 };
 
@@ -78,9 +85,23 @@ public:
 
     /// Script-entry bookkeeping for JsScriptScope: the number of host-to-script
     /// calls in progress in this agent. Zero means its JavaScript stack is empty.
-    int enter_script() { return ++m_script_depth; }
-    int leave_script() { return --m_script_depth; }
+    int enter_script();
+    int leave_script();
     int script_depth() const { return m_script_depth.load(); }
+
+    /// The task a binding is running inside. A task of the task queue and a
+    /// timer's callback are each a task of their own; a microtask belongs to
+    /// the task that queued it; and a script the host runs with no callback on
+    /// the stack is a task too, or a transaction made from a test's `eval`
+    /// would look like it was made in whatever task ran last. Two callbacks of
+    /// one task read the same number, which is all a binding needs to ask
+    /// "am I still inside the task that made this?" — IndexedDB's transactions
+    /// are the first to ask (docs/tasks/1368-indexeddb-does-not-exist.md).
+    uint64_t current_task() const { return m_current_task.load(); }
+    /// Begins a task: a new number, remembered so `end_task` restores the one
+    /// an enclosing task had.
+    uint64_t begin_task();
+    void end_task();
 
     uint32_t set_timeout(TimerCallback cb, int delay_ms, std::vector<JsRootSet> roots = {});
     uint32_t set_interval(TimerCallback cb, int interval_ms, std::vector<JsRootSet> roots = {});
@@ -88,16 +109,25 @@ public:
     /// of `delay_ms`, and is counted apart from every other timer so that a
     /// host can paint the page after a number of frames without knowing what
     /// else the page's callbacks are doing (findings 1030 and 1049).
-    uint32_t set_animation_frame(TimerCallback cb, int delay_ms, std::vector<JsRootSet> roots = {});
+    /// `doc` is the document the callback belongs to: a frame's callbacks
+    /// across documents run in document tree order, as a browser interleaves
+    /// them by document, not in the order they were asked for (finding 1711).
+    uint32_t set_animation_frame(TimerCallback cb, int delay_ms, std::vector<JsRootSet> roots = {},
+                                 const Document* doc = nullptr);
     /// How many animation frames have run on this loop.
     size_t animation_frames_run() const;
     /// Begins the animation frame whose first callback is due at `now`:
     /// takes every waiting frame callback registered before this moment as
     /// that one frame, however far apart they were asked for, counts the
-    /// frame once and marks those callbacks consumed. Returns false --
-    /// taking nothing, so the callbacks keep waiting -- when no frame
-    /// callback is due or the settle's frame budget is spent. A callback
-    /// asked for while the frame runs belongs to the next frame.
+    /// frame once and marks those callbacks consumed. The frame's callbacks
+    /// are handed back in document tree order -- a parent document's
+    /// callbacks before its iframes', and the iframes in the order their
+    /// frame elements stand in the tree -- as a browser interleaves a frame
+    /// by document, not in the order the callbacks were asked for
+    /// (finding 1711); callbacks of one document keep their asking order.
+    /// Returns false -- taking nothing, so the callbacks keep waiting --
+    /// when no frame callback is due or the settle's frame budget is spent.
+    /// A callback asked for while the frame runs belongs to the next frame.
     bool begin_animation_frame(std::chrono::steady_clock::time_point now,
                                std::vector<TimerTask>& taken);
     /// The time of the frame whose callbacks are running now, if any: every
@@ -223,6 +253,11 @@ private:
     int m_drain_depth{0};
     int m_turn_depth{0};
     std::atomic<int> m_script_depth{0};
+    /// The task counter of `current_task`, its value, and how deep the callbacks
+    /// on the stack go: a script entered inside a callback is not a new task.
+    std::atomic<uint64_t> m_task_counter{0};
+    std::atomic<uint64_t> m_current_task{0};
+    std::atomic<int> m_callback_depth{0};
     bool m_time_skipping{false};
     std::chrono::steady_clock::time_point m_virtual_epoch{std::chrono::steady_clock::now()};
     std::chrono::milliseconds m_clock_skew{0};

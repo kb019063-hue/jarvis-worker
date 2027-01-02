@@ -596,6 +596,29 @@ JsValue JsInterpreter::run_program(const Program& program, const std::shared_ptr
     // `function` hoisting that would collide with an intervening lexical
     // environment, catch parameter (unless simple catch under Annex B.3.5), or
     // global lexical / restricted property BEFORE mutating anything.
+    //
+    // §19.2.1.4's `arguments` refusal (Phase 1694): a sloppy direct eval
+    // evaluated in an ordinary function's parameter environment may not
+    // declare `arguments` at all — the parameter environment carries the
+    // function's `arguments` object binding, so the declaration would
+    // collide with it however the body is written. The check below walks
+    // intervening environments for the name, which catches a parameter
+    // itself named `arguments`; this one catches the environment the
+    // initializers run in whether or not any parameter bears the name.
+    // Arrows are exempt (their parameter environment is unmarked: no
+    // `arguments` object), as are body evals, whose environment is the
+    // variable environment or a body/lexical child of it, not the
+    // parameter one.
+    if (direct_eval && !strict_eval && target->is_parameter_scope()) {
+        const bool declares_arguments =
+            std::find(program.var_names.begin(), program.var_names.end(), "arguments") !=
+                program.var_names.end() ||
+            std::any_of(program.functions.begin(), program.functions.end(),
+                        [](const auto* decl) { return decl->fn->name == "arguments"; });
+        if (declares_arguments) {
+            js_throw_error(JsErrorKind::SyntaxError, "Identifier 'arguments' has already been declared");
+        }
+    }
     if (eval_mode && !strict_eval) {
         for (JsEnvironment* s = target.get(); s && s != var_target.get(); s = s->parent_raw()) {
             for (const auto& name : program.var_names) {
@@ -1010,6 +1033,32 @@ JsInterpreter::ScriptOrModuleRecord JsInterpreter::active_script_or_module() con
         if (it->has_script) return *it;
     }
     return {};
+}
+
+bool JsInterpreter::push_script_or_module(const ScriptOrModuleRecord& record) {
+    auto& stack = m_script_or_module_stack;
+    if (stack.empty()) {
+        if (!record.has_script && record.base_url.empty() &&
+            !record.include_credentials && !record.omit_credentials) {
+            return false;
+        }
+    } else {
+        const auto& top = stack.back();
+        if (top.has_script == record.has_script &&
+            top.include_credentials == record.include_credentials &&
+            top.omit_credentials == record.omit_credentials &&
+            top.base_url == record.base_url) {
+            return false;
+        }
+    }
+    stack.push_back(record);
+    return true;
+}
+
+void JsInterpreter::pop_script_or_module() {
+    if (!m_script_or_module_stack.empty()) {
+        m_script_or_module_stack.pop_back();
+    }
 }
 
 JsValue JsInterpreter::make_function(const std::shared_ptr<FunctionNode>& node, const EnvPtr& env,
@@ -1501,6 +1550,11 @@ JsInterpreter::EnvPtr JsInterpreter::prepare_function_env(const FunctionNode& no
     EnvPtr param_env = env;
     if (node.has_parameter_expressions) {
         param_env = acquire_env(env, /*is_var_scope=*/false, node.is_strict, node.params.size());
+        // An ordinary function's parameter environment carries its
+        // `arguments` object binding in the standard's model, which is
+        // what EvalDeclarationInstantiation consults (Phase 1694); an
+        // arrow's carries no such binding and stays unmarked.
+        if (!node.is_arrow) param_env->mark_parameter_scope();
     }
     {
         EnvScope param_scope(param_env != env ? param_env : nullptr);
@@ -1591,6 +1645,64 @@ PendingSyncCall& pending_sync_call() {
     static thread_local PendingSyncCall slot;
     return slot;
 }
+
+/// What a returned call's callee is, for exec_return_stmt: how to evaluate
+/// it and what receiver the final call passes. `None` is anything the
+/// ordinary path must keep — optional chains (a short-circuit returns
+/// undefined without calling), `super.m()`/`super.m``x`` ` (SuperMember
+/// carries the receiver in the frame, not in the expression), a direct
+/// `eval(...)` (its own machinery — the variable environment differs from an
+/// indirect call), and every other shape the fast paths do not answer.
+enum class TailCallee { None, Identifier, Member, General };
+
+TailCallee classify_tail_callee(const Expr* expr) {
+    if (!expr) return TailCallee::None;
+    switch (expr->kind) {
+        case NodeKind::Identifier: {
+            const auto* id = static_cast<const IdentifierExpr*>(expr);
+            return id->name == "eval" ? TailCallee::None : TailCallee::Identifier;
+        }
+        case NodeKind::Member: {
+            const auto* member = static_cast<const MemberExpr*>(expr);
+            return member->optional ? TailCallee::None : TailCallee::Member;
+        }
+        case NodeKind::Call: {
+            const auto* call = static_cast<const CallExpr*>(expr);
+            if (call->optional) return TailCallee::None;
+            // `getF()`, `getF().m()` — the callee expression is evaluated
+            // before the tail call starts (one sub-evaluation per trampoline
+            // level, not recursion into the chain), and the result is called
+            // with `undefined` this, exactly as the general path calls it.
+            return classify_tail_callee(call->callee.get()) != TailCallee::None
+                ? TailCallee::General : TailCallee::None;
+        }
+        case NodeKind::TaggedTemplate: {
+            const auto* tt = static_cast<const TaggedTemplateExpr*>(expr);
+            // A tag is a call with `undefined` this whatever shape resolves
+            // it (§13.2.8), so any non-None tag classifies as General.
+            return classify_tail_callee(tt->tag.get()) != TailCallee::None
+                ? TailCallee::General : TailCallee::None;
+        }
+        default:
+            return TailCallee::None;
+    }
+}
+
+bool tail_call_shape(const Expr* expr) {
+    if (!expr) return false;
+    if (expr->kind == NodeKind::Call) {
+        const auto* call = static_cast<const CallExpr*>(expr);
+        return !call->optional && classify_tail_callee(call->callee.get()) != TailCallee::None;
+    }
+    if (expr->kind == NodeKind::TaggedTemplate) {
+        const auto* tt = static_cast<const TaggedTemplateExpr*>(expr);
+        return classify_tail_callee(tt->tag.get()) != TailCallee::None;
+    }
+    // A bare expression (`return f;`) is a value, not a call — the ordinary
+    // path returns it as one.
+    return false;
+}
+
 
 void bind_simple_sync_params(const FunctionNode& node, FrameBinder& binder,
                              const std::vector<JsValue>& args) {
@@ -1758,15 +1870,99 @@ void JsInterpreter::enter_pending_sync_call_into(JsValue& out) {
     const auto& stmts = node.body->statements;
     if (stmts.size() == 1 && stmts[0]->kind == NodeKind::Return) {
         gc_stress_point();
-        const auto* ret = static_cast<const ReturnStmt*>(stmts[0].get());
-        if (ret->value) {
-            eval_into(ret->value.get(), env_guard.env, out);
-        } else {
-            out = undefined_value();
-        }
+        // One body, one return — either a return the trampoline can unwind
+        // (run armed, drive the chain) or one it cannot (the frameless
+        // evaluation of before). noinline: neither branch's Frame, driver,
+        // or evaluator locals may enlarge this frame, which the ordinary
+        // recursion's every level pays for.
+        run_single_return_body(static_cast<const ReturnStmt*>(stmts[0].get()), node,
+                               env_guard.env, out);
         return;
     }
-    run_function_body_into(node, env_guard.env, out);
+    {
+        Frame frame;
+        frame.tail_allowed = true;
+        Flow flow = exec_list(node.body->statements, env_guard.env, frame);
+        if (flow == Flow::TailCall) drive_trampoline(out, flow);
+        if (flow == Flow::Return && frame.returned) {
+            out = std::move(frame.return_value);  // the first body returned without a tail call
+        } else if (flow != Flow::Return) {
+            out = undefined_value();
+        }
+    }
+}
+
+void JsInterpreter::run_single_return_body(const ReturnStmt* ret, const FunctionNode& node,
+                                           const EnvPtr& env, JsValue& out) {
+    if (ret->value && tail_call_shape(ret->value.get())) {
+        Frame frame;
+        frame.tail_allowed = true;
+        Flow flow = exec_list(node.body->statements, env, frame);
+        if (flow == Flow::TailCall) drive_trampoline(out, flow);
+        if (flow == Flow::Return) {
+            if (frame.returned) {
+                out = std::move(frame.return_value);  // the first body returned without a tail call
+            }
+            return;   // a tail chain's return was written by the driver
+        }
+        out = undefined_value();
+        return;
+    }
+    // No tail is possible from this body: evaluate the return the frameless
+    // way, exactly as before the trampoline — the ordinary recursion's
+    // per-level cost stays what Phase 901 left it.
+    if (ret->value) {
+        eval_into(ret->value.get(), env, out);
+    } else {
+        out = undefined_value();
+    }
+}
+
+void JsInterpreter::drive_trampoline(JsValue& out, Flow& flow) {
+    while (flow == Flow::TailCall) {
+        // The call the unwinding return staged — exec_tail_return_stmt's
+        // prepare_sync_call, the same publish the fast paths make — is this
+        // iteration's callee. Its node and environment are moved out below,
+        // so the next body's own prepare can stage the following call into
+        // the same slot without anything here reading it live.
+        // Own this iteration's slot contents: the body about to run can
+        // stage nested calls (a `getF()` tag, an argument expression) into
+        // the same thread-local slot, so nothing may keep reading it live.
+        // Moving the env out also gives the iteration its own recycle guard
+        // — the frame is released the moment the tail unwinds, which is
+        // what keeps a 100,000-deep chain at one live environment at a time.
+        PendingSyncCall& slot = pending_sync_call();
+        std::shared_ptr<const AstNode> iter_holder = std::move(slot.node);
+        struct IterEnvGuard {
+            JsInterpreter& interp;
+            EnvPtr env;
+            ~IterEnvGuard() { interp.release_env(env); }
+        } iter_env_guard{*this, std::move(slot.env)};
+        struct IterScriptGuard {
+            std::vector<ScriptOrModuleRecord>& stack;
+            bool pushed{false};
+            ~IterScriptGuard() {
+                if (pushed && !stack.empty()) stack.pop_back();
+            }
+        } iter_script_guard{m_script_or_module_stack};
+        if (slot.has_script_record) [[unlikely]] {
+            push_script_record(m_script_or_module_stack, slot.script, slot.has_script_record,
+                               iter_script_guard.pushed);
+        }
+        gc_stress_point();
+        const auto& iter_node = *static_cast<const FunctionNode*>(iter_holder.get());
+        Frame iter_frame;
+        iter_frame.tail_allowed = true;
+        flow = exec_list(iter_node.body->statements, iter_env_guard.env, iter_frame);
+        if (flow == Flow::Return) {
+            out = std::move(iter_frame.return_value);
+            return;
+        }
+        if (flow != Flow::TailCall) {
+            out = undefined_value();
+            return;
+        }
+    }
 }
 
 JsValue JsInterpreter::invoke_sync_function_slow(const FunctionNode& node, const EnvPtr& env,
@@ -1978,10 +2174,10 @@ JsValue JsInterpreter::make_arguments_object(const FunctionNode& node, const JsV
     JsObject* array_proto = JsIntrinsics::get().array_proto;
     arguments.object_val->prototype = object_proto;
     if (array_proto != nullptr) {
-        for (const char* key : {"@@iterator", "Symbol.iterator"}) {
-            const auto found = array_proto->properties.find(key);
-            if (found == array_proto->properties.end()) continue;
-            arguments.define_property(key, found->second, PropertyMap::Writable | PropertyMap::Configurable);
+        {
+            const auto found = array_proto->properties.find(kIteratorKey);
+            if (found != array_proto->properties.end())
+                arguments.define_property(kIteratorKey, found->second, PropertyMap::Writable | PropertyMap::Configurable);
         }
     }
     // §10.4.4.6: an own `callee` holding the function being run. It is
@@ -3341,14 +3537,27 @@ bool with_object_has_binding(const JsValue& obj, const std::string& name) {
     // are never resolved against a `with` binding object.
     if (name == "this" || (!name.empty() && (name[0] == '%' || name[0] == '#'))) return false;
     if (!obj.has_property(name)) return false;
-    JsValue unscopables = obj.get_property("@@unscopables");
+    JsValue unscopables = obj.get_property("@@\x01unscopables");
     if (unscopables.is_object_like()) {
+        struct UnscopablesRoot {
+            JsValue& value;
+            explicit UnscopablesRoot(JsValue& v) : value(v) {
+                Heap::default_heap().add_root_provider(this, [this](std::vector<JsValue*>& roots) {
+                    roots.push_back(&value);
+                });
+            }
+            ~UnscopablesRoot() { Heap::default_heap().remove_root_provider(this); }
+        } root(unscopables);
         if (unscopables.get_property(name).is_truthy()) return false;
     }
     return true;
 }
 
 } // namespace
+
+bool js_with_has_binding(const JsValue& obj, const std::string& name) {
+    return with_object_has_binding(obj, name);
+}
 
 std::string js_delete_refusal_message(const JsValue& base, const std::string& key) {
     return delete_refusal_message(base, key);
@@ -4323,12 +4532,115 @@ JsInterpreter::Flow JsInterpreter::exec_if_tracked(const IfStmt* if_stmt, const 
 }
 
 JsInterpreter::Flow JsInterpreter::exec_return_stmt(const ReturnStmt* ret, const EnvPtr& env, Frame& frame) {
+    // §10.2.3: a return whose expression is a call in one of the trampoline's
+    // shapes is a proper tail call — the running frame is reused, so the call
+    // is recorded for the body loop to rebind instead of recursing here. The
+    // recognition is shallow on purpose: a `return eval(...)` inside a `with`,
+    // an optional chain, or anything else the fast paths do not answer takes
+    // the ordinary path below, which is today's recursion and is correct.
+    // (A try/finally arm never takes this: its finalizer has to run between
+    // the call's completion and the return's, which the trampoline's unwinding
+    // would skip — exec_try clears frame.tail_allowed before running an arm
+    // whose completion a finally will settle.)
+    if (frame.tail_allowed && ret->value && tail_call_shape(ret->value.get())) {
+        // noinline: this branch's locals must not enlarge this frame — every
+        // ordinary return in the engine pays for the frame its caller sees.
+        return exec_tail_return_stmt(ret, env, frame);
+    }
     if (ret->value) {
         eval_into(ret->value.get(), env, frame.return_value);
         if (frame.is_async_generator_body) [[unlikely]] await_return_value(frame);
     } else {
         frame.return_value = undefined_value();
     }
+    frame.returned = true;
+    return Flow::Return;
+}
+
+JsInterpreter::Flow JsInterpreter::exec_tail_return_stmt(const ReturnStmt* ret, const EnvPtr& env, Frame& frame) {
+    // The callee, its receiver and its arguments are evaluated into locals —
+    // never into the pending-sync-call slot — because evaluating them can run
+    // a nested call (`return target(...args.map(f))`), and a nested call
+    // stages itself into the same slot the fast paths publish through; a
+    // staged-but-unread tail call would be overwritten mid-flight. The slot
+    // is written once, by prepare_sync_call below, after everything is
+    // evaluated, and the body loop reads it before anything else runs.
+    const Expr* value = ret->value.get();
+    const Expr* callee_expr = value->kind == NodeKind::Call
+        ? static_cast<const CallExpr*>(value)->callee.get()
+        : static_cast<const TaggedTemplateExpr*>(value)->tag.get();
+    JsValue fn;
+    JsValue this_val;
+    // The receiver mirrors the fast paths: a member call passes its base
+    // (sloppy-mode boxing happens in the callee's own binding), everything
+    // else passes `undefined`.
+    if (classify_tail_callee(callee_expr) == TailCallee::Member) {
+        const auto* member = static_cast<const MemberExpr*>(callee_expr);
+        eval_into(member->object.get(), env, this_val);
+        if (m_chain_short_circuit) {
+            frame.return_value = undefined_value();
+            frame.returned = true;
+            return Flow::Return;
+        }
+        fn = member->private_name
+            ? read_private_member(this_val, member->property, env)
+            : get_member(this_val, member->property);
+    } else {
+        eval_into(callee_expr, env, fn);
+        this_val = undefined_value();
+    }
+    struct ArgsGuard {
+        JsInterpreter& interp;
+        std::vector<JsValue> values;
+        ~ArgsGuard() { interp.release_args(values); }
+    } args_guard{*this, {}};
+    if (value->kind == NodeKind::Call) {
+        const auto* call = static_cast<const CallExpr*>(value);
+        if (!call->args.empty()) {
+            args_guard.values = acquire_args(call->args.size());
+            eval_arguments_into(call->args, env, args_guard.values);
+        }
+    } else {
+        const auto* tt = static_cast<const TaggedTemplateExpr*>(value);
+        // §13.2.8 over the tag: the template object first, the
+        // substitutions after — the arguments the tag call would pass.
+        std::vector<JsValue> cooked;
+        std::vector<JsValue> raw;
+        for (size_t i = 0; i < tt->cooked.size(); ++i) {
+            if (i < tt->cooked_invalid.size() && tt->cooked_invalid[i]) {
+                cooked.push_back(JsValue::make_undefined());
+            } else {
+                cooked.push_back(JsValue::make_string(tt->cooked[i]));
+            }
+        }
+        for (const auto& s : tt->raw) raw.push_back(JsValue::make_string(s));
+        args_guard.values.push_back(js_template_object_for(tt->source.get(), tt->site_start,
+                                                           cooked, raw, tt->source));
+        for (const auto& e : tt->expressions) args_guard.values.push_back(evaluate(e.get(), env));
+    }
+    // §13.3.x: the call's arguments are evaluated before a non-callable
+    // callee is refused — the same order the fast paths answer with.
+    if (!fn.is_function()) {
+        std::string described = js_describe_thrown(fn);
+        throw_not_a_function(&described);
+    }
+    const auto* fd = fn.function_data();
+    const bool trampolines = fd && fd->node && fd->native_fn && !fd->is_async &&
+                             !fd->is_generator && owns_env(fd->closure.get());
+    if (trampolines) {
+        // The call the body loop will rebind. Nothing runs between this
+        // publish and the loop's read: only Flow::TailCall propagates out of
+        // this statement, and no frame on the way runs code for it (a
+        // for-in/of body is not in tail position, §14.6.2 — exec_for_each
+        // disarms the flag — so an IteratorClose cannot land in between).
+        prepare_sync_call(fd->node, fd->closure, fn, this_val, args_guard.values);
+        return Flow::TailCall;
+    }
+    // A native callee, an async, a generator, or a closure this heap did
+    // not make: run it the ordinary way, here, as the return's value.
+    frame.return_value = fn.call_with_this(this_val, args_guard.values);
+    frame.returned = true;
+    if (frame.is_async_generator_body) [[unlikely]] await_return_value(frame);
     return Flow::Return;
 }
 
@@ -4549,10 +4861,6 @@ JsInterpreter::Flow JsInterpreter::exec_do_while(const DoWhileStmt* stmt, const 
 
 JsInterpreter::Flow JsInterpreter::exec_for(const ForStmt* stmt, const EnvPtr& env, Frame& frame,
                                             const std::vector<const std::string*>& labels) {
-    // A loop answers for its body from its own start (§14.7.4); the clear
-    // comes after the initializer, which is a statement the loop ran, not the
-    // loop's own completion.
-    if (frame.track_completion) frame.completion_empty = true;
     EnvPtr owned_loop_env = stmt->has_lexical_init ? std::make_shared<JsEnvironment>(env) : nullptr;
     const EnvPtr& loop_env = owned_loop_env ? owned_loop_env : env;
     EnvScope loop_scope(owned_loop_env);
@@ -4566,6 +4874,14 @@ JsInterpreter::Flow JsInterpreter::exec_for(const ForStmt* stmt, const EnvPtr& e
         for (const auto& name : names) loop_env->declare_lexical(name, is_const);
     }
     if (stmt->init) exec(stmt->init.get(), loop_env, frame);
+
+    // A loop answers for its body from its own start (§14.7.4): the clear
+    // comes after the initializer, which is a statement the loop ran, not
+    // the loop's own completion. Left before the initializer (Phase 1706),
+    // an expression initializer's value seeded the completion and survived
+    // whenever the body wrote no value of its own —
+    // `eval("for(false;false;false);")` answered `false`.
+    if (frame.track_completion) frame.completion_empty = true;
 
     // `for (let i ...)` gives every iteration its own `i`, which is what makes
     // closures created in the body see the value from their own iteration.
@@ -4644,7 +4960,14 @@ JsInterpreter::Flow JsInterpreter::exec_for_each(const ForEachStmt* stmt, const 
         EnvPtr owned_iter = bind_iteration(value);
         const EnvPtr& iter_env = owned_iter ? owned_iter : env;
         EnvScope iter_scope(owned_iter);
+        // §14.6.2: the body of a for-in/of is not in tail position — when the
+        // body returns, the iterator's close runs between the call's
+        // completion and the return's, so a call there keeps its ordinary
+        // nesting. Restored so an enclosing body keeps trampolining.
+        const bool body_tail = frame.tail_allowed;
+        frame.tail_allowed = false;
         Flow flow = exec(stmt->body.get(), iter_env, frame);
+        frame.tail_allowed = body_tail;
         LoopAction action = loop_action(this, static_cast<int>(flow), frame.label, labels);
         if (action == LoopAction::Next) return true;
         if (action == LoopAction::Propagate) result = flow;
@@ -4686,6 +5009,13 @@ JsInterpreter::Flow JsInterpreter::exec_for_each(const ForEachStmt* stmt, const 
             for (auto& key : all) seen.insert(std::move(key));
         }
         for (const auto& key : keys) {
+            // §7.4.9: the enumeration iterator asks HasProperty at each
+            // step, so a key deleted before its turn — own, inherited or
+            // an array index — is passed over, while a deleted-and-
+            // re-added key is there again when asked (Phase 1757). The
+            // ask is existence, not enumerability: a key made
+            // non-enumerable mid-loop is still visited.
+            if (!subject.has_property(key)) continue;
             if (!run_body(JsValue::make_string(key))) break;
         }
         return result;
@@ -4772,6 +5102,23 @@ JsInterpreter::Flow JsInterpreter::exec_for_each(const ForEachStmt* stmt, const 
 }
 
 JsInterpreter::Flow JsInterpreter::exec_try(const TryStmt* stmt, const EnvPtr& env, Frame& frame) {
+    // §14.16's tail positions for a try: the statements of the guarded Block
+    // are never in tail position — under a catch, the call has to happen
+    // inside the arm's own protection (the trampoline would run it after the
+    // try block's native scope is gone, and a throw from the tail callee
+    // would escape the handler); under a finally, the finalizer runs between
+    // the call's completion and the return's. The catch and finally arms
+    // themselves are in tail position — the catch only when the completion it
+    // settles is not re-settled by a finalizer, which is why a try that has
+    // both keeps them ordinary too. Restored on the way out so an enclosing
+    // body keeps trampolining.
+    const bool arm_tail = frame.tail_allowed && !stmt->finalizer;
+    frame.tail_allowed = false;
+    struct TailRestore {
+        JsInterpreter::Frame& frame;
+        bool value;
+        ~TailRestore() { frame.tail_allowed = value; }
+    } tail_restore{frame, arm_tail};
     Flow flow = Flow::Normal;
     std::exception_ptr pending;
     // ECMA-262 §14.15.3 settles the completion of whichever arm ran with
@@ -4823,10 +5170,17 @@ JsInterpreter::Flow JsInterpreter::exec_try(const TryStmt* stmt, const EnvPtr& e
                 declare_lexicals(stmt->handler->lexical_decls, scope);
                 hoist_functions(stmt->handler->functions, scope);
                 if (frame.track_completion) frame.completion_empty = true;
+                // §14.16: the catch's statements are in tail position — the
+                // trampoline may unwind from here — unless a finalizer will
+                // settle this completion after the arm (arm_tail said no).
+                frame.tail_allowed = arm_tail;
                 flow = exec_list(stmt->handler->statements, scope, frame);
+                frame.tail_allowed = false;
             } else {
                 if (frame.track_completion) frame.completion_empty = true;
+                frame.tail_allowed = arm_tail;
                 flow = exec_list(stmt->handler->statements, env, frame);
+                frame.tail_allowed = false;
             }
             // The catch arm ran: its own result, not the block's, is the
             // try's completion unless the finalizer supersedes it.
@@ -5186,9 +5540,17 @@ JsValue JsInterpreter::apply_binary(JsTokenType op, const JsValue& left, const J
         case JsTokenType::Less:
             return JsValue::make_boolean(js_less_than(left, right) == 1);
         case JsTokenType::Greater:
-            return JsValue::make_boolean(js_less_than(right, left) == 1);
-        case JsTokenType::LessEqual:
-            return JsValue::make_boolean(js_less_than(right, left) == 0);
+        case JsTokenType::LessEqual: {
+            // §13.5.2 compares these right-to-left but converts
+            // left-to-right: `js_less_than` converts its first argument
+            // first, so swapping first (the old form) ran the right
+            // operand's valueOf before the left one's (Phase 1738).
+            // Convert both, left first; the swapped comparison then
+            // converts primitives, which is the identity.
+            JsValue lp = js_to_primitive(left, JsPrimitiveHint::Number);
+            JsValue rp = js_to_primitive(right, JsPrimitiveHint::Number);
+            return JsValue::make_boolean(js_less_than(rp, lp) == (op == JsTokenType::Greater ? 1 : 0));
+        }
         case JsTokenType::GreaterEqual:
             return JsValue::make_boolean(js_less_than(left, right) == 0);
         case JsTokenType::In: {
@@ -5631,6 +5993,62 @@ void JsInterpreter::eval_super_member_callee(const SuperMemberExpr* super_member
     fn = get_with_receiver(base.property_cell(), computed_name, this_val);
 }
 
+JsValue JsInterpreter::finish_dynamic_import(const std::string& specifier, bool has_options,
+                                             const JsValue& options,
+                                             const ScriptOrModuleRecord& referrer) const {
+    return finish_dynamic_import_with(specifier, has_options, options, referrer,
+                                      m_dynamic_import_handler);
+}
+
+JsValue JsInterpreter::finish_dynamic_import_with(const std::string& specifier, bool has_options,
+                                                  const JsValue& options,
+                                                  const ScriptOrModuleRecord& referrer,
+                                                  const DynamicImportHandler& handler) {
+    // The optional second argument is the ImportCallOptions bag: a runtime
+    // TypeError (as a rejected promise, never a synchronous throw) when it is
+    // not an object, when its `with` is neither absent nor an object, or when
+    // an attribute value is not a string — Node v22.22.3 answers all three
+    // this way, with these words.
+    ImportAttributes attributes;
+    if (has_options && !options.is_undefined()) {
+        if (!options.is_object_like()) {
+            return Promise::make_rejected(js_make_error(
+                JsErrorKind::TypeError, "The second argument to import() must be an object"));
+        }
+        JsValue with = options.get_property("with");
+        if (!with.is_undefined()) {
+            if (!with.is_object_like()) {
+                return Promise::make_rejected(js_make_error(
+                    JsErrorKind::TypeError, "The 'assert' option must be an object"));
+            }
+            struct WithRoot {
+                JsValue& value;
+                explicit WithRoot(JsValue& v) : value(v) {
+                    Heap::default_heap().add_root_provider(this, [this](std::vector<JsValue*>& roots) {
+                        roots.push_back(&value);
+                    });
+                }
+                ~WithRoot() { Heap::default_heap().remove_root_provider(this); }
+            } with_root(with);
+            for (const std::string& key : with.own_keys(/*include_non_enumerable=*/false)) {
+                JsValue value = with.get_property(key);
+                if (value.type != JsType::String) {
+                    return Promise::make_rejected(js_make_error(
+                        JsErrorKind::TypeError, "Import assertion value must be a string"));
+                }
+                attributes.emplace_back(key, value.string_val.str());
+            }
+        }
+    }
+    if (handler) {
+        return handler(specifier, attributes, referrer);
+    }
+    JsValue error = js_make_error(JsErrorKind::TypeError,
+                                  "'import()' is not available: this engine does not load modules (asked for '" +
+                                      specifier + "')");
+    return Promise::make_rejected(error);
+}
+
 JsValue JsInterpreter::eval_import_call(const ImportCallExpr* expr, const EnvPtr& env) {
     // ECMA-262 §13.3.12: capture GetActiveScriptOrModule() at the call site,
     // evaluate and ToString-coerce the specifier synchronously, then delegate
@@ -5639,43 +6057,11 @@ JsValue JsInterpreter::eval_import_call(const ImportCallExpr* expr, const EnvPtr
     const ScriptOrModuleRecord referrer = active_script_or_module();
     JsValue specifier = evaluate(expr->specifier.get(), env);
     const std::string text = js_to_string(specifier);
-    // The optional second argument is the ImportCallOptions bag: a runtime
-    // TypeError (as a rejected promise, never a synchronous throw) when it is
-    // not an object, when its `with` is neither absent nor an object, or when
-    // an attribute value is not a string — Node v22.22.3 answers all three
-    // this way, with these words.
-    ImportAttributes attributes;
     if (expr->options) {
         JsValue options = evaluate(expr->options.get(), env);
-        if (!options.is_undefined()) {
-            if (!options.is_object_like()) {
-                return Promise::make_rejected(js_make_error(
-                    JsErrorKind::TypeError, "The second argument to import() must be an object"));
-            }
-            JsValue with = get_member(options, "with");
-            if (!with.is_undefined()) {
-                if (!with.is_object_like()) {
-                    return Promise::make_rejected(js_make_error(
-                        JsErrorKind::TypeError, "The 'assert' option must be an object"));
-                }
-                for (const std::string& key : with.own_keys(/*include_non_enumerable=*/false)) {
-                    JsValue value = get_member(with, key);
-                    if (value.type != JsType::String) {
-                        return Promise::make_rejected(js_make_error(
-                            JsErrorKind::TypeError, "Import assertion value must be a string"));
-                    }
-                    attributes.emplace_back(key, value.string_val.str());
-                }
-            }
-        }
+        return finish_dynamic_import(text, /*has_options=*/true, options, referrer);
     }
-    if (m_dynamic_import_handler) {
-        return m_dynamic_import_handler(text, attributes, referrer);
-    }
-    JsValue error = js_make_error(JsErrorKind::TypeError,
-                                  "'import()' is not available: this engine does not load modules (asked for '" +
-                                      text + "')");
-    return Promise::make_rejected(error);
+    return finish_dynamic_import(text, /*has_options=*/false, JsValue::make_undefined(), referrer);
 }
 
 void JsInterpreter::eval_call_identifier_into(const CallExpr* expr, const EnvPtr& env, JsValue& out) {

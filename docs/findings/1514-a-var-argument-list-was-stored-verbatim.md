@@ -124,6 +124,28 @@ gone from `src/` with it.
 
 ## What the two references do not agree on
 
+**#1752 measured the shapes this finding left open after Phase 1555 and found the
+references did agree on most of them** (it is the row first landed as #1656, reverted with #1691
+in `3cd387b45` and re-landed here). `--x: url(var(--y))` and twenty-one siblings are
+refused by both, at the attribute, in the computed read, in `cssText`, in a sheet rule and
+through `setProperty`, because a url token whose text holds a `(` is bad (§4.3.6) and
+§5.4.1 gives no `<declaration-value>` to a declaration that holds a `<bad-url-token>` —
+whether or not a `)` follows it, which is a reading this row had to correct. The probe
+(`tools/computed/1752-bad-url-token-probe.py`, 45 shapes at 8 doors) counts
+**116 of 346 graded reads** where the references agreed and this engine did not, and **2**
+after it. Three changes close them: `css_holds_bad_url_token` is asked at the four doors that
+keep a declaration, `css_url_token_end` reads an escape as the one character §4.3.8 gives it,
+and the two scanners that find where a declaration ends ask `css_ends_in_url_function` — the
+last of those was the larger half, because a `(` counted as a frame swallowed the `;` after
+`--x: var(--nope, url(a(b))` and the declaration written after it with it. The 2 left are
+`margin-top: var(--y` unclosed at the end of an attribute, which is the next row:
+`docs/tasks/1752-a-url-token-that-holds-a-paren-is-refused.md`.
+The finding's own claim that `--x: url(var(--y))` was a split — that "an escaped
+parenthesis is content of the url token and the two references part company over the
+unterminated one" — was measured wrong: `tools/watch/try.sh` on #1613's page and jsdom
+both refuse it, and the empty answer this engine gave for `--x: url(a\28 b)` came from
+`css_url_token_end` reading a hex escape as two characters instead of one.
+
 Three shapes were measured and are held by nothing, because the oracles split:
 
 * `--x: var(--y, {a; b})` and `--x: var(--y, var(z; 1))` — jsdom 31.0.0 refuses,

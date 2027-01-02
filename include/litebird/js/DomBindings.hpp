@@ -1142,6 +1142,10 @@ private:
 /// Attach the branded internal-defaults object to an eligible autonomous
 /// custom element. Enforces definition, disabled-feature and one-attachment gates.
 JsValue attach_element_internals(Realm& realm, Element& element);
+/// The custom/precustomized state used by internals attachment and shadow
+/// availability. A taken upgrade construction-stack entry, not permanent
+/// FailedUpgrade state, identifies the precustomized window.
+bool custom_element_has_internals_state(Realm& realm, const Element& element);
 
 /// `window.customElements`.
 JsValue custom_elements_object(Realm& realm);

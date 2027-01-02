@@ -83,6 +83,7 @@ JsInterpreter::JsInterpreter(std::shared_ptr<Document> doc)
     : m_realm(create_realm()), m_alive(std::make_shared<std::atomic<bool>>(true)),
       m_global_env(std::make_shared<JsEnvironment>()), m_document(std::move(doc)),
       m_history(std::make_shared<History>()), m_vm(m_document) {
+    m_vm.set_interpreter(this);
     if (m_realm && m_realm->dom_realm) {
         dom::register_interpreter_for_realm(static_cast<dom::Realm*>(m_realm->dom_realm)->id, this);
     }
@@ -1227,7 +1228,7 @@ void JsInterpreter::init_builtins() {
         if (!timer_doc) return true;
         return dom::browsing_realm_of(*timer_doc) == timer_realm->dom_realm;
     };
-    JsValue raf = js_make_native("requestAnimationFrame", 1, [elapsed_ms, window_document_active, time_origin](const std::vector<JsValue>& args) {
+    JsValue raf = js_make_native("requestAnimationFrame", 1, [elapsed_ms, window_document_active, time_origin, timer_doc](const std::vector<JsValue>& args) {
         const JsValue callback = js_arg(args, 0);
         if (!callback.is_function()) js_throw_type_error("requestAnimationFrame: the callback is not a function");
         if (!window_document_active()) return JsValue::make_number(0);
@@ -1236,7 +1237,10 @@ void JsInterpreter::init_builtins() {
         // counting timeouts (findings 1030 and 1049). Every callback in one
         // frame is handed that frame's one time, as in a browser -- not the
         // moment it happens to run at, which a slow earlier callback in the
-        // same frame would push later for the ones behind it.
+        // same frame would push later for the ones behind it. The document
+        // is handed over with it: a frame runs across the documents of the
+        // page, and the frame's callbacks interleave by document, as a
+        // browser interleaves them (finding 1711).
         uint32_t id = EventLoop::default_loop().set_animation_frame([callback, elapsed_ms, window_document_active, time_origin]() {
             if (!window_document_active()) return;
             const auto frame_time = EventLoop::default_loop().animation_frame_time();
@@ -1255,7 +1259,7 @@ void JsInterpreter::init_builtins() {
                 ? std::ceil(elapsed / kFrameIntervalMs) * kFrameIntervalMs
                 : elapsed;
             callback.call({JsValue::make_number(stamp)});
-        }, kFrameIntervalMs, {js_roots({callback})});
+        }, kFrameIntervalMs, {js_roots({callback})}, timer_doc.get());
         return JsValue::make_number(id);
     });
     m_global_env->define("requestAnimationFrame", raf);
@@ -1365,6 +1369,16 @@ void JsInterpreter::init_builtins() {
             if (!document->csp().empty()) {
                 context.csp = std::make_shared<ContentSecurityPolicy>(document->csp());
             }
+            // Whether this document is still one the window's tree holds is
+            // asked again by `fetch()` before its answer is handed over: a
+            // frame can leave the tree while a request is in flight, and the
+            // browser refuses that request's answer (Phase 1759).
+            context.document_still_active = [alive, realm, document]() -> bool {
+                if (!alive->load(std::memory_order_relaxed)) return false;
+                if (!realm) return false;
+                if (!dom::realm_of(*realm).alive) return false;
+                return !dom::document_is_detached_frame(*document);
+            };
         }
         return context;
     };
@@ -1427,18 +1441,25 @@ void JsInterpreter::init_builtins() {
         win_obj.set_property("ServiceWorkerRegistration", sw_globals.registration_ctor);
         win_obj.set_property("ServiceWorker", sw_globals.worker_ctor);
     }
-    // WebRTC, step 1 (docs/tasks/1368-webrtc-does-not-exist.md): offers and
-    // answers without a network. A window-only interface; a worker's realm
-    // does not install it, as a browser's does not.
+    // WebRTC (docs/tasks/1368-webrtc-does-not-exist.md): Window exposes all
+    // six interfaces; worker realms expose only RTCDataChannel, matching
+    // WebRTC 1.0's [Exposed] attributes and Chromium 158.
     {
         auto webrtc_globals = make_webrtc_globals();
-        for (const auto& [name, value] : std::initializer_list<std::pair<const char*, JsValue>>{
-                 {"RTCPeerConnection", webrtc_globals.peer_connection_ctor},
-                 {"RTCSessionDescription", webrtc_globals.session_description_ctor},
-                 {"RTCIceCandidate", webrtc_globals.ice_candidate_ctor},
-                 {"RTCDataChannel", webrtc_globals.data_channel_ctor}}) {
-            m_global_env->define(name, value);
-            win_obj.set_property(name, value);
+        if (m_document) {
+            for (const auto& [name, value] : std::initializer_list<std::pair<const char*, JsValue>>{
+                     {"RTCPeerConnection", webrtc_globals.peer_connection_ctor},
+                     {"RTCSessionDescription", webrtc_globals.session_description_ctor},
+                     {"RTCIceCandidate", webrtc_globals.ice_candidate_ctor},
+                     {"RTCDataChannel", webrtc_globals.data_channel_ctor},
+                     {"RTCError", webrtc_globals.rtc_error_ctor},
+                     {"RTCErrorEvent", webrtc_globals.rtc_error_event_ctor}}) {
+                m_global_env->define(name, value);
+                win_obj.set_property(name, value);
+            }
+        } else {
+            m_global_env->define("RTCDataChannel", webrtc_globals.data_channel_ctor);
+            win_obj.set_property("RTCDataChannel", webrtc_globals.data_channel_ctor);
         }
     }
 
@@ -1803,7 +1824,7 @@ void JsInterpreter::init_language_builtins() {
         js_define_method(m_generator_proto, "next", 1, &JsInterpreter::generator_next);
         js_define_method(m_generator_proto, "return", 1, &JsInterpreter::generator_return);
         js_define_method(m_generator_proto, "throw", 1, &JsInterpreter::generator_throw);
-        m_generator_proto.define_property("@@toStringTag", JsValue::make_string("Generator"),
+        m_generator_proto.define_property("@@\x01toStringTag", JsValue::make_string("Generator"),
                                           PropertyMap::Configurable);
 
         JsValue gen_ctor = make_dynamic_ctor("GeneratorFunction", "function* anonymous",
@@ -1814,7 +1835,7 @@ void JsInterpreter::init_language_builtins() {
         gen_ctor.define_property("prototype", proto, 0);
         proto.define_property("prototype", m_generator_proto, PropertyMap::Configurable);
         proto.define_property("constructor", gen_ctor, PropertyMap::Configurable);
-        proto.define_property("@@toStringTag", JsValue::make_string("GeneratorFunction"), PropertyMap::Configurable);
+        proto.define_property("@@\x01toStringTag", JsValue::make_string("GeneratorFunction"), PropertyMap::Configurable);
     }
 
     {
@@ -1838,7 +1859,7 @@ void JsInterpreter::init_language_builtins() {
                          [this, alive](const std::vector<JsValue>& args) {
                              return alive->load() ? async_generator_throw(args) : JsValue::make_undefined();
                          });
-        m_async_generator_proto.define_property("@@toStringTag", JsValue::make_string("AsyncGenerator"),
+        m_async_generator_proto.define_property("@@\x01toStringTag", JsValue::make_string("AsyncGenerator"),
                                                 PropertyMap::Configurable);
 
         JsValue async_gen_ctor = make_dynamic_ctor("AsyncGeneratorFunction", "async function* anonymous",
@@ -1849,13 +1870,13 @@ void JsInterpreter::init_language_builtins() {
         async_gen_ctor.define_property("prototype", proto, 0);
         proto.define_property("prototype", m_async_generator_proto, PropertyMap::Configurable);
         proto.define_property("constructor", async_gen_ctor, PropertyMap::Configurable);
-        proto.define_property("@@toStringTag", JsValue::make_string("AsyncGeneratorFunction"),
+        proto.define_property("@@\x01toStringTag", JsValue::make_string("AsyncGeneratorFunction"),
                               PropertyMap::Configurable);
     }
 
     {
         JsValue proto = JsValue::make_object(m_realm->async_function_proto);
-        proto.define_property("@@toStringTag", JsValue::make_string("AsyncFunction"), PropertyMap::Configurable);
+        proto.define_property("@@\x01toStringTag", JsValue::make_string("AsyncFunction"), PropertyMap::Configurable);
         JsValue ctor = make_dynamic_ctor("AsyncFunction", "async function anonymous",
                                          "Invalid dynamic AsyncFunction syntax");
         if (JsObject* ctor_cell = ctor.function_cell()) {

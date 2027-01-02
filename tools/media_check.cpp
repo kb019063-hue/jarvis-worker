@@ -9,6 +9,7 @@
 #include "litebird/render/WebmContainer.hpp"
 #include "litebird/render/Mp3Container.hpp"
 #include "litebird/render/MpegTsContainer.hpp"
+#include "litebird/render/MpegPsContainer.hpp"
 #include "litebird/render/Av1Decoder.hpp"
 #include "litebird/render/ImageDecoder.hpp"
 #include "litebird/render/SvgRenderer.hpp"
@@ -124,6 +125,8 @@ int main(int argc, char** argv) {
                 (void)litebird::Mp3Container::parse(b.data(), b.size());
             } else if (kind == "ts") {
                 (void)litebird::MpegTsContainer::parse(b.data(), b.size());
+            } else if (kind == "ps") {
+                (void)litebird::MpegPsContainer::parse(b.data(), b.size());
             } else if (kind == "svg") {
                 std::string markup(reinterpret_cast<const char*>(b.data()), b.size());
                 auto doc = litebird::HtmlParser::parse(markup);
@@ -591,6 +594,77 @@ int main(int argc, char** argv) {
             for (const auto& track : prog.tracks)
                 if (!track.samples.empty() && first_codec == nullptr) first_codec = track.codec_name.c_str();
         if (first_codec != nullptr && file.status == litebird::MpegTsContainer::Status::Ok) {
+            std::cout << "pcm_written=" << 0 << "\n";
+            std::cout << "pcm_refused=the track's codec is '" << first_codec
+                      << "', which is a compressed codec, and no compressed codec is read here\n";
+        }
+        return 0;
+    }
+
+    if (litebird::MpegPsContainer::looks_like_mpegps(bytes.data(), bytes.size())) {
+        const auto file = litebird::MpegPsContainer::parse(bytes.data(), bytes.size());
+        const char* ps_status = "Unknown";
+        switch (file.status) {
+            case litebird::MpegPsContainer::Status::Ok: ps_status = "Ok"; break;
+            case litebird::MpegPsContainer::Status::NotMpegPs: ps_status = "NotMpegPs"; break;
+            case litebird::MpegPsContainer::Status::Malformed: ps_status = "Malformed"; break;
+            case litebird::MpegPsContainer::Status::Unsupported: ps_status = "Unsupported"; break;
+        }
+        std::cout << "container=mpegps\n";
+        std::cout << "status=" << ps_status << "\n";
+        std::cout << "packs=" << file.pack_count << "\n";
+        std::cout << "packs_mpeg1=" << file.pack_count_mpeg1 << "\n";
+        std::cout << "packs_mpeg2=" << file.pack_count_mpeg2 << "\n";
+        std::cout << "mux_rate=" << file.mux_rate << "\n";
+        std::cout << "first_scr=" << file.first_scr << "\n";
+        std::cout << "last_scr=" << file.last_scr << "\n";
+        std::cout << "system_headers=" << file.system_header_count << "\n";
+        std::cout << "rate_bound=" << file.system_rate_bound << "\n";
+        std::cout << "audio_bound=" << file.audio_bound << "\n";
+        std::cout << "video_bound=" << file.video_bound << "\n";
+        std::cout << "padding_bytes=" << file.padding_bytes << "\n";
+        std::cout << "has_psm=" << (file.has_psm ? 1 : 0) << "\n";
+        std::cout << "psm_version=" << file.psm_version << "\n";
+        std::cout << "tracks=" << file.tracks.size() << "\n";
+        for (std::size_t t = 0; t < file.tracks.size() && t < 4; ++t) {
+            const auto& track = file.tracks[t];
+            std::cout << "track" << t << "_stream_id=" << unsigned(track.stream_id) << "\n";
+            std::cout << "track" << t << "_kind="
+                      << (track.kind == litebird::MpegPsContainer::TrackKind::Audio ? "audio"
+                          : track.kind == litebird::MpegPsContainer::TrackKind::Video ? "video"
+                                                                                      : "data")
+                      << "\n";
+            std::cout << "track" << t << "_codec=" << track.codec_name << "\n";
+            std::cout << "track" << t << "_samples=" << track.samples.size() << "\n";
+            std::cout << "track" << t << "_buffer_bound=" << (track.has_buffer_bound ? 1 : 0) << "\n";
+            if (track.has_buffer_bound) {
+                std::cout << "track" << t << "_buffer_scale=" << track.buffer_bound_scale << "\n";
+                std::cout << "track" << t << "_buffer_size=" << track.buffer_size_bound << "\n";
+            }
+            if (!track.samples.empty()) {
+                std::cout << "track" << t << "_sample0_offset=" << track.samples[0].offset << "\n";
+                std::cout << "track" << t << "_sample0_pes_size=" << track.samples[0].pes_size << "\n";
+                std::cout << "track" << t << "_sample0_payload_size=" << track.samples[0].payload_size << "\n";
+                std::cout << "track" << t << "_sample0_has_pts="
+                          << (track.samples[0].has_pts ? 1 : 0) << "\n";
+                if (track.samples[0].has_pts)
+                    std::cout << "track" << t << "_sample0_pts=" << track.samples[0].pts << "\n";
+                std::cout << "track" << t << "_sample0_has_dts="
+                          << (track.samples[0].has_dts ? 1 : 0) << "\n";
+                if (track.samples[0].has_dts)
+                    std::cout << "track" << t << "_sample0_dts=" << track.samples[0].dts << "\n";
+                std::cout << "track" << t << "_sampleN_pts="
+                          << (track.samples.back().has_pts ? 1 : 0) << "\n";
+                if (track.samples.back().has_pts)
+                    std::cout << "track" << t << "_sampleN_pts_value=" << track.samples.back().pts << "\n";
+            }
+        }
+        std::cout << "reason=" << file.error << "\n";
+        // Every codec a PS carries is a compressed codec: refused, by name.
+        const char* first_codec = nullptr;
+        for (const auto& track : file.tracks)
+            if (!track.samples.empty() && first_codec == nullptr) first_codec = track.codec_name.c_str();
+        if (first_codec != nullptr && file.status == litebird::MpegPsContainer::Status::Ok) {
             std::cout << "pcm_written=" << 0 << "\n";
             std::cout << "pcm_refused=the track's codec is '" << first_codec
                       << "', which is a compressed codec, and no compressed codec is read here\n";

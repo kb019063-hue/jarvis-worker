@@ -136,7 +136,9 @@ TEST(a_mask_image_that_is_no_image_is_refused) {
         var s2 = document.getElementById('s');
         var sheetRefused = s2.style.maskImage === '' && getComputedStyle(s2).maskImage === 'none';
         var t = document.getElementById('t');
-        var sheetKept = t.style.maskImage === '' && getComputedStyle(t).maskImage === 'url("y.png")';
+        // Phase 1779: the computed mask-image url is made absolute, as a computed
+        // background-image url is (Phase 963); the declared value is untouched.
+        var sheetKept = t.style.maskImage === '' && getComputedStyle(t).maskImage === 'url("https://example.test/y.png")';
         window.__mask = [refused, none, stillNone, url, gradient, list, emptyReference, openEmptyReference, twoReferences, emptyGradient, attr, attrOver, openUrl, openQuotedUrl, attrInRule, webkitGradient, webkitGradientOld, webkitCrossFade, openGradient, openNested, openImageSet, varFallback, varLayer, envToken, conditional, lightDark, commentAfter, commentBefore, webkitName, varInRule, webkitInRule, imageSetTwo, cleared, setPropertyRefused, sheetRefused, sheetKept];
     )JS");
 

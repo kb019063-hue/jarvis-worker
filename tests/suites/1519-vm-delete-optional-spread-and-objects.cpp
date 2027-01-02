@@ -309,8 +309,16 @@ TEST(vm_delete_optional_spread_and_objects) {
         assert(text.find("OP_OBJECT_SET_PROTO") != std::string::npos);
     }
 
+    // Phase 1727 moved object-literal `delete super.x` methods/getters into agreement.
+    agree(R"JS(
+        function run(fn) { try { fn(); return "ok"; } catch (e) { return e.name; } }
+        run(() => ({ m() { delete super.x; } }).m()) + ":" +
+        run(() => ({ get x() { delete super.x; } }).x)
+    )JS", "ReferenceError:ReferenceError");
+
+    // Phase 1771 enabled `with` statements.
+    agree("with ({x:1}) { delete x + ',' + ('x' in {}) }", "true,false");
+
     // Retained boundary refusals stay explicitly refused.
-    refuse("with ({}) {}");
-    refuse("var o = { m() { delete super.x; } }; o.m()");
-    refuse("var o = { get x() { delete super.x; } }; o.x");
+    refuse("function* g() { yield 1; }");
 }

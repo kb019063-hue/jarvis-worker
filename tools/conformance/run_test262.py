@@ -22,23 +22,24 @@ under build/test262/. Nothing of it is vendored.
 
 How a test is run:
   - its harness files (`includes:`, plus assert.js and sta.js) and the test
-    go to `--run-js` as one script;
+    go to the binary as one script file (Phase 1777);
   - in strict mode when it is flagged `onlyStrict`, as written otherwise (a
     test that could run both ways is run once);
   - `module` tests and tests that need a harness file that does not exist
     are skipped; `raw` tests get no harness;
-  - a test with a U+0000 in its source (seven in the suite, none in the
-    default directories) cannot be one argument and is counted as `skip`;
+  - a test with a U+0000 in its source, or one too long to be a single
+    argument, runs from its temp file like any other (Phase 1777);
   - a test's source keeps its own line terminators, CR included: two files in
     `built-ins/Function/prototype/toString/` are written with CR, and
     `Function.prototype.toString` must answer them unchanged (§20.1.3.6);
   - a negative test passes when the run fails and names the expected error;
   - an async test passes when it prints Test262:AsyncTestComplete;
-  - `$262` is provided for the four members the engine can answer — `global`,
-    `evalScript`, `detachArrayBuffer` and `gc` — so a test that detaches a
-    buffer, or asks the global object or the collector, is graded; `createRealm`
-    (a second realm), `agent` (`Atomics`), `IsHTMLDDA` and a `SharedArrayBuffer`
-    to refuse are not, and a test that asks for one of those still fails.
+  - `$262` is provided for the five members the engine can answer — `global`,
+    `evalScript`, `detachArrayBuffer`, `gc` and `IsHTMLDDA` (the engine's own
+    `document.all`, Phase 1725) — so a test that detaches a buffer, or asks the
+    global object or the collector, is graded; `createRealm` (a second realm),
+    `agent` (`Atomics`) and a `SharedArrayBuffer` to refuse are not, and a test
+    that asks for one of those still fails.
 
 Options:
     --binary NAME=PATH   A build to run. Repeat for a second one. Default:
@@ -55,6 +56,7 @@ Options:
 from __future__ import annotations
 
 import argparse
+import atexit
 import concurrent.futures
 import io
 import json
@@ -63,6 +65,8 @@ import re
 import subprocess
 import sys
 import tarfile
+import tempfile
+import threading
 import urllib.request
 from pathlib import Path
 
@@ -115,12 +119,13 @@ PRELUDE = "if (typeof print === 'undefined') { var print = function () { console
 #   - `gc()` is the shell's own `gc`, a real collection and not a no-op.
 #
 # What is not given is what the engine has not.  `createRealm` needs a second
-# realm, `agent` needs `Atomics` and a second agent, `IsHTMLDDA` is a
-# host-defined object the engine does not have, and `SharedArrayBuffer` is
-# absent — so `$262.detachArrayBuffer(new SharedArrayBuffer(1))`, which the
+# realm, `agent` needs `Atomics` and a second agent, and `SharedArrayBuffer`
+# is absent — so `$262.detachArrayBuffer(new SharedArrayBuffer(1))`, which the
 # contract says throws a `TypeError`, has nothing to refuse here.  A test that
 # asks for one of those still fails, and it fails naming the member it asked
-# for, which is the honest reading.
+# for, which is the honest reading.  `IsHTMLDDA` used to be among the absent;
+# since Phase 1725 the engine has the exotic object and the hooks hand over
+# `document.all` itself.
 HOST_HOOKS = """\
 var $262 = {
     global: globalThis,
@@ -138,6 +143,9 @@ var $262 = {
         ArrayBuffer.prototype.transfer.call(buffer);
     },
     gc: function () { gc(); },
+    // The host's [[IsHTMLDDA]] object: the engine's own `document.all`
+    // exotic (Phase 1725), the object a browser host hands over.
+    IsHTMLDDA: document.all,
     createRealm: function () {
         var root = document.documentElement;
         if (!root) root = document.appendChild(document.createElement('html'));
@@ -232,7 +240,7 @@ class Suite:
         return self.harness_cache[name]
 
     def script(self, source: str, meta: dict) -> str | None:
-        """The whole text handed to --run-js, or None for a test to skip."""
+        """The whole script text for one run, or None for a test to skip."""
         flags = meta["flags"]
         if "module" in flags:
             return None
@@ -282,16 +290,61 @@ def read_source(path: Path) -> str:
         return source.read()
 
 
-def run_one(binary: str, code: str, meta: dict, timeout: float) -> tuple[str, str]:
-    """('pass' | 'fail' | 'crash' | 'timeout' | 'skip', why)."""
+def _remove_quietly(path: str) -> None:
     try:
-        done = subprocess.run([binary, "--run-js", code], capture_output=True, timeout=timeout)
-    except subprocess.TimeoutExpired:
-        return "timeout", ""
-    except (OSError, ValueError) as error:
-        # A script that cannot be one argument: too long, or with a U+0000 in
-        # it (a few tests have one in their source).
-        return "skip", str(error)
+        os.unlink(path)
+    except OSError:
+        pass
+
+
+_BLANK_PAGE: str | None = None
+_BLANK_PAGE_LOCK = threading.Lock()
+
+
+def blank_page() -> str:
+    """One shared empty page for `--run-script` runs, made on first use.
+
+    The binary's file mode opens a page first and runs the script as a
+    deferred script in it; the page's own content is never read by these
+    tests beyond `document` existing.
+    """
+    global _BLANK_PAGE
+    if _BLANK_PAGE is None:
+        with _BLANK_PAGE_LOCK:
+            if _BLANK_PAGE is None:
+                fd, path = tempfile.mkstemp(prefix="litebird-test262-", suffix=".html")
+                with os.fdopen(fd, "w", encoding="utf-8") as page:
+                    page.write("<!doctype html><html><head></head><body></body></html>")
+                _BLANK_PAGE = path
+                atexit.register(_remove_quietly, path)
+    return _BLANK_PAGE
+
+
+def run_one(binary: str, code: str, meta: dict, timeout: float) -> tuple[str, str]:
+    """('pass' | 'fail' | 'crash' | 'timeout' | 'skip', why).
+
+    The script goes to a temporary file and runs under `--run-script`
+    with a blank page, not as one `--run-js` argument (Phase 1777): an
+    argument cannot hold a U+0000, which seven tests have in their
+    source, and the kernel caps the total argv length, which a ~140 KB
+    generated test exceeds; both used to fail the spawn and be counted
+    as `skip`. The file mode's exit contract matches the argument
+    mode's -- 1 iff an exception went uncaught, which the classification
+    below relies on.
+    """
+    fd, script_path = tempfile.mkstemp(prefix="litebird-test262-", suffix=".js")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", errors="surrogateescape", newline="") as script:
+            script.write(code)
+        try:
+            done = subprocess.run([binary, blank_page(), "--run-script", script_path],
+                                  capture_output=True, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            return "timeout", ""
+        except OSError as error:
+            return "skip", str(error)
+    finally:
+        _remove_quietly(script_path)
     out = done.stdout.decode("utf-8", "replace")
     err = done.stderr.decode("utf-8", "replace")
     if done.returncode < 0 or done.returncode > 128:

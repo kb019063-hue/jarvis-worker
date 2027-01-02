@@ -22,8 +22,17 @@
 
 namespace litebird {
 
-const char* const kIteratorKey = "@@iterator";
-const char* const kAsyncIteratorKey = "@@asyncIterator";
+// A symbol's property key is a string, and until Phase 1726 it was the
+// string a script spells when it writes the well-known name: `"@@iterator"`
+// found `Symbol.iterator`'s slot, so `'@@iterator' in []` was true and
+// `[]['@@iterator']` was a function where Node answers false and undefined.
+// A well-known symbol's key now carries a byte after the `@@` that no script
+// string carries in practice (`@@\x01iterator`), so the two can never name
+// the same property. The registry still maps the key back to the symbol
+// (`js_symbol_from_key`), which is what `Object.getOwnPropertySymbols` and
+// the messages read.
+const char* const kIteratorKey = "@@\x01iterator";
+const char* const kAsyncIteratorKey = "@@\x01asyncIterator";
 
 /// SpeciesConstructor(O, defaultConstructor) — ECMA-262 §7.3.21. Shared by
 /// every built-in that makes an instance of the receiver's kind: an array's
@@ -692,7 +701,7 @@ static JsValue to_primitive(const JsValue& value, JsPrimitiveHint hint, JsObject
     if (!value.is_object_like()) return value;
 
     // An object can take over its own conversion with Symbol.toPrimitive.
-    JsValue exotic = value.get_property("@@toPrimitive");
+    JsValue exotic = value.get_property("@@\x01toPrimitive");
     // GetMethod permits ordinary fallback only when the hook is nullish.
     if (!exotic.is_nullish() && !exotic.is_function()) {
         js_throw_type_error("Symbol.toPrimitive is not callable", error_prototype);
@@ -811,6 +820,9 @@ std::string js_to_property_key(const JsValue& value) {
 }
 
 const char* js_typeof(const JsValue& value) {
+    // TypeofMasquerade: the [[IsHTMLDDA]] object is callable yet answers
+    // "undefined" (HTML Standard, `document.all`).
+    if (value.is_html_dda()) return "undefined";
     switch (value.type) {
         case JsType::Undefined: return "undefined";
         case JsType::Null: return "object";
@@ -841,6 +853,7 @@ JsValue js_typeof_value(const JsValue& value) {
     };
     // Never destroyed: a value can ask for its type during static destruction.
     static const Answers* const answers = new Answers;
+    if (value.is_html_dda()) return answers->undefined_;   // TypeofMasquerade
     switch (value.type) {
         case JsType::Undefined: return answers->undefined_;
         case JsType::Boolean: return answers->boolean_;
@@ -861,6 +874,15 @@ JsValue js_typeof_value(const JsValue& value) {
 // ---------------------------------------------------------------------------
 
 bool js_loose_equals(const JsValue& a, const JsValue& b) {
+    // §7.2.15 step 3: beside an [[IsHTMLDDA]] object this comparison is
+    // already decided -- equal only to null, undefined or another such
+    // object, never converted (so `document.all == false` is false though
+    // the object is falsy). Before the same-type fast path below, so two
+    // realms' exotic objects still compare equal.
+    if (a.is_html_dda() || b.is_html_dda()) {
+        return (a.is_html_dda() && (b.is_html_dda() || b.is_nullish())) ||
+               (b.is_html_dda() && a.is_nullish());
+    }
     if (a.type == b.type || (a.is_function() && b.is_function())) return strict_equals(a, b);
     if (a.is_nullish() && b.is_nullish()) return true;
     if (a.is_nullish() || b.is_nullish()) return false;
@@ -1075,9 +1097,9 @@ bool holds_installed_has_instance(const JsValue& function) {
     const JsObject* cell = function.property_cell();
     if (cell) {
         if (cell->exotic || cell->has_legacy_getters) return false;
-        if (cell->properties.find("@@hasInstance") != cell->properties.end()) return false;
+        if (cell->properties.find("@@\x01hasInstance") != cell->properties.end()) return false;
     }
-    auto it = realm.function_proto->properties.find("@@hasInstance");
+    auto it = realm.function_proto->properties.find("@@\x01hasInstance");
     return it != realm.function_proto->properties.end() && !(it->flags & PropertyMap::Accessor) &&
            it->second.is_function() && it->second.identity() == realm.function_has_instance_method.identity();
 }
@@ -1097,7 +1119,7 @@ bool js_instance_of(const JsValue& value, const JsValue& constructor) {
         return js_instance_of(value, constructor.bound_target());
     }
     if (holds_installed_has_instance(constructor)) return js_ordinary_has_instance(constructor, value);
-    JsValue method = constructor.get_property("@@hasInstance");
+    JsValue method = constructor.get_property("@@\x01hasInstance");
     if (method.is_nullish()) {
         // No method anywhere: an object that is not a function cannot be the
         // right-hand side of `instanceof`.
@@ -1427,6 +1449,15 @@ JsValue js_symbol_for_key(const std::string& key, const std::string& description
 JsValue js_new_symbol(const std::string& description) {
     std::string key = "@@sym:" + std::to_string(g_symbol_counter.fetch_add(1) + 1);
     return js_symbol_for_key(key, description);
+}
+
+bool js_is_symbol_key(const std::string& key) {
+    // The same question as `js_symbol_from_key`, for a caller that only wants
+    // the answer: making the JsValue allocates a string block, and the key
+    // filters of `Object.keys` and `for…in` ask this of every key they walk.
+    if (key.size() < 2 || key[0] != '@' || key[1] != '@') return false;
+    std::lock_guard<std::mutex> lock(g_symbol_mutex);
+    return symbol_registry().find(key) != symbol_registry().end();
 }
 
 bool js_symbol_from_key(const std::string& key, JsValue& out) {
@@ -2593,6 +2624,25 @@ JsValue js_make_method(const char* name, int length, JsValue::NativeFn fn) {
     return method;
 }
 
+JsValue JsValue::make_html_dda() {
+    // The [[IsHTMLDDA]] exotic object behind `document.all` (HTML Standard,
+    // "The document.all object"): an ordinary callable with masquerades.
+    // Calling it, with any this and any arguments, returns null -- the
+    // annexB `emulates-undefined` files measure exactly that null (a
+    // String.prototype.matchAll that calls its matcher gets null back).
+    // It is not a constructor: `class C extends document.all` is a
+    // TypeError before `prototype` is ever read. The remaining
+    // masquerades live where the operations live: typeof "undefined"
+    // (js_typeof), falsy (JsValue::is_truthy), and `==` only with null,
+    // undefined and itself (js_loose_equals). SameValue and `===` do not
+    // masquerade: Object.is(document.all, undefined) is false.
+    JsValue v = js_make_method("", 0, [](const std::vector<JsValue>&) {
+        return JsValue::make_null();
+    });
+    v.mark_html_dda();
+    return v;
+}
+
 void install_error_stack_accessor(JsIntrinsics& realm) {
     // The standard says nothing about `stack`; this is the de-facto shape the
     // test262 suite pins down, and what V8 and JavaScriptCore expose. It is an
@@ -2847,7 +2897,7 @@ JsIntrinsics::JsIntrinsics() {
     // value — and carries `Symbol.toStringTag` so that Object.prototype's
     // brand answers "[object Symbol]".
     {
-        auto& tag = symbol_proto->properties.entry("@@toStringTag");
+        auto& tag = symbol_proto->properties.entry("@@\x01toStringTag");
         tag.second = JsValue::make_string("Symbol");
         // §20.5.1.2's table: non-writable, non-enumerable, configurable.
         tag.flags = PropertyMap::Configurable;
@@ -2857,7 +2907,7 @@ JsIntrinsics::JsIntrinsics() {
     // tag that answers Object.prototype.toString's brand.
     bigint_proto = make(object_proto);
     {
-        auto& tag = bigint_proto->properties.entry("@@toStringTag");
+        auto& tag = bigint_proto->properties.entry("@@\x01toStringTag");
         tag.second = JsValue::make_string("BigInt");
         tag.flags = PropertyMap::Configurable;
     }

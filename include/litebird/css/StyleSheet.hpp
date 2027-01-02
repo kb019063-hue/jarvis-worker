@@ -480,6 +480,30 @@ inline bool container_condition_known(const ContainerCondition& condition, bool 
     return false;
 }
 
+/// Whether `condition` asks for the query container's block size: any leaf
+/// feature of that axis, under any `and`/`or`/`not`. A reader uses this to
+/// select the query container the way CSS Conditional 5 §5.4 does -- with a
+/// block feature in the query an `inline-size` ancestor is not a valid query
+/// container and is passed over, so an outer `size` one answers -- and to
+/// decide whether it has to read the container's block size at all.
+inline bool container_condition_has_block_axis(const ContainerCondition& condition) {
+    switch (condition.kind) {
+    case ContainerCondition::Kind::Feature:
+        return condition.block_axis;
+    case ContainerCondition::Kind::Not:
+        return container_condition_has_block_axis(condition.children.front());
+    case ContainerCondition::Kind::And:
+    case ContainerCondition::Kind::Or:
+        for (const auto& child : condition.children) {
+            if (container_condition_has_block_axis(child)) return true;
+        }
+        return false;
+    case ContainerCondition::Kind::Unknown:
+        break;
+    }
+    return false;
+}
+
 /// What `condition` answers for a query container whose inline size is
 /// `inline_size`. `block_known` is false until a reader has the container's
 /// block size: a feature of that axis is then unknown, not false. A reader

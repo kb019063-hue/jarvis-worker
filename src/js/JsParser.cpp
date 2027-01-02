@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <unordered_set>
 
+
 namespace litebird {
 
 // ---------------------------------------------------------------------------
@@ -12,6 +13,58 @@ namespace litebird {
 // ---------------------------------------------------------------------------
 
 namespace {
+
+/// `throw new ReferenceError("Invalid assignment target")` as a statement,
+/// built by hand: the synthetic node of the call-target desugar below.
+std::unique_ptr<ThrowStmt> make_invalid_call_target_throw_stmt() {
+    std::vector<std::unique_ptr<Expr>> args;
+    args.push_back(std::make_unique<LiteralExpr>(JsValue::make_string("Invalid assignment target")));
+    auto thrown = std::make_unique<NewExpr>(std::make_unique<IdentifierExpr>("ReferenceError"),
+                                            std::move(args));
+    return std::make_unique<ThrowStmt>(std::move(thrown));
+}
+
+/// The same throw as an expression: `(() => { throw ...; })()`. An arrow's
+/// parameters and `this` are never touched; the name `ReferenceError`
+/// resolves in the scope the sugar sits in, so a script that shadows it
+/// locally changes what is thrown -- the runtime form (§13.15.5, the
+/// EvaluateCall tailPosition step) throws the intrinsic instead. No
+/// pinned case shadows it.
+std::unique_ptr<Expr> make_invalid_call_target_throw_expr() {
+    auto fn = std::make_shared<FunctionNode>();
+    fn->is_arrow = true;
+    std::vector<std::unique_ptr<Stmt>> stmts;
+    stmts.push_back(make_invalid_call_target_throw_stmt());
+    fn->body = std::make_shared<BlockStmt>(std::move(stmts));
+    auto fn_expr = std::make_unique<FunctionExpr>(std::move(fn));
+    return std::make_unique<CallExpr>(std::move(fn_expr), std::vector<std::unique_ptr<Expr>>{});
+}
+
+/// A call used as an assignment target in sloppy code, desugared to
+/// `call, (() => { throw ...; })()`. The pinned semantics (hosts that
+/// support runtime errors for function call assignment targets) evaluate
+/// the call expression exactly as written -- callee, this, arguments --
+/// and then throw a ReferenceError before the right-hand side is evaluated
+/// or the call's result is converted; the comma's second operand is that
+/// throw, so the sequence never yields a value. Strict code keeps the
+/// SyntaxError at the call sites below (IsStrict of the call expression
+/// makes the target invalid outright). The runtime home of this rule is
+/// the evaluator's assignment handling; the parser form is used because
+/// it needs no evaluator change and keeps the observable order.
+std::unique_ptr<Expr> wrap_call_assignment_target(std::unique_ptr<Expr> call) {
+    std::vector<std::unique_ptr<Expr>> exprs;
+    exprs.push_back(std::move(call));
+    exprs.push_back(make_invalid_call_target_throw_expr());
+    return std::make_unique<SequenceExpr>(std::move(exprs));
+}
+
+/// CoverCallExpressionAndAsyncArrowHead: a call (tagged templates are
+/// call expressions too), as opposed to `new`, whose target stays invalid
+/// in every mode.
+bool is_call_expression(const Expr* expr) {
+    return expr && (expr->kind == NodeKind::Call || expr->kind == NodeKind::TaggedTemplate);
+}
+
 
 /// Tokens that can appear as a `LabelIdentifier` (ECMA-262 §13.1), validated
 /// later by `validate_identifier` against strict/generator/async/module rules.
@@ -1325,6 +1378,31 @@ std::unique_ptr<Stmt> JsParser::parse_for_statement() {
             if (is_of && starts_async_of) {
                 fail("The left-hand side of a for-of loop may not be 'async'");
             }
+            if (init_expr->kind == NodeKind::TaggedTemplate) {
+                // Never a target, sloppy or strict (Phase 1782).
+                fail("Invalid left-hand side in for-in/of statement");
+            }
+            if (is_call_expression(init_expr.get()) && !is_strict()) {
+                // `for (f() of xs)` in sloppy code: the iterable and the
+                // call are evaluated, then the ReferenceError is thrown
+                // before any binding is initialised. The block below
+                // keeps that order; it does not run the iterator
+                // protocol (no Symbol.iterator call, no first step),
+                // which the pinned cases cannot observe -- the
+                // iterable they use is a literal. Iterable and body are
+                // parsed and discarded, as the right-hand side is at the
+                // assignment site.
+                std::unique_ptr<Expr> iterable = is_of ? parse_assignment() : parse_expression();
+                consume(JsTokenType::CloseParen, "Expected ')' after for-in/of clause.");
+                DepthGuard loop_guard(m_functions, &FunctionContext::loop_depth);
+                auto discarded_body = parse_single_statement_body(/*is_if_body=*/false);
+                (void)discarded_body;
+                auto block = std::make_unique<BlockStmt>();
+                block->statements.push_back(std::make_unique<ExprStmt>(std::move(iterable)));
+                block->statements.push_back(std::make_unique<ExprStmt>(std::move(init_expr)));
+                block->statements.push_back(make_invalid_call_target_throw_stmt());
+                return block;
+            }
             return finish_for_each(expr_to_pattern(std::move(init_expr)), false, JsDeclKind::Let, is_of);
         }
         init = std::make_unique<ExprStmt>(std::move(init_expr));
@@ -2333,6 +2411,7 @@ bool JsParser::is_arrow_ahead() const {
            !m_tokens[static_cast<size_t>(close) + 1].newline_before;
 }
 
+
 // Valid simple assignment targets are identifiers (excluding `this`), `a.b`, `a[b]`, and `super.b`.
 bool JsParser::is_assignable(const Expr* expr) {
     if (!expr) return false;
@@ -2437,6 +2516,23 @@ std::unique_ptr<Expr> JsParser::parse_assignment() {
         assign->pattern = std::move(pattern);
         assign->line = line;
         return assign;
+    }
+    if (!is_assignable(left.get()) && is_call_expression(left.get()) && !is_strict()) {
+        // Two shapes keep the parse-time SyntaxError (§13.15.5; Phase
+        // 1782): a logical assignment requires a *simple* target, and a
+        // call is not simple; and a tagged template's
+        // AssignmentTargetType is invalid outright, where a plain
+        // call's has the runtime form below. Both fall through to the
+        // fail() after this block.
+        const bool logical_op = op == JsTokenType::AmpAmpEqual || op == JsTokenType::PipePipeEqual ||
+                                op == JsTokenType::NullishEqual;
+        if (!logical_op && left->kind != NodeKind::TaggedTemplate) {
+            // Sloppy web-compat: evaluate the call, then throw before the
+            // right-hand side. The right-hand side is still parsed -- its
+            // tokens must be consumed -- and discarded unevaluated.
+            (void)parse_assignment();
+            return wrap_call_assignment_target(std::move(left));
+        }
     }
     if (!is_assignable(left.get())) fail("Invalid left-hand side in assignment");
     if (left->kind == NodeKind::Identifier && is_strict()) {
@@ -2583,6 +2679,14 @@ std::unique_ptr<Expr> JsParser::parse_unary() {
         case JsTokenType::MinusMinus: {
             JsTokenType op = advance().type;
             auto target = parse_unary();
+            // A tagged template is never a target, in any mode (Phase
+            // 1782); a plain call keeps the runtime form in sloppy code.
+            if (target->kind == NodeKind::TaggedTemplate) {
+                fail("Invalid left-hand side expression in prefix operation");
+            }
+            if (!is_assignable(target.get()) && is_call_expression(target.get()) && !is_strict()) {
+                return wrap_call_assignment_target(std::move(target));
+            }
             if (!is_assignable(target.get())) fail("Invalid left-hand side expression in prefix operation");
             if (target->kind == NodeKind::Identifier && is_strict()) {
                 const std::string& name = static_cast<const IdentifierExpr*>(target.get())->name;
@@ -2623,6 +2727,12 @@ std::unique_ptr<Expr> JsParser::parse_postfix() {
     // the operator ends the expression instead (restricted production).
     if ((check(JsTokenType::PlusPlus) || check(JsTokenType::MinusMinus)) && !peek().newline_before) {
         JsTokenType op = advance().type;
+        if (expr->kind == NodeKind::TaggedTemplate) {
+            fail("Invalid left-hand side expression in postfix operation");
+        }
+        if (!is_assignable(expr.get()) && is_call_expression(expr.get()) && !is_strict()) {
+            return wrap_call_assignment_target(std::move(expr));
+        }
         if (!is_assignable(expr.get())) fail("Invalid left-hand side expression in postfix operation");
         if (expr->kind == NodeKind::Identifier && is_strict()) {
             const std::string& name = static_cast<const IdentifierExpr*>(expr.get())->name;

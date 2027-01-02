@@ -15,6 +15,7 @@
 #include "litebird/dom/Selector.hpp"
 #include "litebird/html/HtmlParser.hpp"
 #include "litebird/net/DataUrl.hpp"
+#include "litebird/net/Fetch.hpp"
 #include "litebird/net/ResourceLoader.hpp"
 #include "litebird/net/UrlParser.hpp"
 #include "litebird/xml/XmlDom.hpp"
@@ -337,7 +338,7 @@ JsValue css_namespace(Realm& realm) {
         if (CssParser::supports_condition(text)) return boolean(true);
         return boolean(CssParser::supports_declaration_text(text));
     }), kMemberFlags);
-    css.define_property("@@toStringTag", str("CSS"), PropertyMap::Configurable);
+    css.define_property("@@\x01toStringTag", str("CSS"), PropertyMap::Configurable);
     return css;
 }
 
@@ -1048,6 +1049,27 @@ void setup_message_port(Iface& I) {
 // Navigator, screen, storage
 // ---------------------------------------------------------------------------
 
+// Whether a `sendBeacon()` body is the empty one that HTML says is not worth a
+// request ("if blob is non-null and blob's size is 0, then return false"). The
+// types are the ones the body-init algorithm of Fetch accepts, and each is measured
+// the way that algorithm would: a string by its UTF-8 bytes, a `Blob` by its own
+// `size`, a buffer by its byte length, `URLSearchParams` by the query it serialises
+// to. Anything else — a `FormData`, a stream, an object fetch will convert — is not
+// counted here, and a body this cannot measure is treated as one worth sending.
+bool body_is_empty(const JsValue& value) {
+    if (value.type == JsType::String) return to_str(value).empty();
+    const JsValue size = value.get_property("size");
+    if (size.type == JsType::Number) return size.to_number() == 0.0;
+    const JsValue bytes = value.get_property("byteLength");
+    if (bytes.type == JsType::Number) return bytes.to_number() == 0.0;
+    const JsValue text = value.get_property("toString");
+    if (text.is_function()) {
+        const JsValue serialised = js_call(text, value, {});
+        return serialised.type == JsType::String && to_str(serialised).empty();
+    }
+    return false;
+}
+
 void setup_navigator(Iface& I) {
     static const std::pair<const char*, const char*> kStrings[] = {
         {"userAgent", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Litebird/1.0"},
@@ -1104,7 +1126,66 @@ void setup_navigator(Iface& I) {
     I.getter("plugins", [](Realm&) { return JsValue::make_array(); });
     I.getter("mimeTypes", [](Realm&) { return JsValue::make_array(); });
     I.method("javaEnabled", 0, [](Realm&, Args) { return boolean(false); });
-    I.method("sendBeacon", 1, [](Realm&, Args) { return boolean(false); });
+    // HTML §7.3.5, `navigator.sendBeacon()`. Until now this method answered
+    // `false` to everything and read nothing of its arguments: the URL string was
+    // never encoding-parsed, so a beacon to `not a url` looked the same as a beacon
+    // the browser refused to send (196 rows of `url/failure.html`, listed as
+    // `send-beacon-no-url-check`, 225 subtests). What the standard asks for, in
+    // order: parse the URL against the document's API base URL and **throw a
+    // TypeError** when it does not parse — that is a caller's mistake, not the user
+    // agent's refusal, and it comes before any decision about sending; then take
+    // `data` as the body (a `USVString` becomes a `text/plain;charset=UTF-8` blob,
+    // and a blob of no bytes means there is nothing to send); then run the fetch
+    // with method POST, the mode no-cors, keepalive, the document as client, under
+    // the document's own `connect-src`, and answer `true` because the request was
+    // queued. The promise it returns is nobody's to observe: HTML's beacon fetch has
+    // no result a page can see, so it is taken here and dropped, marked handled, so
+    // a failed send is not also an unhandled rejection in the console.
+    I.method("sendBeacon", 1, [](Realm& r, Args args) {
+        require_brand("Navigator");
+        const std::string reference = args.empty() ? std::string() : to_str(args[0]);
+        // The document's *base URL*, not its address: HTML encoding-parses an API
+        // argument against the incumbent settings object's API base URL, and `new URL()`
+        // agrees with it. The navigation parser this file uses elsewhere does not — it
+        // accepts a relative path where a URL argument must fail (finding 1625).
+        Url api_base;
+        const std::string api_base_href = r.document && document_base_url(r, *r.document, api_base)
+                                             ? api_base.href()
+                                             : (r.document ? r.document->url() : std::string());
+        Url url;
+        const bool parsed = Url::parse(reference, api_base_href, url);
+        if (!parsed) {
+            js_throw_type_error("Failed to execute 'sendBeacon' on 'Navigator': The URL provided, '" +
+                                reference + "', could not be parsed.");
+        }
+        const JsValue data = js_arg(args, 1);
+        if (!data.is_nullish() && body_is_empty(data)) return boolean(false);
+        if (!r.document) return boolean(false);
+
+        ResourceRequestContext context;
+        context.document_url = r.document->url();
+        context.base_url = context.document_url;
+        Url base;
+        if (document_base_url(r, *r.document, base)) context.base_url = base.href();
+        context.document_referrer_policy = r.document->effective_referrer_policy();
+        context.referrer_policy = context.document_referrer_policy;
+        if (!r.document->csp().empty()) {
+            context.csp = std::make_shared<ContentSecurityPolicy>(r.document->csp());
+        }
+        context.csp_directive = "connect-src";
+
+        JsValue init = JsValue::make_object();
+        init.set_property("method", str("POST"));
+        init.set_property("mode", str("no-cors"));
+        init.set_property("keepalive", boolean(true));
+        if (!data.is_nullish()) init.set_property("body", data);
+        JsValue queued = FetchAPI::fetch({str(url.href(true)), init}, context);
+        if (const auto state = Promise::state_of(queued)) {
+            state->handled = true;
+            Promise::subscribe(state, [](bool, const JsValue&) {});
+        }
+        return boolean(true);
+    });
 }
 
 // hr-time §2, the `Performance` interface: the window's clock, as an object a
@@ -1650,6 +1731,13 @@ JsValue response_object(Realm& r, const JsValue& self, RequestState& state) {
 void deliver(Realm& r, const JsValue& self, unsigned generation) {
     RequestState* state = state_of<RequestState>(self);
     if (!r.alive || !state || state->generation != generation || !state->send_flag) return;
+    // A request that was in flight when its frame left the tree answers
+    // nothing: Chromium 158 fires no `load`, no `error` and no
+    // `readystatechange` for it, and its `readyState` stays where it was --
+    // measured at OPENED -- because the document that would have advanced it
+    // is gone. Nothing is delivered here either, and the state is left as the
+    // browser leaves it (Phase 1781).
+    if (r.document && document_is_detached_frame(*r.document)) return;
     const auto current = [&]() { return state->generation == generation; };
     RequestResponse response;
     perform(r, *state, response);
@@ -1820,6 +1908,20 @@ void setup_request(Iface& I) {
         const JsValue self = JsValue::current_this();
         RequestState& state = this_request();
         if (state.ready_state != 1 || state.send_flag) throw_dom(r, "InvalidStateError", "The object's state must be OPENED.");
+        // A document the window's tree has let go of sends nothing. Chromium
+        // 158 answers `send()` with a NetworkError that names the URL and says
+        // the document is already detached -- which is true of this engine
+        // too, its realm being retained and its document detached -- and the
+        // words here are the browser's, reason and all (Phase 1781).
+        if (r.document && document_is_detached_frame(*r.document)) {
+            // Chromium 158 leaves the object DONE after this throw; measured,
+            // and the state is set before the throw so the caller sees it.
+            state.ready_state = 4;
+            state.send_flag = false;
+            throw_dom(r, "NetworkError",
+                      "Failed to execute 'send' on 'XMLHttpRequest': Failed to load '" +
+                          state.url.href() + "': Document is already detached.");
+        }
         const std::string upper_method = ascii_upper(state.method);
         if (!args.empty() && !args[0].is_nullish() && upper_method != "GET" && upper_method != "HEAD") {
             std::string form_bytes;
@@ -2129,15 +2231,49 @@ void setup_window(Iface& I) {
         bool empty_declaration = false;
         if (args.size() > 1 && !args[1].is_nullish() && args[1].type == JsType::String) {
             const std::string text = ascii_lower(to_str(args[1]));
+            // The named pseudo-elements the references answer (Phase 1763,
+            // measured beside Chromium 158 and jsdom 31.0.0): the four CSS
+            // Pseudo-Elements 4 spellings, ::backdrop, ::marker and the
+            // highlight/target/column family. The legacy single-colon forms
+            // are four (Selectors 4 §3.6.1): `:marker` and `:placeholder`
+            // are empty declarations in both references, as any name that is
+            // not a pseudo-element's (`::foo`, `:: cue`, `"::before "` with
+            // the space after) is. `::view-transition` and `::cue` the two
+            // references disagree about the display of; the answer held is
+            // Chromium's. `::scroll-marker` Chromium answers with an empty
+            // declaration and jsdom with the element's own style; the empty
+            // one is held.
             if (text == "::backdrop") pseudo_element = "backdrop";
             else if (text == "::before" || text == ":before") pseudo_element = "before";
             else if (text == "::after" || text == ":after") pseudo_element = "after";
+            else if (text == "::first-line" || text == ":first-line") pseudo_element = "first-line";
+            else if (text == "::first-letter" || text == ":first-letter") pseudo_element = "first-letter";
+            else if (text == "::selection") pseudo_element = "selection";
+            else if (text == "::marker") pseudo_element = "marker";
+            else if (text == "::placeholder") pseudo_element = "placeholder";
+            else if (text == "::target-text") pseudo_element = "target-text";
+            else if (text == "::column") pseudo_element = "column";
+            else if (text == "::details-content") pseudo_element = "details-content";
+            else if (text == "::file-selector-button") pseudo_element = "file-selector-button";
+            else if (text == "::grammar-error") pseudo_element = "grammar-error";
+            else if (text == "::spelling-error") pseudo_element = "spelling-error";
+            else if (text == "::cue") pseudo_element = "cue";
+            else if (text == "::view-transition") pseudo_element = "view-transition";
+            else if (text == "::scroll-marker") empty_declaration = true;
+            else if (text.rfind("::highlight(", 0) == 0 && text.back() == ')') pseudo_element = text.substr(2);
             // CSSOM explicitly excludes ::part() and ::slotted(). Even a
             // malformed argument beginning with either function cannot
             // name a computable pseudo-element. Do not turn it into the
             // originating element's style. Other pseudo syntax is separate.
             else if (text.rfind("::part(", 0) == 0 || text.rfind("::slotted(", 0) == 0)
                 empty_declaration = true;
+            // A name that is not a pseudo-element's is an empty declaration
+            // when it is spelled as one (`::foo`, `:: cue`, `"::before "`
+            // with the space after); a word with no colon in front of it is
+            // no pseudo-element spelling at all, and the element's own style
+            // is what the references answer for it (`'backdrop'` without the
+            // colons, Phase 776).
+            else if (!text.empty() && text[0] == ':') empty_declaration = true;
         }
         return computed_style(r, static_cast<Element&>(*node), pseudo_element, empty_declaration);
     });
@@ -2212,7 +2348,30 @@ void setup_window(Iface& I) {
     }
     I.method("confirm", 0, [](Realm&, Args) { return boolean(false); });
     I.method("prompt", 0, [](Realm&, Args) { return null(); });
-    I.method("open", 0, [](Realm&, Args) { return null(); });
+    // HTML §7.3, `window.open()`. The engine has no chrome to open a window in, so
+    // every URL that *does* parse is answered the way the standard lets a user agent
+    // answer a request it will not satisfy: `null`, a popup refused beside `alert`,
+    // `confirm` and `prompt`, which this window also refuses for the same reason.
+    // That is not licence to skip the parse, which comes first and is a different
+    // thing: an unparsable URL is the caller's mistake and must arrive as a
+    // `SyntaxError` DOMException, not as a refusal — 196 lines and 225 subtests of
+    // `url/failure.html`, listed as `no-window-open`, failed because this answered
+    // `null` to everything and the test's `.close()` of it was a `TypeError`
+    // (finding 1625). The window this returns is the row that stays open.
+    I.method("open", 0, [](Realm& r, Args args) {
+        require_window(r);
+        const JsValue given = js_arg(args, 0);
+        const std::string used = given.is_undefined() ? std::string("about:blank") : to_str(given);
+        Url api_base;
+        const std::string api_base_href = r.document && document_base_url(r, *r.document, api_base)
+                                             ? api_base.href()
+                                             : (r.document ? r.document->url() : std::string());
+        Url url;
+        if (!Url::parse(used, api_base_href, url)) {
+            throw_dom(r, "SyntaxError", "Window.open: the URL '" + used + "' could not be parsed.");
+        }
+        return null();
+    });
     I.method("postMessage", 1, [](Realm& r, Args args) {
         Realm& target_wr = resolve_window_realm(r);
         Realm& sender_wr = caller_realm_or(r);
@@ -4414,6 +4573,20 @@ void queue_message_port_delivery(const std::shared_ptr<MessagePortState>& state)
         }
         dom::Realm* realm = dom::find_realm(state->realm_id);
         if (!realm || !realm->alive || !target.is_object()) return;
+        // A document the window's tree has let go of runs none of its tasks:
+        // Chromium 158 discards the frame's copy of the port with the frame,
+        // so no message it was sent ever arrives, and a realm this engine keeps
+        // standing (Phase 1182) has to be told not to deliver (Phase 1739).
+        // The whole queue goes with it: the document cannot become active
+        // again, so a message left behind could only be delivered wrongly.
+        if (realm->document && dom::document_is_detached_frame(*realm->document)) {
+            {
+                std::lock_guard<std::mutex> lock(state->pending_mutex);
+                state->pending.clear();
+                state->delivery_queued = false;
+            }
+            return;
+        }
         JsIntrinsics* previous = &JsIntrinsics::get();
         if (realm->intrinsics) JsIntrinsics::set_current(realm->intrinsics);
         struct Restore {

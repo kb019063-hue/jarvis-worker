@@ -135,7 +135,19 @@ void queue_delivery(Realm& realm, const JsValue& observer) {
     part.microtask_queued = true;
     Realm* r = &realm;
     EventLoop::default_loop().post_microtask([r]() {
-        if (r->alive) deliver_records(*r);
+        if (!r->alive) return;
+        // A document the window's tree has let go of runs none of its tasks.
+        // Chromium 158, whose copy of this frame is discarded when the frame
+        // leaves the tree, never calls an observer's callback for it: the
+        // records go with the realm (Phase 1739). A realm this engine keeps
+        // standing (Phase 1182) has to be told, and this is the delivery.
+        if (r->document && document_is_detached_frame(*r->document)) {
+            ObserverPart& part = r->part<ObserverPart>();
+            part.microtask_queued = false;
+            part.pending.clear();
+            return;
+        }
+        deliver_records(*r);
     });
 }
 
@@ -331,6 +343,12 @@ struct InternalsRoots {
 };
 
 void setup_element_internals(Iface& I) {
+    I.getter("shadowRoot", [](Realm& r) {
+        const auto& state = this_state<InternalsState>("ElementInternals");
+        Node* target = node_ptr(state.target);
+        auto shadow = target && target->is_element() ? static_cast<Element*>(target)->shadow_root() : nullptr;
+        return shadow && shadow->available_to_element_internals() ? wrap(r, shadow) : null();
+    });
     static constexpr const char* properties[] = {
         "role",
         "ariaAtomic",
@@ -882,6 +900,21 @@ std::shared_ptr<Element> create_custom_element(Realm& realm, Document& document,
     return made;
 }
 
+bool custom_element_has_internals_state(Realm& realm, const Element& element) {
+    if (element.custom_state() == CustomElementState::Custom) return true;
+    if (element.custom_state() != CustomElementState::FailedUpgrade) return false;
+    Realm* home = realm_if_any(element);
+    if (!home || !home->alive) home = &realm;
+    if (auto* part = home->find_part<CustomPart>()) {
+        for (const auto& definition : part->definitions) {
+            for (const auto& entry : definition->construction) {
+                if (entry.element.get() == &element && entry.taken) return true;
+            }
+        }
+    }
+    return false;
+}
+
 JsValue attach_element_internals(Realm& realm, Element& element) {
     Realm* home = realm_if_any(element);
     if (!home || !home->alive) home = &realm;
@@ -900,14 +933,8 @@ JsValue attach_element_internals(Realm& realm, Element& element) {
     InternalsRoots roots{&owner};
     static const std::string key = "%element-internals";
     if (slot(owner, key)) throw_dom(realm, "NotSupportedError", "Internals are already attached.");
-    bool constructing = false;
-    for (const auto& entry : definition->construction) {
-        if (entry.element.get() == &element && entry.taken) { constructing = true; break; }
-    }
-    // Upgrades are marked FailedUpgrade until successful completion. The
-    // taken construction-stack entry is precisely the precustomized window;
-    // a permanently failed upgrade, or an unupgraded element, is not admitted.
-    if (element.custom_state() != CustomElementState::Custom && !constructing) {
+    // Share the exact precustomized-window test with shadow availability.
+    if (!custom_element_has_internals_state(*home, element)) {
         throw_dom(realm, "NotSupportedError", "This element has not been constructed successfully.");
     }
     auto state = std::make_shared<InternalsState>();

@@ -1,3 +1,4 @@
+#include "litebird/common/Base64.hpp"
 #include "litebird/common/Color.hpp"
 #include "litebird/common/Geometry.hpp"
 #include "litebird/dom/Document.hpp"
@@ -68,6 +69,8 @@ static inline std::shared_ptr<litebird::LayoutBox> unwrap_root_for_test(const st
 #include "litebird/js/Json.hpp"
 #include "litebird/js/Promise.hpp"
 #include "litebird/js/Storage.hpp"
+#include "litebird/js/IndexedDb.hpp"
+#include "litebird/kernel/Kernel.hpp"
 #include "litebird/render/Canvas2D.hpp"
 #include "litebird/render/RasterBudget.hpp"
 #include "litebird/render/SvgRenderer.hpp"
@@ -81,6 +84,8 @@ static inline std::shared_ptr<litebird::LayoutBox> unwrap_root_for_test(const st
 #include "litebird/dom/ShadowRoot.hpp"
 #include "litebird/dom/CustomElementRegistry.hpp"
 #include "litebird/js/DomBindings.hpp"
+#include "litebird/js/ServiceWorker.hpp"
+#include "litebird/js/CacheStorage.hpp"
 #include "litebird/dom/IntersectionObserver.hpp"
 #include "litebird/dom/ResizeObserver.hpp"
 #include "litebird/dom/History.hpp"
@@ -14535,10 +14540,14 @@ TEST(runaway_js_recursion_reports_range_error) {
         assert(js.global_env()->get("r").is_undefined());
     }
 
-    // Infinitely recursive function: must not hang or crash.
+    // Infinitely recursive function: must not hang or crash. The recursion is
+    // not in tail position on purpose: a proper tail call runs to completion
+    // by design (Phase 1708) — an infinite one is an infinite loop, as in
+    // every engine that implements the specification. The bounds this pin
+    // guards belong to the ordinary evaluation.
     {
         JsInterpreter js;
-        js.eval_ast("{ function forever(){ return forever(); } var r = forever(); }");
+        js.eval_ast("{ function forever(){ var t = forever(); return t; } var r = forever(); }");
         assert(js.global_env()->get("r").is_undefined());
     }
 
@@ -27178,8 +27187,12 @@ class G3 { #m() {} write() { this.#m = 1; } }
 TEST(shared_computed_style_deduplicates_boxes_and_fragments) {
     using namespace litebird;
 
-    static_assert(sizeof(LayoutBox) < 400);
-    static_assert(sizeof(InlineFragment) < 128);
+    // Phase 1787 adds one 24-byte vector (`escaping_bands`): 392 -> 416.
+    static_assert(sizeof(LayoutBox) < 417);
+    // The budget grew 128 -> 132 for Phase 1650's danda context plan, the one
+    // field the shaping/layout boundary needed to pass paragraph context into
+    // word shaping (4 bytes, rounded up by the struct's alignment).
+    static_assert(sizeof(InlineFragment) < 132);
 
     std::string body_html = "<body><p>";
     for (int i = 0; i < 200; ++i) {

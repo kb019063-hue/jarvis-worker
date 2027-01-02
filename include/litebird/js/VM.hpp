@@ -14,12 +14,16 @@
 
 namespace litebird {
 
+class JsInterpreter;
 class VmMappedArguments;
+
+bool js_with_has_binding(const JsValue& obj, const std::string& name);
 
 struct CallFrame {
     const BytecodeFunction* function{nullptr};
     const uint8_t* ip{nullptr};
     size_t slots_offset{0};
+    bool pushed_script_scope{false};
     uint64_t tdz_bits[4]{};
     uint64_t const_bits[4]{};
 
@@ -68,6 +72,7 @@ public:
     const std::unordered_map<std::string, JsValue>& globals() const { return m_globals; }
     std::unordered_map<std::string, JsValue>& globals() { return m_globals; }
     void set_document(std::shared_ptr<Document> doc);
+    void set_interpreter(JsInterpreter* interpreter) { m_interpreter = interpreter; }
 
     void push(JsValue value);
     JsValue pop();
@@ -101,6 +106,8 @@ private:
     JsValue read_upvalue(const JsValue& callee, uint8_t idx, bool checked, const std::string* name);
     void write_upvalue(const JsValue& callee, uint8_t idx, const JsValue& value,
                        bool checked, const std::string* name);
+    void init_upvalue_or_local(size_t frame_idx, uint8_t is_local, uint8_t idx, const JsValue& value);
+    void initialize_vm_fields(const JsValue& ctor, const JsValue& instance);
 
     struct ObjectPatternState {
         JsValue source;
@@ -109,6 +116,10 @@ private:
     };
 
     struct ForInState {
+        // The enumerated object, kept so each step can ask HasProperty
+        // afresh (§7.4.9): a key deleted before its turn is skipped
+        // (Phase 1757). Rooted with the object-pattern sources.
+        JsValue subject;
         std::vector<std::string> keys;
         size_t index{0};
     };
@@ -142,7 +153,9 @@ private:
     std::unordered_map<std::string, bool> m_prior_lexical_globals;
     std::unordered_set<std::string> m_nonconfigurable_globals;
     JsValue m_global_object;
+    uint64_t m_next_private_id{0};
     std::shared_ptr<Document> m_document;
+    JsInterpreter* m_interpreter{nullptr};
 };
 
 } // namespace litebird

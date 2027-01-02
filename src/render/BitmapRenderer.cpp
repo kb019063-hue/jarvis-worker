@@ -128,6 +128,29 @@ bool BitmapRenderer::clip_coverage(int x, int y, float& coverage) const {
         if (px < r.x || py < r.y || px >= r.x + r.width || py >= r.y + r.height) {
             return false;
         }
+        if (clip.ellipse) {
+            // `clip-path: circle()`/`ellipse()` (Phase 1684): the ellipse
+            // inscribed in the bounding box. The signed distance is the
+            // implicit function's value over its gradient's length, exact
+            // for a circle and first-order at the curve for an ellipse,
+            // which is all a one-pixel coverage band asks of it. The centre
+            // itself has no gradient and is inside by construction.
+            const float rx = r.width / 2.0f;
+            const float ry = r.height / 2.0f;
+            if (rx <= 0.0f || ry <= 0.0f) return false;
+            const float dx = px - (r.x + rx);
+            const float dy = py - (r.y + ry);
+            const float gx = dx / (rx * rx);
+            const float gy = dy / (ry * ry);
+            const float grad = 2.0f * std::sqrt(gx * gx + gy * gy);
+            if (grad > 0.0f) {
+                const float dist = (dx * gx + dy * gy - 1.0f) / grad;
+                if (dist >= 0.5f) return false;
+                coverage *= std::clamp(0.5f - dist, 0.0f, 1.0f);
+                if (coverage <= 0.0f) return false;
+            }
+            continue;
+        }
         if (clip.radius > 0.5f) {
             // An `overflow: hidden` box with a `border-radius` clips to the
             // rounded box, not to its bounding rectangle (CSS 2.1 §11.1.1 makes
@@ -603,6 +626,7 @@ void BitmapRenderer::execute_command(const PaintCommand& cmd) {
                             run.font_ligatures,
                             run.baseline_offset,
                             run.script_context,
+                            run.script_context_danda,
                             // The mask is the same line the fill paints, so it
                             // takes the same slant, the same separations, the
                             // same caps and the same language.
@@ -610,7 +634,10 @@ void BitmapRenderer::execute_command(const PaintCommand& cmd) {
                             run.letter_spacing,
                             run.word_spacing,
                             run.font_caps,
-                            run.language
+                            run.language,
+                            // The mask is the same run the fill paints, so it
+                            // takes the same turn down the page.
+                            run.runs_down
                         );
                     }
                     std::vector<Color> group = std::move(m_pixels);
@@ -679,6 +706,13 @@ void BitmapRenderer::execute_command(const PaintCommand& cmd) {
         } else if constexpr (std::is_same_v<T, PushClipCommand>) {
             ClipRegion region;
             region.rect = current_transform().map_rect(arg.rect);
+            // An elliptical clip survives a translate, a scale and a flip,
+            // which map its bounding box to the ellipse's bounding box. A
+            // rotated or skewed ellipse is not axis-aligned and no
+            // ClipRegion here can say it, so it falls back to the mapped
+            // rectangle: the box keeps the clip's extent, not its curve.
+            region.ellipse = arg.ellipse && current_transform().b == 0.0f &&
+                             current_transform().c == 0.0f;
             // The clip is pushed in device space with the rest of the geometry,
             // so the radius has to be mapped too: a scale of 2 makes a 16px
             // corner a 32px one on the bitmap it actually clips.
@@ -1380,11 +1414,13 @@ void BitmapRenderer::execute_command(const PaintCommand& cmd) {
                 arg.font_ligatures,
                 arg.baseline_offset,
                 arg.script_context,
+                arg.script_context_danda,
                 arg.font_oblique_skew,
                 arg.letter_spacing,
                 arg.word_spacing,
                 arg.font_caps,
-                arg.language
+                arg.language,
+                arg.runs_down
             );
         } else if constexpr (std::is_same_v<T, DrawImageCommand>) {
             if (arg.image && arg.image->is_valid()) {

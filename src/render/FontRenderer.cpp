@@ -2,6 +2,7 @@
 #include "litebird/render/WoffDecoder.hpp"
 #include "litebird/render/Woff2Decoder.hpp"
 #include "litebird/js/StringUnicodeTables.hpp"
+#include "litebird/render/CffSeacTables.hpp"
 
 #include <algorithm>
 #include <map>
@@ -1443,7 +1444,8 @@ uint32_t classify_codepoint_script(uint32_t cp) {
 }
 
 std::vector<uint32_t> itemize_codepoint_scripts(const std::vector<uint32_t>& cps,
-                                                uint32_t script_context = 0u) {
+                                                uint32_t script_context = 0u,
+                                                uint32_t script_context_danda = 0u) {
     const std::size_t n = cps.size();
     std::vector<uint32_t> out(n, kTagLatn);
     if (n == 0) return out;
@@ -1500,12 +1502,32 @@ std::vector<uint32_t> itemize_codepoint_scripts(const std::vector<uint32_t>& cps
             // supported plan at either Dev2 boundary, including mixed runs;
             // otherwise they follow Common. This is not general scx resolution.
             const bool danda = cps[k] == 0x0964u || cps[k] == 0x0965u;
-            // Layout also shapes isolated words: without either boundary,
-            // preserve the legacy danda plan rather than lose an outer Indic
-            // context. Passing paragraph context into word shaping is separate.
+            // Layout shapes words one at a time, so a word can hold a danda with
+            // no strong script on either side inside the word. The browser
+            // shapes the paragraph as one run, where the danda takes the plan
+            // the paragraph's neighbours give it: Devanagari at a Devanagari
+            // edge, the shared neighbour script otherwise, and the default plan
+            // when the paragraph has no strong script at all. The layout
+            // resolves that plan from the paragraph's strong endpoints and
+            // passes it in (`danda_context_plan`); a caller that passes nothing
+            // keeps the legacy no-context plan.
             const bool no_boundary = prev_strong == 0u && next_strong == 0u;
-            out[k] = danda && (prev_strong == kTagDev2 || next_strong == kTagDev2 || no_boundary)
-                ? kTagDev2 : resolved;
+            if (danda) {
+                if (prev_strong == kTagDev2 || next_strong == kTagDev2) {
+                    out[k] = kTagDev2;
+                } else if (no_boundary) {
+                    // No strong script on either side inside the run: the plan
+                    // the caller's context gives it. The layout resolves the
+                    // paragraph's plan and passes it in; a caller that passes
+                    // nothing shapes under the default plan, as the browser's
+                    // own shaping of a context-free run does.
+                    out[k] = script_context_danda != 0u ? script_context_danda : kTagLatn;
+                } else {
+                    out[k] = resolved;
+                }
+            } else {
+                out[k] = resolved;
+            }
         }
         i = j;
     }
@@ -5920,6 +5942,12 @@ inline int cff_subr_bias(uint32_t count) {
 
 } // namespace
 
+uint32_t FontRenderer::danda_context_plan(uint32_t prev_strong, uint32_t next_strong) {
+    if (prev_strong == kTagDev2 || next_strong == kTagDev2) return kTagDev2;
+    if (prev_strong != 0u && prev_strong == next_strong) return prev_strong;
+    return kTagLatn;
+}
+
 bool TrueTypeFont::read_cff_index(uint32_t pos, uint32_t limit, CffIndex& out) const {
     out.count = 0;
     out.offsets.clear();
@@ -5986,6 +6014,100 @@ bool TrueTypeFont::read_cff_index2(uint32_t pos, uint32_t limit, CffIndex& out) 
         out.offsets.push_back(static_cast<uint32_t>(data - 1 + raw));
     }
     return true;
+}
+
+void TrueTypeFont::parse_cff_charset(uint32_t table_offset, uint32_t table_length,
+                                     uint32_t charset_offset) {
+    m_cff_charset_sids.clear();
+    m_cff_charset_valid = false;
+    // A CID charset contains CIDs, not SIDs, and CFF2 has no CFF 1 charset.
+    // Neither is a name-keyed seac lookup; leave their existing behavior alone.
+    if (m_cff_cid || m_cff2 || m_num_glyphs == 0 ||
+        table_offset > m_data.size() ||
+        table_length > m_data.size() - table_offset || charset_offset >= table_length) {
+        return;
+    }
+    const std::size_t end = static_cast<std::size_t>(table_offset) + table_length;
+    std::size_t at = static_cast<std::size_t>(table_offset) + charset_offset;
+    auto use_predefined = [&](const uint16_t* values, std::size_t count) {
+        if (m_num_glyphs > count) return;
+        m_cff_charset_sids.assign(values, values + m_num_glyphs);
+        m_cff_charset_valid = true;
+    };
+    // Top DICT charset values 0, 1 and 2 are predefined charsets, not file
+    // offsets. The remaining values point to format 0, 1 or 2 data.
+    if (charset_offset == 0) {
+        use_predefined(cff_seac_tables::iso_adobe_charset,
+                       sizeof(cff_seac_tables::iso_adobe_charset) /
+                           sizeof(cff_seac_tables::iso_adobe_charset[0]));
+        return;
+    }
+    if (charset_offset == 1) {
+        use_predefined(cff_seac_tables::expert_charset,
+                       sizeof(cff_seac_tables::expert_charset) /
+                           sizeof(cff_seac_tables::expert_charset[0]));
+        return;
+    }
+    if (charset_offset == 2) {
+        use_predefined(cff_seac_tables::expert_subset_charset,
+                       sizeof(cff_seac_tables::expert_subset_charset) /
+                           sizeof(cff_seac_tables::expert_subset_charset[0]));
+        return;
+    }
+    if (at >= end) return;
+    const uint8_t format = m_data[at++];
+    std::vector<uint16_t> sids(m_num_glyphs, 0); // glyph zero is .notdef/SID 0
+    if (format == 0) {
+        // One SID for every glyph after .notdef.
+        const std::size_t entries = static_cast<std::size_t>(m_num_glyphs) - 1;
+        if (entries > (end - at) / 2) return;
+        for (std::size_t g = 1; g < m_num_glyphs; ++g) {
+            sids[g] = read_u16_be(m_data, at);
+            at += 2;
+        }
+    } else if (format == 1 || format == 2) {
+        // A range starts at first SID and covers nLeft additional glyphs;
+        // subsequent SIDs increment by one. Format 1 has an 8-bit nLeft,
+        // format 2 a 16-bit one.
+        std::size_t glyph = 1;
+        while (glyph < m_num_glyphs) {
+            if (end - at < 2) return;
+            const uint32_t first = read_u16_be(m_data, at);
+            at += 2;
+            uint32_t left = 0;
+            if (format == 1) {
+                if (at >= end) return;
+                left = m_data[at++];
+            } else {
+                if (end - at < 2) return;
+                left = read_u16_be(m_data, at);
+                at += 2;
+            }
+            const std::size_t remaining = static_cast<std::size_t>(m_num_glyphs) - glyph;
+            // left + 1 glyphs must fit, and first + left must remain a SID.
+            if (left >= remaining || left > 65535u - first) return;
+            for (uint32_t j = 0; j <= left; ++j) {
+                sids[glyph + j] = static_cast<uint16_t>(first + j);
+            }
+            glyph += static_cast<std::size_t>(left) + 1;
+        }
+    } else {
+        return;
+    }
+    m_cff_charset_sids = std::move(sids);
+    m_cff_charset_valid = true;
+}
+
+bool TrueTypeFont::cff_standard_glyph(uint8_t code, uint16_t& glyph_id) const {
+    if (m_cff_cid || m_cff2 || !m_cff_charset_valid) return false;
+    const uint16_t sid = cff_seac_tables::standard_encoding_sids[code];
+    for (std::size_t g = 0; g < m_cff_charset_sids.size(); ++g) {
+        if (m_cff_charset_sids[g] == sid && g < m_cff_charstrings.count) {
+            glyph_id = static_cast<uint16_t>(g);
+            return true;
+        }
+    }
+    return false;
 }
 
 bool TrueTypeFont::cff2_parse_variation_store(uint32_t pos, uint32_t limit) {
@@ -6063,6 +6185,8 @@ bool TrueTypeFont::cff2_parse_variation_store(uint32_t pos, uint32_t limit) {
 bool TrueTypeFont::parse_cff2(uint32_t offset, uint32_t length) {
     m_cff_loaded = false;
     m_cff2 = true;
+    m_cff_charset_sids.clear();
+    m_cff_charset_valid = false;
     m_cff_charstrings = CffIndex{};
     m_cff_gsubrs = CffIndex{};
     m_cff_lsubrs = CffIndex{};
@@ -6364,6 +6488,12 @@ bool TrueTypeFont::parse_cff2(uint32_t offset, uint32_t length) {
 
 bool TrueTypeFont::parse_cff(uint32_t offset, uint32_t length) {
     m_cff_loaded = false;
+    m_cff2 = false;
+    m_cff_cid = false;
+    m_cff_fds.clear();
+    m_cff_fdselect.clear();
+    m_cff_charset_sids.clear();
+    m_cff_charset_valid = false;
     m_cff_charstrings = CffIndex{};
     m_cff_gsubrs = CffIndex{};
     m_cff_lsubrs = CffIndex{};
@@ -6402,7 +6532,7 @@ bool TrueTypeFont::parse_cff(uint32_t offset, uint32_t length) {
     bool have_private = false;
     bool cid_keyed = false;
     uint32_t charstrings_off = 0, private_off = 0, private_size = 0;
-    uint32_t fdarray_off = 0, fdselect_off = 0;
+    uint32_t charset_off = 0, fdarray_off = 0, fdselect_off = 0;
     double matrix[6] = {0.001, 0.0, 0.0, 0.001, 0.0, 0.0}; // the default FontMatrix
     std::size_t pc = top_index.offsets[0];
     const std::size_t top_end = top_index.offsets[1];
@@ -6421,7 +6551,11 @@ bool TrueTypeFont::parse_cff(uint32_t offset, uint32_t length) {
             op = 1200 + m_data[pc++];
         }
         switch (op) {
-            case 15: // charset (offset; unused: no seac in this slice)
+            case 15: // charset: needed to resolve seac's StandardEncoding names
+                if (sp < 1) return false;
+                charset_off = static_cast<uint32_t>(stack[sp - 1]);
+                sp = 0;
+                break;
             case 16: // Encoding
             case 5:  // FontBBox
             case 0: case 1: case 2: case 3: case 4: // version..Weight strings
@@ -6671,6 +6805,10 @@ bool TrueTypeFont::parse_cff(uint32_t offset, uint32_t length) {
         m_cff_cid = true;
     }
 
+    // Only a name-keyed CFF 1 charset maps SIDs to glyph names. For CID/CFF2
+    // this leaves the lookup empty, as it was before seac support.
+    parse_cff_charset(offset, length, charset_off);
+
     // The FontMatrix maps charstring units to text space; scaled by the
     // head's units-per-em it maps them to the font units the glyf pipeline
     // already works in. 0.001 with a 1000-upem head is the identity.
@@ -6720,6 +6858,14 @@ struct TrueTypeFont::CffState {
     int vsindex{0};
     bool vsindex_seen{false};
     bool blend_seen{false};
+    // The glyph being executed and the one-level seac component transform.
+    // A component is a fresh charstring execution, but retains the caller's
+    // FontMatrix and outer glyph transform. seac_allowed is false in a
+    // component, so a component cannot start another seac.
+    uint16_t glyph_id{0};
+    bool glyph_id_valid{false};
+    bool seac_allowed{true};
+    float seac_dx{0.0f}, seac_dy{0.0f};
     // the transform of this glyph
     float a{1.0f}, b{0.0f}, c{0.0f}, d{1.0f};
     float tx{0.0f}, ty{0.0f};
@@ -6765,9 +6911,39 @@ struct TrueTypeFont::CffState {
             }
         }
     }
+    /// Start one seac component from a copy of the composite's configured
+    /// state. The copy retains self, subrs, matrix and the outer transform;
+    /// all charstring-local state starts over. One level is deliberate: a
+    /// component containing endchar/seac is refused rather than expanded into
+    /// an unbounded tree.
+    void reset_for_seac_component(uint16_t glyph, float dx, float dy) {
+        sp = 0;
+        got_width = false;
+        stem_count = 0;
+        hintmask_bytes = 0;
+        x = y = 0.0f;
+        path_open = false;
+        contours.clear();
+        current.clear();
+        ops = 0;
+        done = false;
+        failed = false;
+        returned = false;
+        rng = 0x9E3779B9u;
+        glyph_id = glyph;
+        glyph_id_valid = true;
+        seac_allowed = false;
+        seac_dx = dx;
+        seac_dy = dy;
+        std::fill(std::begin(trans), std::end(trans), 0.0f);
+    }
     TrueTypeFont::Vec2 map(float cx, float cy) const {
-        // charstring units -> font units (FontMatrix, pre-scaled by upem)
+        // charstring units -> font units (FontMatrix, pre-scaled by upem).
+        // seac's adx/ady are charstring coordinates too: translate before
+        // the matrix, just as fontTools' component transform does.
         const float* m = matrix ? matrix : self->m_cff_matrix;
+        cx += seac_dx;
+        cy += seac_dy;
         const float fx = m[0] * cx + m[2] * cy + m[4];
         const float fy = m[1] * cx + m[3] * cy + m[5];
         // font units -> pixels, the same mapping the glyf path applies
@@ -7100,12 +7276,72 @@ bool TrueTypeFont::cff_exec(uint32_t start, uint32_t end, CffState& st, int dept
                 return true;
             case 14: { // endchar (CFF2 refuses it: no glyph terminator)
                 if (st.cff2) return false;
-                st.take_width(0);
-                if (st.sp > 0) {
-                    // seac accent composition (deprecated in Type 2): the
-                    // base and accent glyphs this would compose are not
-                    // resolved in this slice, so the glyph draws nothing
-                    // rather than something wrong.
+                st.take_width(0); // 0/1 operands: plain endchar; 4/5: seac
+                if (st.failed) return false;
+                if (st.sp == 4) {
+                    // TN 5177 appendix C: adx ady bchar achar. A fifth
+                    // leading operand was removed as the optional width by
+                    // take_width above. The last two are StandardEncoding
+                    // character codes, never glyph IDs.
+                    const float adx = st.stack[0], ady = st.stack[1];
+                    const float bcode = st.stack[2], acode = st.stack[3];
+                    if (!st.seac_allowed || st.self->m_cff_cid ||
+                        !std::isfinite(adx) || !std::isfinite(ady) ||
+                        !std::isfinite(bcode) || !std::isfinite(acode) ||
+                        std::trunc(bcode) != bcode || std::trunc(acode) != acode ||
+                        bcode < 0.0f || bcode > 255.0f ||
+                        acode < 0.0f || acode > 255.0f) {
+                        st.failed = true;
+                        return false;
+                    }
+                    uint16_t base_id = 0, accent_id = 0;
+                    if (!st.self->cff_standard_glyph(static_cast<uint8_t>(bcode), base_id) ||
+                        !st.self->cff_standard_glyph(static_cast<uint8_t>(acode), accent_id) ||
+                        !st.glyph_id_valid || base_id == st.glyph_id ||
+                        accent_id == st.glyph_id) {
+                        st.failed = true;
+                        return false;
+                    }
+
+                    // Resolve and execute both components before adding any
+                    // contour to the composite. Each gets a fresh bounded
+                    // charstring state and cannot itself start a seac.
+                    CffState base = st, accent = st;
+                    base.reset_for_seac_component(base_id, 0.0f, 0.0f);
+                    accent.reset_for_seac_component(accent_id, adx, ady);
+                    if (!st.self->cff_exec(st.self->m_cff_charstrings.start(base_id),
+                                           st.self->m_cff_charstrings.end(base_id), base, 0) ||
+                        !base.done || base.failed ||
+                        !st.self->cff_exec(st.self->m_cff_charstrings.start(accent_id),
+                                           st.self->m_cff_charstrings.end(accent_id), accent, 0) ||
+                        !accent.done || accent.failed) {
+                        st.failed = true;
+                        return false;
+                    }
+                    st.close_contour();
+                    // Do not let the two component states multiply the
+                    // per-glyph contour/point caps. The one-level bound is
+                    // not a licence to exceed the existing pipeline's cap.
+                    std::size_t contour_count = st.contours.size() +
+                                                base.contours.size() + accent.contours.size();
+                    std::size_t point_count = 0;
+                    for (const auto& contour : st.contours) point_count += contour.size();
+                    for (const auto& contour : base.contours) point_count += contour.size();
+                    for (const auto& contour : accent.contours) point_count += contour.size();
+                    if (contour_count > 1024 || point_count > 16384) {
+                        st.failed = true;
+                        return false;
+                    }
+                    for (auto& contour : base.contours) st.contours.push_back(std::move(contour));
+                    for (auto& contour : accent.contours) st.contours.push_back(std::move(contour));
+                    st.sp = 0;
+                    st.done = true;
+                    return true;
+                }
+                if (st.sp != 0) {
+                    // Other operand counts are not a plain endchar or seac.
+                    // Keep the old draw-nothing behavior for unsupported
+                    // seac (including CID-keyed and CFF2 faces).
                     st.failed = true;
                     return false;
                 }
@@ -7261,6 +7497,8 @@ bool TrueTypeFont::cff_charstrings_run_to_end() const {
     for (uint16_t g = 0; g < m_num_glyphs; ++g) {
         CffState probe;
         probe.self = this;
+        probe.glyph_id = g;
+        probe.glyph_id_valid = true;
         probe.cff2 = m_cff2;
         probe.region_counts = &m_cff_region_counts;
         if (m_cff_cid || m_cff2) {
@@ -7304,6 +7542,8 @@ void TrueTypeFont::append_cff_glyph_edges(
 
     CffState st;
     st.self = this;
+    st.glyph_id = glyph_id;
+    st.glyph_id_valid = true;
     st.cff2 = m_cff2;
     st.region_counts = &m_cff_region_counts;
     st.a = a; st.b = b; st.c = c; st.d = d;
@@ -8473,6 +8713,7 @@ std::vector<FontRenderer::ShapedGlyph> FontRenderer::shape_text(std::string_view
                                                                 bool pre_reversed, int width_class,
                                                                 uint8_t ligature_flags,
                                                                 uint32_t script_context,
+                                                                uint32_t script_context_danda,
                                                                 float oblique_skew,
                                                                 uint8_t caps_flags,
                                                                 std::string_view language) const {
@@ -8498,7 +8739,7 @@ std::vector<FontRenderer::ShapedGlyph> FontRenderer::shape_text(std::string_view
         std::reverse(cps.begin(), cps.end());
         std::reverse(cp_byte_offsets.begin(), cp_byte_offsets.end());
     }
-    const std::vector<uint32_t> scripts = itemize_codepoint_scripts(cps, script_context);
+    const std::vector<uint32_t> scripts = itemize_codepoint_scripts(cps, script_context, script_context_danda);
 
     struct FaceRun {
         const TrueTypeFont* face{nullptr};
@@ -8875,13 +9116,14 @@ std::vector<FontRenderer::ShapedGlyph> FontRenderer::shape_text(std::string_view
                                                                int width_class,
                                                                uint8_t ligature_flags,
                                                                uint32_t script_context,
+                                                               uint32_t script_context_danda,
                                                                float oblique_skew,
                                                                uint8_t caps_flags,
                                                                std::string_view language) const {
     const int family_id = css_family.empty() ? kDefaultFamily : text_family_id_for(css_family);
     return shape_text(utf8_text, font_size, font_weight, family_id, italic, kerning,
                       visual_rtl, pre_reversed, width_class, ligature_flags, script_context,
-                      oblique_skew, caps_flags, language);
+                      script_context_danda, oblique_skew, caps_flags, language);
 }
 
 float FontRenderer::kerning_px_shaped(const ShapedGlyph& left, const ShapedGlyph& right,
@@ -8983,6 +9225,7 @@ float FontRenderer::measure_text(std::string_view utf8_text, float font_size, in
                                  std::string_view css_family, bool italic, bool kerning,
                                  int width_class, bool visual_rtl, bool pre_reversed,
                                  uint8_t ligature_flags, uint32_t script_context,
+                                 uint32_t script_context_danda,
                                  float letter_spacing, float word_spacing, uint8_t caps_flags,
                                  std::string_view language) {
     if (utf8_text.empty() || font_size <= 0.0f) return 0.0f;
@@ -8993,7 +9236,8 @@ float FontRenderer::measure_text(std::string_view utf8_text, float font_size, in
     MeasureKey key;
     if (cacheable) {
         key = MeasureKey{std::string(utf8_text), font_size, family_id, font_weight,
-                         width_class, script_context, ligature_flags, caps_flags, italic,
+                         width_class, script_context, script_context_danda, ligature_flags,
+                         caps_flags, italic,
                          kerning, visual_rtl, pre_reversed, letter_spacing, word_spacing,
                          std::string(language)};
         const auto found = m_measure_cache.find(key);
@@ -9004,7 +9248,7 @@ float FontRenderer::measure_text(std::string_view utf8_text, float font_size, in
     std::vector<ShapedGlyph> shaped =
         shape_text(utf8_text, font_size, font_weight, family_id, italic, kerning,
                    visual_rtl, pre_reversed, width_class, ligature_flags, script_context,
-                   kSyntheticObliqueSkew, caps_flags, language);
+                   script_context_danda, kSyntheticObliqueSkew, caps_flags, language);
     // CSS adds the spacing of the last character as well; see
     // `apply_char_spacing`. Measured here, drawn by `draw_text` with the same
     // call, so the box is sized for the ink that lands in it.
@@ -9067,11 +9311,13 @@ void FontRenderer::draw_text(
     uint8_t ligature_flags,
     float baseline_offset,
     uint32_t script_context,
+    uint32_t script_context_danda,
     float oblique_skew,
     float letter_spacing,
     float word_spacing,
     uint8_t caps_flags,
-    std::string_view language
+    std::string_view language,
+    bool runs_down
 ) {
     if (utf8_text.empty() || font_size <= 0.0f) return;
     const int family_id = css_family.empty() ? kDefaultFamily : text_family_id_for(css_family);
@@ -9105,6 +9351,13 @@ void FontRenderer::draw_text(
 
     float pen_x = top_x;
     const int baseline_y = static_cast<int>(std::lround(top_y + baseline_offset));
+    // A run that goes down the page is drawn a quarter turn clockwise about its
+    // baseline (CSS Writing Modes 3 §5.1): the pen runs from `top_y` downward
+    // by the same advances, `top_x` is the line's ascent edge, and the baseline
+    // stands one `baseline_offset` back from it. The turn is exact -- every
+    // glyph's coverage mask is the one the horizontal run draws, read at (r, c)
+    // instead of (c, r) -- so nothing is re-rasterized for it.
+    const int apex_x = static_cast<int>(std::lround(top_x - baseline_offset));
 
     // The same list `measure_text` summed, glyph for glyph: painting walks what
     // shaping produced (`GSUB` ligatures and `GPOS`/legacy-`kern` positioning
@@ -9113,7 +9366,7 @@ void FontRenderer::draw_text(
     std::vector<ShapedGlyph> shaped =
         shape_text(utf8_text, font_size, font_weight, family_id, italic, kerning,
                    visual_rtl, pre_reversed, width_class, ligature_flags, script_context,
-                   oblique_skew, caps_flags, language);
+                   script_context_danda, oblique_skew, caps_flags, language);
     // The same words `measure_text` widened, widened the same way: the pen
     // lands where layout said the next glyph goes, not where the face alone
     // would have put it.
@@ -9126,13 +9379,38 @@ void FontRenderer::draw_text(
         if (g.width > 0 && g.height > 0) {
             const int gx0 = static_cast<int>(std::lround(pen_x + shaped[i].x_offset)) + g.bearing_x;
             const int gy0 = baseline_y - static_cast<int>(std::lround(shaped[i].y_offset)) - g.bearing_y;
-            for (int r = 0; r < g.height; ++r) {
-                for (int c = 0; c < g.width; ++c) {
-                    const uint8_t cov = g.coverage[static_cast<std::size_t>(r * g.width + c)];
-                    if (cov > 0) {
-                        emit_pixel(gx0 + c, gy0 + r, cov);
-                        if (synthetic_bold) {
-                            emit_pixel(gx0 + c + 1, gy0 + r, cov);
+            if (runs_down) {
+                // The glyph's own box, rotated: its left edge becomes its top,
+                // its width the run down the page, its height the reach across
+                // it. `along0` is where the box starts down the page (the pen
+                // for this glyph, less the walk's own origin) and `across0` how
+                // far it sits above the baseline, which the turn faces right.
+                const int along0 = static_cast<int>(std::lround(top_y + (pen_x - top_x))) +
+                                   (gx0 - static_cast<int>(std::lround(pen_x)));
+                const int across0 = gy0 - baseline_y;
+                for (int r = 0; r < g.height; ++r) {
+                    for (int c = 0; c < g.width; ++c) {
+                        const uint8_t cov = g.coverage[static_cast<std::size_t>(r * g.width + c)];
+                        if (cov > 0) {
+                            emit_pixel(apex_x - (across0 + r), along0 + c, cov);
+                            if (synthetic_bold) {
+                                // Synthetic bold widens the glyph along its
+                                // advance, which is the page's vertical axis
+                                // here.
+                                emit_pixel(apex_x - (across0 + r), along0 + c + 1, cov);
+                            }
+                        }
+                    }
+                }
+            } else {
+                for (int r = 0; r < g.height; ++r) {
+                    for (int c = 0; c < g.width; ++c) {
+                        const uint8_t cov = g.coverage[static_cast<std::size_t>(r * g.width + c)];
+                        if (cov > 0) {
+                            emit_pixel(gx0 + c, gy0 + r, cov);
+                            if (synthetic_bold) {
+                                emit_pixel(gx0 + c + 1, gy0 + r, cov);
+                            }
                         }
                     }
                 }

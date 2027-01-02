@@ -89,7 +89,7 @@ TEST(small_caps_a_font_does_not_have_are_synthesized) {
     // --- 2. the widths: the uppercase glyph at round(0.7 em) ----------------
     auto width = [&](const char* text, float size, uint8_t caps) {
         return fonts.measure_text(text, size, 400, "NoCaps1395", false, true, 5, true, false,
-                                  TrueTypeFont::kLigNormal, 0u, 0.0f, 0.0f, caps);
+                                  TrueTypeFont::kLigNormal, 0u, /*script_context_danda=*/0u, 0.0f, 0.0f, caps);
     };
     const auto small = static_cast<uint8_t>(TrueTypeFont::kCapsSmallCaps);
     const auto all_small = static_cast<uint8_t>(TrueTypeFont::kCapsSmallCaps |
@@ -151,7 +151,7 @@ TEST(small_caps_a_font_does_not_have_are_synthesized) {
     // the run's own size.
     auto shaped = [&](const char* text, float size, uint8_t caps) {
         return fonts.shape_text(text, size, 400, "NoCaps1395", false, true, true, false, 5,
-                                TrueTypeFont::kLigNormal, 0u, kSyntheticObliqueSkew, caps);
+                                TrueTypeFont::kLigNormal, 0u, /*script_context_danda=*/0u, kSyntheticObliqueSkew, caps);
     };
     {
         const auto plain = shaped("abf", 20.0f, none);
@@ -201,11 +201,12 @@ TEST(small_caps_a_font_does_not_have_are_synthesized) {
     // synthesised size anywhere -- 37.8 would be this engine ignoring the face.
     CHECK1395(fonts.register_webfont("Caps1395", {[&] { return full_bytes; }}) >= 0);
     CHECK1395(std::abs(fonts.measure_text("abf", 20.0f, 400, "Caps1395", false, true, 5, true,
-                                        false, TrueTypeFont::kLigNormal, 0u, 0.0f, 0.0f, small) -
+                                        false, TrueTypeFont::kLigNormal, 0u, /*script_context_danda=*/0u, 0.0f, 0.0f, small) -
                      36.0f) < 0.001f);
     for (const auto& glyph : fonts.shape_text("abf", 20.0f, 400, "Caps1395", false, true, true,
                                               false, 5, TrueTypeFont::kLigNormal, 0u,
-                                              kSyntheticObliqueSkew, small)) {
+                                              /*script_context_danda=*/0u, kSyntheticObliqueSkew,
+                                              small)) {
         CHECK1395(glyph.synth_px == 0);
     }
 
@@ -224,7 +225,7 @@ TEST(small_caps_a_font_does_not_have_are_synthesized) {
                             if (coverage > cell) cell = coverage;
                         },
                         "NoCaps1395", false, true, true, false, 5, TrueTypeFont::kLigNormal,
-                        -1.0f, 0u, kSyntheticObliqueSkew, 0.0f, 0.0f, caps);
+                        -1.0f, 0u, /*script_context_danda=*/0u, kSyntheticObliqueSkew, 0.0f, 0.0f, caps);
         int left = 80, right = -1, top = 60, bottom = -1;
         for (int y = 0; y < 60; ++y) {
             for (int x = 0; x < 80; ++x) {

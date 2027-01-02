@@ -98,6 +98,12 @@ struct DrawBorderCommand {
 
 struct DrawTextCommand {
     Point position;
+    /// A run of a box in a vertical writing mode (Phase 1761): the pen advances
+    /// down the page from `position.y`, each glyph is drawn a quarter turn
+    /// clockwise, and `position.x` is the line's ascent edge — the side the
+    /// baseline is measured back from — rather than its start edge. False for
+    /// every run of the horizontal mode.
+    bool runs_down{false};
     std::string text;
     Color color;
     float font_size{16.0f};
@@ -156,6 +162,11 @@ struct DrawTextCommand {
     /// Inherited OpenType script context propagated from the inline formatting
     /// context (`0` = none, `DFLT`, or a strong OpenType script tag).
     uint32_t script_context{0};
+    /// The danda context plan of the paragraph around this word (Phase 1650):
+    /// the plan an unbounded danda takes when the word is shaped on its own.
+    /// Carried for the same reason as the script context: layout measured the
+    /// run with it, so the painter has to draw the plan layout measured with.
+    uint32_t script_context_danda{0};
     /// The run's BCP-47 language, carried for the same reason as the family,
     /// the slant and the kerning: layout measured the run under the OpenType
     /// language system this names (`sr` shapes under `SRB ` where `ru` shapes
@@ -185,9 +196,13 @@ struct PopTransformCommand {};
 /// Emitted for `overflow: hidden|auto|scroll` (CSS 2.1 11.1.1) and for
 /// `contain: paint`; before Phase 18 `overflow` only established a block
 /// formatting context and content still painted outside the box.
+/// With `ellipse` set (Phase 1684, `clip-path: circle()`/`ellipse()`) `rect`
+/// is the ellipse's bounding box and the clip is the ellipse inscribed in it;
+/// `border_radius` is then unused.
 struct PushClipCommand {
     Rect rect;
     float border_radius{0.0f};
+    bool ellipse{false};
 };
 
 struct PopClipCommand {};

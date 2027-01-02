@@ -59,9 +59,18 @@ the `ServiceWorker` (from the container), `clients.matchAll` and
 `registration.unregister()`. The suite is
 `tests/suites/1576-service-workers-exchange-messages.cpp`.
 
-**Still open:**
-6. **The disk**: registrations and caches that are there after a restart, one
-   directory for each origin, with a limit.
+**The disk since Phase 1634**
+([phase](../phases/1634-service-workers-and-their-caches-survive-a-restart.md),
+[finding](../findings/1634-a-restored-worker-must-replay-its-imports-not-refetch-them.md)):
+with a host-set directory, registrations and caches persist under one
+directory per origin and are there after a restart -- active and waiting
+workers respawn from their saved bytes (imports replayed, no lifecycle
+refired), caches with their creation order -- under a per-origin quota
+(16 MiB by default; past it, `QuotaExceededError`). The interactive shell
+and GUI server enable it; every other mode starts empty. The suite is
+`tests/suites/1634-service-workers-survive-a-restart.cpp`.
+
+That was the last step: the task is done.
 
 Push and notifications are not part of this.
 

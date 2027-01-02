@@ -81,6 +81,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import ghjson  # the one GitHub JSON reader: tools/ci/ghjson.py
 import check_pr  # noqa: E402  (the board, and what a status line is: one definition)
 
 CONTEXT = check_pr.GATE                 # "Lands through a watch", the name the rule on `main` asks for; watch.sh and rule.py have it too
@@ -167,9 +168,15 @@ def description(name: str, number: int, sha: str, when: str) -> str:
 
 
 def gh(*arguments: str) -> tuple[int, str]:
+    """`gh` through the shared transport, kept as `(code, out)`.
+
+    The code is the answer here, not an exception: read_watch has to tell "the board is empty" apart
+    from "the board could not be read", and a transport that raises would collapse both into the
+    second. 60 s rather than the shared default, because this runs inside a lander's loop and would
+    rather move on than wait on one slow call."""
     try:
-        result = subprocess.run(("gh",) + arguments, capture_output=True, text=True, timeout=60)
-    except (OSError, subprocess.SubprocessError) as error:
+        result = ghjson.exec_gh(*arguments, timeout=60)
+    except RuntimeError as error:          # gh itself could not run, or never answered
         return 1, str(error)
     return result.returncode, (result.stdout if result.returncode == 0 else result.stderr or result.stdout).strip()
 
@@ -178,7 +185,7 @@ def read_watch():
     """The watch the board shows now; None when the board cannot be read."""
     code, listed = gh("pr", "list", "--state", "open", "--limit", "400", "--json", "number,title")
     try:
-        board = check_pr.board_number(json.loads(listed)) if code == 0 else None
+        board = check_pr.board_number(ghjson.loads(listed)) if code == 0 else None
     except (ValueError, KeyError, TypeError):
         board = None
     comments = check_pr.board_comments(board, back_to=None)
@@ -190,7 +197,7 @@ def read_prs(pairs: list[tuple[int, str]] | None) -> dict[int, dict]:
     for number, _ in pairs or []:
         code, answer = gh("pr", "view", str(number), "--json", FIELDS)
         try:
-            prs[number] = json.loads(answer) if code == 0 else None
+            prs[number] = ghjson.loads(answer) if code == 0 else None
         except ValueError:
             prs[number] = None
     return prs
@@ -217,7 +224,7 @@ def run() -> int:
     if os.environ.get("GITHUB_EVENT_NAME") == "pull_request":
         return tried()
     try:
-        payload = json.loads(os.environ.get("PAYLOAD") or "{}")
+        payload = ghjson.loads(os.environ.get("PAYLOAD") or "{}")
         payload = payload if isinstance(payload, dict) else {}
         name, heads = str(payload.get("name") or ""), str(payload.get("heads") or "")
         opened, refused = decide(name, heads)

@@ -74,7 +74,7 @@ TEST(font_feature_settings_asks_the_font_for_its_caps) {
     // it from the low-level declaration.
     auto width = [&](const char* text, uint8_t caps) {
         return fonts.measure_text(text, 20.0f, 400, "Caps1487", false, true, 5, true, false,
-                                  TrueTypeFont::kLigNormal, 0u, 0.0f, 0.0f, caps);
+                                  TrueTypeFont::kLigNormal, 0u, /*script_context_danda=*/0u, 0.0f, 0.0f, caps);
     };
     const auto caps_none = static_cast<uint8_t>(TrueTypeFont::kCapsNone);
     const auto caps_smcp = static_cast<uint8_t>(TrueTypeFont::kCapsSmallCaps);

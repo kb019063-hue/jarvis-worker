@@ -1,0 +1,129 @@
+{
+ "format0": {
+  "charset": 0,
+  "glyphs": {
+   "acute": {
+    "xMax": 300,
+    "xMin": 100,
+    "yMax": 850,
+    "yMin": 750
+   },
+   "e": {
+    "xMax": 450,
+    "xMin": 50,
+    "yMax": 700,
+    "yMin": 0
+   },
+   "eacute": {
+    "xMax": 450,
+    "xMin": 50,
+    "yMax": 900,
+    "yMin": 0
+   },
+   "eacuteWidth": {
+    "xMax": 450,
+    "xMin": 50,
+    "yMax": 900,
+    "yMin": 0
+   }
+  }
+ },
+ "format1": {
+  "charset": 1,
+  "glyphs": {
+   "A": {
+    "xMax": 400,
+    "xMin": 0,
+    "yMax": 600,
+    "yMin": 0
+   },
+   "AB": {
+    "xMax": 725,
+    "xMin": 0,
+    "yMax": 950,
+    "yMin": 0
+   },
+   "B": {
+    "xMax": 700,
+    "xMin": 500,
+    "yMax": 900,
+    "yMin": 700
+   }
+  }
+ },
+ "format2": {
+  "charset": 2,
+  "glyphs": {
+   "A": {
+    "xMax": 400,
+    "xMin": 0,
+    "yMax": 600,
+    "yMin": 0
+   },
+   "AB": {
+    "xMax": 725,
+    "xMin": 0,
+    "yMax": 950,
+    "yMin": 0
+   },
+   "B": {
+    "xMax": 700,
+    "xMin": 500,
+    "yMax": 900,
+    "yMin": 700
+   }
+  }
+ },
+ "isoadobe": {
+  "charset": "predefined",
+  "glyphs": {
+   "acute": {
+    "xMax": 300,
+    "xMin": 100,
+    "yMax": 850,
+    "yMin": 750
+   },
+   "e": {
+    "xMax": 450,
+    "xMin": 50,
+    "yMax": 700,
+    "yMin": 0
+   },
+   "eacute": {
+    "xMax": 450,
+    "xMin": 50,
+    "yMax": 900,
+    "yMin": 0
+   }
+  }
+ },
+ "negative": {
+  "charset": "custom",
+  "glyphs": {
+   ".notdef": {
+    "xMax": 30,
+    "xMin": 10,
+    "yMax": 40,
+    "yMin": 20
+   },
+   "acute": {
+    "xMax": 300,
+    "xMin": 100,
+    "yMax": 850,
+    "yMin": 750
+   },
+   "notdef1": {
+    "xMax": 305,
+    "xMin": 10,
+    "yMax": 856,
+    "yMin": 20
+   },
+   "notdef255": {
+    "xMax": 305,
+    "xMin": 10,
+    "yMax": 856,
+    "yMin": 20
+   }
+  }
+ }
+}

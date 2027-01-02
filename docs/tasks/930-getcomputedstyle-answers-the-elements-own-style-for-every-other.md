@@ -94,3 +94,22 @@ container. An unknown name is the easier half: both references answer a
 declaration with nothing in it, not the element's style. Measure against
 `build/jsdom` and `build/reference`, the two installs `make diff-selectors`
 uses, on the 34 forms of the second argument in the probe of Phase 930.
+
+
+**Mended in Phase 1763**
+([phase](../phases/1763-a-pseudo-elements-computed-style-is-its-own.md),
+[finding](../findings/1763-the-names-were-never-carried.md)): the named
+pseudo-elements are one set whose names the selector parser carries, so
+each answers its own cascade — the rules that name it, the user-agent box
+(`::marker` and `::file-selector-button` inline-blocks, `::cue` and
+`::view-transition` blocks, the rest inline), and the originating element's
+inheritance; the three host-bound ones apply their rules only on the hosts
+they belong to; a colon-prefixed name that names nothing answers an empty
+declaration (a word with no colon is the element's own style, as Phase 776
+pinned); the script matcher throws for a pseudo-element before anything
+else and takes the named ones as selectors that match no element; and
+`::highlight(<ident>)` names one highlight per identifier. Where the two
+references disagree the answer held is Chromium's. What is left is
+`::backdrop`'s off-top-layer reading (Phase 776's ground, where this
+phase's probe and that suite's pinned answers disagree) and the
+highlight name's case-sensitivity, in the phase's Still open.

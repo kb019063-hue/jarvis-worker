@@ -10,16 +10,27 @@
 #include "litebird/render/SvgRenderer.hpp"
 #include "litebird/render/ImageDecoder.hpp"
 #include "litebird/render/MediaAudioCodecs.hpp"
+#include "litebird/render/Mp4Container.hpp"
+#include "litebird/render/OggContainer.hpp"
+#include "litebird/render/WebmContainer.hpp"
+#include "litebird/render/Mp3Container.hpp"
+#include "litebird/render/MpegTsContainer.hpp"
+#include "litebird/render/MpegPsContainer.hpp"
+#include "litebird/net/DataUrl.hpp"
 #include "litebird/render/SvgRenderer.hpp"
 #include "litebird/render/WebGL.hpp"
 #include "litebird/js/ImageBitmap.hpp"
 #include "litebird/js/TypedArray.hpp"
 
 #include <array>
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <limits>
+#include <iomanip>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -160,6 +171,292 @@ void media_slot_set_string(const JsValue& wrapper, const char* name, const std::
     set_slot(wrapper, name, str(value));
 }
 
+// --- loading data: media with the row's demuxers ------------------------------
+//
+// The element's load path used to know exactly one kind of bytes — WAV — and
+// answered every other data URL as unsupported. The row's container demuxers
+// landed since (#1464 MP4/Ogg, #1505 WebM, #1537 MP3, #1566 MPEG-TS, #1591
+// MPEG-PS), so the load path now sniffs every container those parsers read
+// and answers what the engine can honestly answer for the bytes:
+//
+//   * files whose audio decodes — WAV PCM, an MP4's PCM (`ipcm`/`fpcm`/`twos`
+//     family) tracks, an MPEG audio stream's layers I, II and III in
+//     MPEG-1 and in the low-sampling-frequency extension (the decoders
+//     #1567, #1704, #1728 and #1767 landed; the extension's Layer III
+//     wired here by #1806) — load metadata: HAVE_ENOUGH_DATA, a finite
+//     duration, `buffered` and `currentSrc` set.
+//   * files whose codecs stay refused — vorbis, opus, flac, AAC,
+//     H.264 and the rest — answer the resource-selection failure the HTML
+//     specification answers for codecs the user agent cannot decode:
+//     MEDIA_ERR_SRC_NOT_SUPPORTED carrying the codec's recorded refusal
+//     reason, HAVE_NOTHING, NaN duration — so `play()` rejects instead of
+//     resolving into silence.
+//
+// Duration arithmetic per container: an MP4's track duration over its own
+// timescale (`mdhd`), an MPEG audio stream's frames-times-samples-per-frame
+// over the rate (the demuxer's `duration_ns`), a TS or PS audio track's PES
+// PTS span over the 90 kHz clock. The element never decodes anything here:
+// decodability is the codec's identity, the same identity
+// `decode_mpeg_audio_layers_1_2` and `decode_pcm_track` answer to.
+struct MediaLoadAnswer {
+    bool ok = false;              // true: metadata loads
+    double duration_seconds = 0;  // finite when ok
+    std::string refusal;          // why not, when not ok
+};
+
+std::string media_webm_codec_display(const std::string& codec_id) {
+    // "A_OPUS" reads "opus audio", "V_VP9" reads "VP9 video" — the display
+    // the refusal reasons use, per Matroska's codec registry.
+    if (codec_id == "A_OPUS") return "opus audio";
+    if (codec_id == "A_VORBIS") return "vorbis audio";
+    if (codec_id == "V_VP8") return "VP8 video";
+    if (codec_id == "V_VP9") return "VP9 video";
+    if (codec_id == "V_AV1") return "AV1 video";
+    return codec_id;
+}
+
+/// One track's answer: true when this wiring loads the track's codec.
+bool media_track_loadable_mp4(const Mp4Container::Track& t) {
+    return t.is_audio && t.is_pcm();
+}
+
+MediaLoadAnswer media_load_data_media(const uint8_t* data, std::size_t size) {
+    MediaLoadAnswer ans;
+    auto refuse = [&ans](const std::string& reason) {
+        ans.ok = false;
+        ans.refusal = reason;
+    };
+
+    // WAV: the landed decode answers both the sniff and the duration.
+    if (size >= 12 && std::memcmp(data, "RIFF", 4) == 0 && std::memcmp(data + 8, "WAVE", 4) == 0) {
+        WavAudio wav;
+        std::string err;
+        if (!decode_wav(data, size, wav, err)) {
+            refuse(err);
+            return ans;
+        }
+        ans.ok = true;
+        ans.duration_seconds = wav.duration_seconds;
+        return ans;
+    }
+
+    // Ogg: every codec Ogg carries is compressed, so any Ogg the parser
+    // accepts is refused by the codec the first stream's bos names.
+    if (size >= 4 && std::memcmp(data, "OggS", 4) == 0) {
+        OggContainer::File ogg = OggContainer::parse(data, size);
+        if (ogg.status != OggContainer::Status::Ok) {
+            refuse("Ogg container error: " + ogg.error);
+            return ans;
+        }
+        if (ogg.streams.empty()) {
+            refuse("Ogg file carries no logical bitstream");
+            return ans;
+        }
+        const std::string& codec = ogg.streams.front().codec;
+        refuse(codec.empty() ? "an unrecognized Ogg codec is not decoded"
+                             : codec + " audio is not decoded");
+        return ans;
+    }
+
+    // WebM: the EBML document's tracks name their codecs; every one is
+    // refused here, video and audio alike.
+    if (WebmContainer::looks_like_webm(data, size)) {
+        WebmContainer::File webm = WebmContainer::parse(data, size);
+        if (webm.status != WebmContainer::Status::Ok) {
+            refuse("WebM container error: " + webm.error);
+            return ans;
+        }
+        for (const auto& t : webm.tracks) {
+            if (t.is_video || t.is_audio) {
+                refuse(media_webm_codec_display(t.codec_id) + " is not decoded");
+                return ans;
+            }
+        }
+        refuse("a WebM document with no playable track");
+        return ans;
+    }
+
+    // MP4: a `ftyp` box opens it. A video track, or an audio track this
+    // wiring does not decode (everything but PCM), refuses with the codec
+    // the `stsd` entry names; a fragmented movie refuses with the parser's
+    // own reason.
+    if (size >= 12 && std::memcmp(data + 4, "ftyp", 4) == 0) {
+        Mp4Container::File mp4 = Mp4Container::parse(data, size);
+        if (mp4.status != Mp4Container::Status::Ok) {
+            refuse("MP4 container error: " + mp4.error);
+            return ans;
+        }
+        double duration = 0.0;
+        bool any_audio = false;
+        for (const auto& t : mp4.tracks) {
+            if (t.is_video) {
+                refuse(t.codec_fourcc + " video is not decoded");
+                return ans;
+            }
+            if (t.is_audio) {
+                any_audio = true;
+                if (!media_track_loadable_mp4(t)) {
+                    refuse("MP4 audio codec '" + t.codec_fourcc +
+                           "' is not decoded (only PCM tracks load)");
+                    return ans;
+                }
+                if (t.timescale > 0) {
+                    duration = std::max(duration, static_cast<double>(t.duration_in_timescale) /
+                                                       static_cast<double>(t.timescale));
+                }
+            }
+        }
+        if (!any_audio) {
+            refuse("an MP4 with no audio track");
+            return ans;
+        }
+        ans.ok = true;
+        ans.duration_seconds = duration;
+        return ans;
+    }
+
+    // MPEG audio: an ID3 tag or a frame sync opens it; every layer loads
+    // with the demuxer's frames-times-samples duration, in MPEG-1 and in
+    // the extension alike.""
+    if (size >= 3 && std::memcmp(data, "ID3", 3) == 0) {
+        Mp3Container::File mp3 = Mp3Container::parse(data, size);
+        if (mp3.status != Mp3Container::Status::Ok) {
+            refuse("MP3 container error: " + mp3.error);
+            return ans;
+        }
+        ans.ok = true;
+        ans.duration_seconds = static_cast<double>(mp3.duration_ns) / 1e9;
+        return ans;
+    }
+    if (size >= 2 && data[0] == 0xFF && (data[1] & 0xE0) == 0xE0) {
+        Mp3Container::File mp3 = Mp3Container::parse(data, size);
+        if (mp3.status == Mp3Container::Status::Ok) {
+            ans.ok = true;
+            ans.duration_seconds = static_cast<double>(mp3.duration_ns) / 1e9;
+            return ans;
+        }
+        if (mp3.status == Mp3Container::Status::Malformed) {
+            refuse("MP3 container error: " + mp3.error);
+            return ans;
+        }
+        // A 0xFF 0xEx head is no MPEG audio frame after all: fall through
+        // to the unrecognized answer below.
+    }
+
+    // MPEG audio layers in a TS or PS track: the layer the payload names
+    // decides, the way `decode_mpeg_audio_layers_1_2` would.
+    auto ts_ps_audio_decodable = [](const uint8_t* payload, std::size_t payload_size,
+                                    std::string& why_not) {
+        Mp3Container::File mp3 = Mp3Container::parse(payload, payload_size);
+        if (mp3.status == Mp3Container::Status::Ok
+            && mp3.layer >= 1 && mp3.layer <= 3) return true;
+        why_not = "the MPEG audio layer the PES payload names is not identified";
+        return false;
+    };
+
+    // MPEG-TS: a sync byte every 188 bytes opens it. A video track or an
+    // audio track whose codec is not MPEG audio refuses with the name the
+    // stream_type table gives; MPEG audio loads with the PTS span.
+    if (MpegTsContainer::looks_like_mpegts(data, size)) {
+        MpegTsContainer::File ts = MpegTsContainer::parse(data, size);
+        if (ts.status != MpegTsContainer::Status::Ok) {
+            refuse("MPEG-TS container error: " + ts.error);
+            return ans;
+        }
+        for (const auto& programme : ts.programmes) {
+            for (const auto& t : programme.tracks) {
+                if (t.kind == MpegTsContainer::TrackKind::Video) {
+                    refuse(t.codec_name + " is not decoded");
+                    return ans;
+                }
+                if (t.kind == MpegTsContainer::TrackKind::Audio && !t.samples.empty()) {
+                    if (t.stream_type == 0x03 || t.stream_type == 0x04) {
+                        std::string why_not;
+                        const auto& s = t.samples.front();
+                        if (!ts_ps_audio_decodable(data + s.offset + (s.pes_size - s.payload_size),
+                                                   s.payload_size, why_not)) {
+                            refuse(why_not);
+                            return ans;
+                        }
+                        uint64_t min_pts = 0, max_pts = 0;
+                        bool have_pts = false;
+                        for (const auto& s2 : t.samples) {
+                            if (!s2.has_pts) continue;
+                            if (!have_pts) { min_pts = max_pts = s2.pts; have_pts = true; }
+                            else {
+                                min_pts = std::min(min_pts, s2.pts);
+                                max_pts = std::max(max_pts, s2.pts);
+                            }
+                        }
+                        if (!have_pts) {
+                            refuse("the MPEG audio PES carries no PTS to span a duration from");
+                            return ans;
+                        }
+                        ans.ok = true;
+                        ans.duration_seconds = static_cast<double>(max_pts - min_pts) / 90000.0;
+                        return ans;
+                    }
+                    refuse(t.codec_name + " is not decoded");
+                    return ans;
+                }
+            }
+        }
+        refuse("a transport stream with no audio track");
+        return ans;
+    }
+
+    // MPEG-PS: a pack header opens it, same track rules as the TS.
+    if (size >= 4 && std::memcmp(data, "\x00\x00\x01\xBA", 4) == 0) {
+        MpegPsContainer::File ps = MpegPsContainer::parse(data, size);
+        if (ps.status != MpegPsContainer::Status::Ok) {
+            refuse("MPEG-PS container error: " + ps.error);
+            return ans;
+        }
+        for (const auto& t : ps.tracks) {
+            if (t.kind == MpegPsContainer::TrackKind::Video) {
+                refuse(t.codec_name + " is not decoded");
+                return ans;
+            }
+            if (t.kind == MpegPsContainer::TrackKind::Audio && !t.samples.empty()) {
+                const bool mpeg_audio = (t.stream_id >= 0xC0 && t.stream_id <= 0xDF);
+                if (mpeg_audio) {
+                    std::string why_not;
+                    const auto& s = t.samples.front();
+                    if (!ts_ps_audio_decodable(data + s.offset + (s.pes_size - s.payload_size),
+                                               s.payload_size, why_not)) {
+                        refuse(why_not);
+                        return ans;
+                    }
+                    uint64_t min_pts = 0, max_pts = 0;
+                    bool have_pts = false;
+                    for (const auto& s2 : t.samples) {
+                        if (!s2.has_pts) continue;
+                        if (!have_pts) { min_pts = max_pts = s2.pts; have_pts = true; }
+                        else {
+                            min_pts = std::min(min_pts, s2.pts);
+                            max_pts = std::max(max_pts, s2.pts);
+                        }
+                    }
+                    if (!have_pts) {
+                        refuse("the MPEG audio PES carries no PTS to span a duration from");
+                        return ans;
+                    }
+                    ans.ok = true;
+                    ans.duration_seconds = static_cast<double>(max_pts - min_pts) / 90000.0;
+                    return ans;
+                }
+                refuse(t.codec_name + " is not decoded");
+                return ans;
+            }
+        }
+        refuse("a program stream with no audio track");
+        return ans;
+    }
+
+    refuse("unrecognized media container");
+    return ans;
+}
+
 std::string media_resolve_candidate_src(Element& el) {
     if (const std::string s = el.get_attribute("src"); !s.empty()) return s;
     for (const auto& child : el.children()) {
@@ -192,12 +489,29 @@ void media_sync_source(Realm& r, Element& el, bool force = false) {
 
     const std::string lower_prefix = ascii_lower(src.substr(0, std::min<std::size_t>(src.size(), 5)));
     if (lower_prefix == "data:") {
-        WavAudio wav;
-        std::string err;
-        if (decode_wav_data_uri(src, wav, err)) {
+        // Strip fragment per Fetch data: URL processor contract, then parse
+        // the URL itself; the bytes go to the container sniffers.
+        std::string_view url(src);
+        if (const std::size_t hash = url.find('#'); hash != std::string_view::npos) {
+            url = url.substr(0, hash);
+        }
+        MimeType mime;
+        std::string body;
+        if (!process_data_url(url, mime, body)) {
+            media_slot_set_number(wrapper, "mediaReadyState", 0.0);
+            media_slot_set_number(wrapper, "mediaNetworkState", 3.0); // NETWORK_NO_SOURCE
+            media_slot_set_number(wrapper, "mediaDuration", std::numeric_limits<double>::quiet_NaN());
+            media_slot_set_string(wrapper, "mediaCurrentSrc", "");
+            media_slot_set_number(wrapper, "mediaErrorCode", 4.0); // MEDIA_ERR_SRC_NOT_SUPPORTED
+            media_slot_set_string(wrapper, "mediaErrorMsg", "Malformed data: URL");
+            return;
+        }
+        const MediaLoadAnswer answer =
+            media_load_data_media(reinterpret_cast<const uint8_t*>(body.data()), body.size());
+        if (answer.ok) {
             media_slot_set_number(wrapper, "mediaReadyState", 4.0);   // HAVE_ENOUGH_DATA
             media_slot_set_number(wrapper, "mediaNetworkState", 1.0); // NETWORK_IDLE
-            media_slot_set_number(wrapper, "mediaDuration", wav.duration_seconds);
+            media_slot_set_number(wrapper, "mediaDuration", answer.duration_seconds);
             media_slot_set_string(wrapper, "mediaCurrentSrc", src);
             media_slot_set_number(wrapper, "mediaErrorCode", 0.0);
             media_slot_set_string(wrapper, "mediaErrorMsg", "");
@@ -208,17 +522,18 @@ void media_sync_source(Realm& r, Element& el, bool force = false) {
         media_slot_set_number(wrapper, "mediaDuration", std::numeric_limits<double>::quiet_NaN());
         media_slot_set_string(wrapper, "mediaCurrentSrc", "");
         media_slot_set_number(wrapper, "mediaErrorCode", 4.0); // MEDIA_ERR_SRC_NOT_SUPPORTED
-        media_slot_set_string(wrapper, "mediaErrorMsg", err);
+        media_slot_set_string(wrapper, "mediaErrorMsg", answer.refusal);
     }
 }
 
 // --- canPlayType ------------------------------------------------------------
 //
-// The engine has no demux or codec stack, so it cannot say "probably" to
-// anything. It can say which container/codec pairs are on the machine every
-// browser is installed on, and `maybe` is exactly the answer that is true of
-// them ("might be able to play"). Anything unrecognized, or a codec the type
-// does not carry, is the empty string.
+// canPlayType answers what the machine's installed codec tables answer, not
+// what this engine's demux/decode stack does: `audio/wav` says `maybe` even
+// though the element loads PCM WAV data URLs, because a browser with the
+// same tables could refuse a file this engine loads. `maybe` is exactly the
+// answer that is true of every machine ("might be able to play"). Anything
+// unrecognized, or a codec the type does not carry, is the empty string.
 std::string media_trim(const std::string& text) {
     const std::string::size_type begin = text.find_first_not_of(" \t\r\n");
     if (begin == std::string::npos) return std::string();
@@ -4829,7 +5144,7 @@ double dash_value_to_number(const JsValue& value, JsObject* error_prototype, con
     ScopedJsRoots prim_roots{&prim};
     if (value.is_object_like()) {
         ScopedJsRoots value_roots{&value};
-        JsValue exotic = value.get_property("@@toPrimitive");
+        JsValue exotic = value.get_property("@@\x01toPrimitive");
         ScopedJsRoots exotic_roots{&exotic};
         if (!exotic.is_nullish()) {
             if (!exotic.is_function()) {
@@ -4874,7 +5189,7 @@ std::string dom_string_value_to_string(const JsValue& value, JsObject* error_pro
     ScopedJsRoots prim_roots{&prim};
     if (value.is_object_like()) {
         ScopedJsRoots value_roots{&value};
-        JsValue exotic = value.get_property("@@toPrimitive");
+        JsValue exotic = value.get_property("@@\x01toPrimitive");
         ScopedJsRoots exotic_roots{&exotic};
         if (!exotic.is_nullish()) {
             if (!exotic.is_function()) {
@@ -4959,6 +5274,39 @@ std::vector<double> dash_sequence(const JsValue& value, JsObject* error_prototyp
 // while its context is reachable, and lets the collector reclaim the cycle.
 // Separate slots brand the two WebIDL interfaces even if script changes a
 // context's prototype; neither getter accepts an inheriting/forged receiver.
+// The serialised form of a shadow colour, as Chromium answers it:
+// `#rrggbb` when opaque, else `rgba(r, g, b, a)` with the alpha trimmed
+// to the shortest decimal that reads back to the same byte (0.5, not
+// 0.502: Chromium keeps the parsed alpha as a float, the native state
+// here quantises it to a byte, and the shortest round-tripping decimal
+// is the one Chromium prints for the values pages actually write).
+static std::string shadow_colour_string(Color c) {
+    if (c.a == 255) return c.to_hex();
+    const double alpha = static_cast<double>(c.a) / 255.0;
+    std::string text;
+    for (int precision = 0; precision <= 6 && text.empty(); ++precision) {
+        double scale = 1.0;
+        for (int i = 0; i < precision; ++i) scale *= 10.0;
+        const double rounded = std::round(alpha * scale) / scale;
+        if (std::lround(rounded * 255.0) != c.a) continue;
+        std::ostringstream stream;
+        stream << std::fixed << std::setprecision(precision) << rounded;
+        text = stream.str();
+    }
+    if (text.empty()) {  // not reached: a fine precision always round-trips
+        std::ostringstream stream;
+        stream << std::fixed << std::setprecision(3) << alpha;
+        text = stream.str();
+    }
+    if (text.find('.') != std::string::npos) {
+        while (!text.empty() && text.back() == '0') text.pop_back();
+        if (!text.empty() && text.back() == '.') text.pop_back();
+    }
+    return "rgba(" + std::to_string(static_cast<int>(c.r)) + ", " +
+           std::to_string(static_cast<int>(c.g)) + ", " +
+           std::to_string(static_cast<int>(c.b)) + ", " + text + ")";
+}
+
 void setup_canvas_2d_context(Iface& I) {
     const bool offscreen = std::string_view(I.def.name) == "OffscreenCanvasRenderingContext2D";
     const char* owner_slot = offscreen ? "offscreen2dCanvas" : "html2dCanvas";
@@ -5507,6 +5855,81 @@ void setup_canvas_2d_context(Iface& I) {
         define_accessor_value(I.proto, "direction", getter, setter);
     }
     {
+        // The four shadow members are shared prototype accessors like
+        // globalAlpha: brand-checked before any conversion, shadowColor
+        // converting as a DOMString and the three lengths as unrestricted
+        // doubles, each with this property's prefix. An unparseable colour
+        // is ignored and the previous colour retained; a blur that is
+        // negative or non-finite is ignored, as are non-finite offsets;
+        // accepted lengths are narrowed through float, as Blink stores
+        // them. There is no document-lifetime rejection, like globalAlpha:
+        // Chromium resets a discarded HTML context's shadow fields when
+        // its document goes away (discard_canvas_document below) and later
+        // setters still work there.
+        static constexpr std::array<const char*, 4> shadow_names = {
+            "shadowColor", "shadowBlur", "shadowOffsetX", "shadowOffsetY"};
+        for (int which = 0; which < 4; ++which) {
+            const char* name = shadow_names[which];
+            const std::string prefix = std::string("Failed to set the '") + name +
+                "' property on '" + interface_name + "': ";
+            const std::string getter_name = std::string("get ") + name;
+            const std::string setter_name = std::string("set ") + name;
+            JsValue getter = js_make_method(getter_name.c_str(), 0,
+                [owner_slot, interface_name, which](Args) {
+                const JsValue receiver = JsValue::current_this();
+                JsObject* error_prototype = JsValue::current_captured()[0].property_cell();
+                auto context = receiver.canvas_context();
+                if (!context || !slot(receiver, owner_slot))
+                    js_throw_type_error("Illegal invocation", error_prototype);
+                if (which == 0) return str(shadow_colour_string(context->shadow_color));
+                return num(which == 1 ? context->shadow_blur
+                         : which == 2 ? context->shadow_offset_x
+                                      : context->shadow_offset_y);
+            });
+            JsValue setter = js_make_method(setter_name.c_str(), 1,
+                [owner_slot, prefix, which](Args args) {
+                const JsValue receiver = JsValue::current_this();
+                JsObject* error_prototype = JsValue::current_captured()[0].property_cell();
+                auto context = receiver.canvas_context();
+                if (!context || !slot(receiver, owner_slot))
+                    js_throw_type_error("Illegal invocation", error_prototype);
+                const JsValue value = args.size() ? args[0] : undefined();
+                if (which == 0) {
+                    const std::string text =
+                        dom_string_value_to_string(value, error_prototype, prefix);
+                    Color parsed;
+                    if (Color::try_parse(text, parsed, Color::black()))
+                        context->shadow_color = parsed;
+                } else {
+                    const double number =
+                        dash_value_to_number(value, error_prototype, prefix);
+                    if (!std::isfinite(number)) return undefined();
+                    // Blink narrows through float with saturation at the
+                    // float range, not overflow to infinity (1e308 reads
+                    // back as the largest float).
+                    const double limit =
+                        static_cast<double>(std::numeric_limits<float>::max());
+                    const float narrowed = static_cast<float>(
+                        std::clamp(number, -limit, limit));
+                    if (which == 1) {
+                        if (number < 0.0) return undefined();
+                        context->shadow_blur = static_cast<double>(narrowed);
+                    } else if (which == 2) {
+                        context->shadow_offset_x = narrowed;
+                    } else {
+                        context->shadow_offset_y = narrowed;
+                    }
+                }
+                return undefined();
+            });
+            const JsValue type_error_prototype = JsValue::make_object(
+                I.realm.intrinsics->error_protos[static_cast<int>(JsErrorKind::TypeError)]);
+            getter.set_payload_captured({type_error_prototype});
+            setter.set_payload_captured({type_error_prototype});
+            define_accessor_value(I.proto, name, getter, setter);
+        }
+    }
+    {
         // textAlign is a shared prototype accessor like direction:
         // brand-checked before any conversion, converting its value as a
         // DOMString with this property's prefix. Only the exact enum
@@ -5784,6 +6207,7 @@ void associate_canvas_2d(Realm& realm, const JsValue& context, const JsValue& ca
         state->canvas = element;
         if (auto document = element ? element->owner_document() : nullptr)
             state->lost = document->has_window() && !browsing_realm_of(*document);
+        if (state->lost && context.canvas_context()) context.canvas_context()->discard_html_document();
         JsValue value = JsValue::make_object();
         value.object_val->exotic = state;
         set_slot(context, "canvasCoordinateLifetime", value);
@@ -5797,7 +6221,7 @@ void associate_canvas_2d(Realm& realm, const JsValue& context, const JsValue& ca
     // The renderer's standalone JS bridge still supplies its legacy methods;
     // DOM contexts expose only the realm's shared operations, never those
     // captured-owner closures. Do not disturb other legacy context members.
-    for (const char* name : {"createLinearGradient", "createRadialGradient", "createConicGradient", "measureText", "getLineDash", "setLineDash", "lineDashOffset", "globalAlpha", "imageSmoothingEnabled", "imageSmoothingQuality", "direction", "font", "reset", "beginPath", "closePath", "moveTo", "lineTo", "rect", "bezierCurveTo", "quadraticCurveTo", "arc", "arcTo", "ellipse", "roundRect", "save", "restore", "textAlign", "textBaseline", "lineCap", "lineJoin", "miterLimit"})
+    for (const char* name : {"createLinearGradient", "createRadialGradient", "createConicGradient", "measureText", "getLineDash", "setLineDash", "lineDashOffset", "globalAlpha", "imageSmoothingEnabled", "imageSmoothingQuality", "direction", "font", "reset", "beginPath", "closePath", "moveTo", "lineTo", "rect", "bezierCurveTo", "quadraticCurveTo", "arc", "arcTo", "ellipse", "roundRect", "save", "restore", "textAlign", "textBaseline", "lineCap", "lineJoin", "miterLimit", "shadowColor", "shadowBlur", "shadowOffsetX", "shadowOffsetY"})
         context.property_cell()->properties.erase(name);
     if (!offscreen) {
         // These four attributes are now prototype members (save/restore are
@@ -6966,14 +7390,23 @@ void discard_canvas_document(const Document& document) {
         if (!state) return true;
         if (auto canvas = state->canvas.lock(); canvas && canvas->owner_document().get() == &document && !state->lost) {
             state->lost = true;
-            // Chromium resets a retained HTML context's smoothing fields when
-            // its document goes away, but later setters still work (and an
-            // authored conversion that discards it may write the new value).
-            // Only these fields are touched; offscreen and other members are
-            // independent of this bounded change.
+            // Chromium resets a retained HTML context's smoothing fields
+            // when its document goes away, and its shadow fields too
+            // (Phase 1665), but later setters still work (and an authored
+            // conversion that discards it may write the new value). Only
+            // these fields are touched; offscreen and other members are
+            // independent of this bounded change. The current path is also
+            // discarded, so a retained context cannot close or query a path
+            // that belonged to the ended document (Phase 1724).
             if (auto context = canvas->canvas_context()) {
+                context->discard_html_document();
+                context->begin_path();
                 context->image_smoothing_enabled = true;
                 context->image_smoothing_quality = "low";
+                context->shadow_blur = 0.0;
+                context->shadow_color = Color(0, 0, 0, 0);
+                context->shadow_offset_x = 0.0f;
+                context->shadow_offset_y = 0.0f;
             }
         }
         return false;

@@ -46,6 +46,7 @@ OGG_DIR = os.path.join(ROOT, "tests", "media", "ogg")
 ORACLE_JSON = os.path.join(ROOT, "tests", "conformance", "media_webgl_codecs.json")
 MP3_JSON = os.path.join(ROOT, "tests", "conformance", "media_demux_mp3.json")
 TS_JSON = os.path.join(ROOT, "tests", "conformance", "media_demux_ts.json")
+PS_JSON = os.path.join(ROOT, "tests", "conformance", "media_demux_ps.json")
 
 VENV = "/tmp/venv/bin/python"
 
@@ -818,11 +819,15 @@ print(json.dumps({"packets": n, "rate": int(r.streams[0].codec_context.sample_ra
     if xing is not None:
         expect["xing_frames"] = xing[0]
         expect["xing_bytes"] = xing[1]
+    dec = decode_truth(dest)
+    expect["decode"] = {"layer": 3, "pcm_written": True,
+                        "pcm_frames": dec["samples"], "pcm_md5": dec["md5"],
+                        "max_diff_bound": 1}
     return {
         "name": "cbr_44100.mp3",
         "path": "tests/media/mp3/cbr_44100.mp3",
         "kind": "mp3",
-        "made_by": "PyAV (ffmpeg) mux of libmp3lame CBR 128 kbps mono 44.1 kHz, 1 s; the decode is refused here (no MP3 decoder), the frame walk is graded against ffmpeg's demux",
+        "made_by": "PyAV (ffmpeg) mux of libmp3lame CBR 128 kbps mono 44.1 kHz, 1 s; the frame walk and the MPEG-1 Layer III decode are graded against ffmpeg",
         "pyav_opens": True,
         "expect": expect,
         "note": "the container's duration is frames times samples per frame; ffmpeg's "
@@ -871,6 +876,10 @@ print(json.dumps({"packets": n, "rate": int(r.streams[0].codec_context.sample_ra
     if xing is not None:
         expect["xing_frames"] = xing[0]
         expect["xing_bytes"] = xing[1]
+    dec = decode_truth(dest)
+    expect["decode"] = {"layer": 3, "pcm_written": True,
+                        "pcm_frames": dec["samples"] // 2, "pcm_md5": dec["md5"],
+                        "max_diff_bound": 1}
     return {
         "name": "vbr_44100.mp3",
         "path": "tests/media/mp3/vbr_44100.mp3",
@@ -880,6 +889,87 @@ print(json.dumps({"packets": n, "rate": int(r.streams[0].codec_context.sample_ra
         "expect": expect,
         "note": "the Xing count is lame's own (its delay frame is outside it), the "
                 "frame walk's count is the file's; both are graded as recorded facts",
+    }
+
+
+def build_lsf_cbr_mp3(tmpdir: str, name: str, rate: int, layout: str,
+                      bitrate: int, version: str) -> dict:
+    """One LSF (MPEG-2/2.5) Layer III CBR fixture: a second of gated
+    sines in 576-sample chunks, so the encoder's window switching and
+    the extension's 576-sample granules are both exercised."""
+    script = r'''
+import av, numpy as np, json, sys
+out = av.open(sys.argv[1], 'w', format='mp3')
+st = out.add_stream('libmp3lame', rate=__RATE__)
+st.bit_rate = __BITRATE__
+st.layout = '__LAYOUT__'
+pos = 0
+gate = __RATE__ // 20
+while pos < __RATE__:
+    t = np.arange(576) + pos
+    g = np.where((t // gate) % 2 == 0, 1.0, 0.12)
+    w1 = (14000 * np.sin(2*np.pi*440*t/__RATE__) * g).astype(np.int16)
+    if '__LAYOUT__' == 'mono':
+        arr = w1.reshape(1, -1)
+    else:
+        g2 = np.where(((t + gate//2) // gate) % 2 == 0, 1.0, 0.12)
+        w2 = (12000 * np.sin(2*np.pi*554*t/__RATE__) * g2).astype(np.int16)
+        arr = np.empty((1, 1152), dtype=np.int16)
+        arr[0, 0::2] = w1
+        arr[0, 1::2] = w2
+    f = av.AudioFrame.from_ndarray(arr, format='s16', layout='__LAYOUT__')
+    f.sample_rate = __RATE__
+    for p in st.encode(f): out.mux(p)
+    pos += 576
+for p in st.encode(None): out.mux(p)
+out.close()
+r = av.open(sys.argv[1])
+n = sum(1 for _ in r.demux(audio=0))
+print(json.dumps({"packets": n, "rate": int(r.streams[0].codec_context.sample_rate),
+                  "duration_us": int(r.duration or 0)}))
+'''
+    script = (script.replace("__RATE__", str(rate))
+                    .replace("__BITRATE__", str(bitrate))
+                    .replace("__LAYOUT__", layout))
+    path = os.path.join(tmpdir, name)
+    out = subprocess.run([VENV, "-c", script, path], capture_output=True, text=True)
+    if out.returncode != 0:
+        raise AssertionError(f"PyAV mux failed: {out.stderr[-400:]}")
+    truth = json.loads(out.stdout.strip().splitlines()[-1])
+    dest = os.path.join(ROOT, "tests", "media", "mp3", name)
+    if os.path.exists(dest):
+        raise AssertionError(f"{name} already exists; the generator never overwrites")
+    os.replace(path, dest)
+    data = open(dest, "rb").read()
+    xing = scan_xing(data)
+    channels = 1 if layout == "mono" else 2
+    expect = {"container": "mp3", "status": "Ok", "version": version, "layer": 3,
+              "bitrate": bitrate // 1000, "rate": rate, "channels": channels,
+              "frames": truth["packets"],
+              "pyav_packets": truth["packets"],
+              "samples_per_frame": 576,
+              "has_xing": xing is not None,
+              "duration_ns_at_least": 40000000,
+              "pyav_duration_us": truth["duration_us"]}
+    if xing is not None:
+        expect["xing_frames"] = xing[0]
+        expect["xing_bytes"] = xing[1]
+    dec = decode_truth(dest)
+    expect["decode"] = {"layer": 3, "pcm_written": True,
+                        "pcm_frames": dec["samples"] // channels,
+                        "pcm_md5": dec["md5"], "max_diff_bound": 1}
+    return {
+        "name": name,
+        "path": f"tests/media/mp3/{name}",
+        "kind": "mp3",
+        "made_by": (f"PyAV (ffmpeg) mux of libmp3lame CBR {bitrate // 1000} kbps "
+                    f"{layout} {rate} Hz, 1 s of gated sines (the gating forces "
+                    f"window switching); the frame walk and the {version} Layer III "
+                    "decode are graded against ffmpeg"),
+        "pyav_opens": True,
+        "expect": expect,
+        "note": "the container's duration is frames times samples per frame; ffmpeg's "
+                "is shorter by the encoder's delay, which is its own fact",
     }
 
 
@@ -894,6 +984,7 @@ def build_xing_hand_mp3(tmpdir: str) -> dict:
     if os.path.exists(dest):
         raise AssertionError("xing_hand_44100.mp3 already exists; the generator never overwrites")
     open(dest, "wb").write(data)
+    dec = decode_truth(dest)
     return {
         "name": "xing_hand_44100.mp3",
         "path": "tests/media/mp3/xing_hand_44100.mp3",
@@ -907,7 +998,10 @@ def build_xing_hand_mp3(tmpdir: str) -> dict:
                    "frame0_size": 417, "frame1_size": 418,
                    "frame1_sample": 1152, "frameN_sample": 10368,
                    "has_xing": True, "xing_frames": 10, "xing_bytes": 10 * 418,
-                   "duration_ns": 11520 * 1_000_000_000 // 44100},
+                   "duration_ns": 11520 * 1_000_000_000 // 44100,
+                  "decode": {"layer": 3, "pcm_written": True,
+                             "pcm_frames": dec["samples"], "pcm_md5": dec["md5"],
+                             "max_diff_bound": 1}},
     }
 
 
@@ -986,6 +1080,9 @@ DECODE_TRUTH_SCRIPT = (
     "    interleaved = np.concatenate([a.T.reshape(-1) for a in arrays])\n"
     "else:\n"
     "    interleaved = np.concatenate([fr.to_ndarray().reshape(-1) for fr in frames])\n"
+    "if interleaved.dtype != np.int16:\n"
+    "    interleaved = np.clip(np.rint(interleaved.astype(np.float64)*32768),\n"
+    "                          -32768, 32767).astype('<i2')\n"
     "print(json.dumps({'frames': len(frames), 'samples': int(len(interleaved)),\n"
     "                  'demux': n,\n"
     "                  'md5': hashlib.md5(interleaved.tobytes()).hexdigest()}))\n"
@@ -1087,6 +1184,158 @@ def build_layer2_encoded(tmpdir):
                               "max_diff_bound": 1}},
     }
 
+
+
+def hand_l1_lsf_stream(frames, pad_fn, sf0=0):
+    """A hand-built MPEG-2 Layer I stream (the low-sampling-frequency
+    extension): 128 kbps mono 22.05 kHz, band 0 allocated at 4 sample
+    bits, the rest silent, one scalefactor, twelve granules."""
+    out = bytearray()
+    kbps, hz = 128, 22050
+    for f in range(frames):
+        pad = pad_fn(f)
+        h = bytes([0xFF, 0xF7, (8 << 4) | (pad << 1), 0xC0])  # MPEG-2, Layer I, idx 8, rate idx 0
+        bits = []
+        for i in range(32):
+            val = 3 if i == 0 else 0
+            for k in range(3, -1, -1): bits.append((val >> k) & 1)
+        for k in range(5, -1, -1): bits.append((sf0 >> k) & 1)
+        for z in range(12):
+            val = (z % 8) + 2
+            for k in range(3, -1, -1): bits.append((val >> k) & 1)
+        while len(bits) % 8: bits.append(0)
+        payload = bytearray()
+        for i in range(0, len(bits), 8):
+            b = 0
+            for k in range(8): b = (b << 1) | bits[i + k]
+            payload.append(b)
+        size = (12 * kbps * 1000 // hz + pad) * 4
+        out += bytes(h) + bytes(payload) + bytes(size - len(h) - len(payload))
+    return bytes(out)
+
+
+def hand_l2_lsf25_stream(frames, vals_fn, sf_fn):
+    """A hand-built MPEG-2.5 Layer II stream: 32 kbps mono 11.025 kHz
+    (the LSF fifth allocation table, thirty subbands), band 0 at the
+    grouped three-level class, one scalefactor selection naming a
+    single factor."""
+    out = bytearray()
+    base = 144 * 32000 // 11025
+    alloc_bits = [4] * 4 + [3] * 7 + [2] * 19   # table 4's per-band code widths
+    for f in range(frames):
+        h = bytes([0xFF, 0xE5, (4 << 4), 0xC0])  # MPEG-2.5, Layer II, idx 4, rate idx 0
+        bits = []
+        for i in range(30):
+            val = 1 if i == 0 else 0
+            for k in range(alloc_bits[i] - 1, -1, -1): bits.append((val >> k) & 1)
+        for k in range(1, -1, -1): bits.append((2 >> k) & 1)
+        for k in range(5, -1, -1): bits.append((sf_fn(f) >> k) & 1)
+        for z in range(12):
+            s0, s1, s2 = vals_fn(f, z)
+            code = s0 + 3 * s1 + 9 * s2
+            for k in range(4, -1, -1): bits.append((code >> k) & 1)
+        while len(bits) % 8: bits.append(0)
+        payload = bytearray()
+        for i in range(0, len(bits), 8):
+            b = 0
+            for k in range(8): b = (b << 1) | bits[i + k]
+            payload.append(b)
+        out += bytes(h) + bytes(payload) + bytes(base - len(h) - len(payload))
+    return bytes(out)
+
+
+def build_layer1_lsf_hand(tmpdir):
+    dest = os.path.join(ROOT, "tests", "media", "mp3", "layer1_lsf_hand.mp3")
+    data = hand_l1_lsf_stream(10, lambda f: f % 2)
+    open(dest, "wb").write(data)
+    truth = decode_truth(dest)
+    return {
+        "name": "layer1_lsf_hand.mp3",
+        "path": "tests/media/mp3/layer1_lsf_hand.mp3",
+        "kind": "mp3",
+        "made_by": "hand-built (ISO/IEC 13818-3 Layer I): ten MPEG-2 128 kbps 22.05 kHz mono "
+                   "frames, band 0 allocated at 4 sample bits, the rest silent, scalefactor 0, "
+                   "one padded every second",
+        "pyav_opens": True,
+        "expect": {"container": "mp3", "status": "Ok", "version": "MPEG2", "layer": 1,
+                   "bitrate": 128, "rate": 22050, "channels": 1, "frames": 10,
+                   "samples_per_frame": 384,
+                   "decode": {"layer": 1, "pcm_written": True,
+                              "pcm_frames": truth["samples"], "pcm_md5": truth["md5"],
+                              "max_diff_bound": 1}},
+    }
+
+
+def build_layer2_lsf25_hand(tmpdir):
+    dest = os.path.join(ROOT, "tests", "media", "mp3", "layer2_lsf25_hand.mp3")
+    data = hand_l2_lsf25_stream(10, lambda f, z: ((3 * f + z) % 3, z % 3, (z + f) % 3),
+                                lambda f: f % 7)
+    open(dest, "wb").write(data)
+    truth = decode_truth(dest)
+    return {
+        "name": "layer2_lsf25_hand.mp3",
+        "path": "tests/media/mp3/layer2_lsf25_hand.mp3",
+        "kind": "mp3",
+        "made_by": "hand-built (ISO/IEC 13818-3 Layer II): ten MPEG-2.5 32 kbps 11.025 kHz mono "
+                   "frames (the LSF fifth allocation table, thirty subbands), band 0 at the "
+                   "grouped three-level class, per-frame scalefactors cycling 0-6",
+        "pyav_opens": True,
+        "expect": {"container": "mp3", "status": "Ok", "version": "MPEG2.5", "layer": 2,
+                   "bitrate": 32, "rate": 11025, "channels": 1, "frames": 10,
+                   "samples_per_frame": 1152,
+                   "decode": {"layer": 2, "pcm_written": True,
+                              "pcm_frames": truth["samples"], "pcm_md5": truth["md5"],
+                              "max_diff_bound": 1}},
+    }
+
+
+def build_layer2_lsf_encoded(tmpdir, name, rate, layout, bit_rate, channels, made_by):
+    script = (
+        "import av, numpy as np, sys\n"
+        "out = av.open(sys.argv[1], 'w', format='mp2')\n"
+        f"st = out.add_stream('mp2', rate={rate})\n"
+        f"st.bit_rate = {bit_rate}\n"
+        f"st.layout = '{layout}'\n"
+        "pos = 0\n"
+        f"while pos < {rate}:\n"
+        "    sig = (12000*np.sin(2*np.pi*440*(np.arange(1152)+pos)/RATE)).astype(np.int16)\n"
+        "    if CH == 2:\n"
+        "        arr = np.stack([sig, (sig // 2)])\n"
+        "        f = av.AudioFrame.from_ndarray(arr, format='s16p', layout='stereo')\n"
+        "    else:\n"
+        "        arr = sig\n"
+        "        f = av.AudioFrame.from_ndarray(arr.reshape(1,-1), format='s16', layout='mono')\n"
+        f"    f.sample_rate = {rate}\n"
+        "    for p in st.encode(f): out.mux(p)\n"
+        "    pos += 1152\n"
+        "for p in st.encode(None): out.mux(p)\n"
+        "out.close()\n"
+    ).replace("RATE", str(rate)).replace("CH", str(channels))
+    path = os.path.join(tmpdir, name)
+    out = subprocess.run([VENV, "-c", script, path], capture_output=True, text=True)
+    if out.returncode != 0:
+        raise AssertionError("PyAV mp2 LSF mux failed: " + out.stderr[-300:])
+    dest = os.path.join(ROOT, "tests", "media", "mp3", name)
+    os.replace(path, dest)
+    truth = decode_truth(dest)
+    return {
+        "name": name,
+        "path": "tests/media/mp3/" + name,
+        "kind": "mp3",
+        "made_by": made_by,
+        "pyav_opens": True,
+        "expect": {"container": "mp3", "status": "Ok", "version": "MPEG2", "layer": 2,
+                   "bitrate": bit_rate // 1000, "rate": rate, "channels": channels,
+                   "frames": truth["frames"],
+                   "pyav_packets": truth["demux"],
+                   "samples_per_frame": 1152,
+                   # pcm_frames counts frames per channel; the truth script's
+                   # sample count spans channels.
+                   "decode": {"layer": 2, "pcm_written": True,
+                              "pcm_frames": truth["samples"] // channels,
+                              "pcm_md5": truth["md5"],
+                              "max_diff_bound": 1}},
+    }
 
 
 # --- an independent MPEG-TS writer (the hand-built TS fixtures) ------------------
@@ -1366,6 +1615,384 @@ def build_ts_refusals():
     return out
 
 
+class PsBitWriter:
+    """MSB-first bit writer for the pack and system headers, whose
+    fields are not byte-aligned (the #1591 suite's writer, ported)."""
+
+    def __init__(self):
+        self.out = bytearray()
+        self.acc = 0
+        self.nbits = 0
+
+    def put(self, value, count):
+        for i in range(count - 1, -1, -1):
+            self.acc = (self.acc << 1) | ((value >> i) & 1)
+            self.nbits += 1
+            if self.nbits == 8:
+                self.out.append(self.acc)
+                self.acc = 0
+                self.nbits = 0
+
+    def flush(self):
+        if self.nbits:
+            self.out.append(self.acc << (8 - self.nbits))
+            self.acc = 0
+            self.nbits = 0
+
+    def bytes(self):
+        return bytes(self.out)
+
+
+def pack_mpeg2_ps(scr, scr_ext, mux_rate, stuffing):
+    w = PsBitWriter()
+    w.put(0x000001BA, 32)
+    w.put(0x1, 2)
+    w.put((scr >> 30) & 0x07, 3)
+    w.put(1, 1)
+    w.put((scr >> 15) & 0x7FFF, 15)
+    w.put(1, 1)
+    w.put(scr & 0x7FFF, 15)
+    w.put(1, 1)
+    w.put(scr_ext & 0x1FF, 9)
+    w.put(1, 1)
+    w.put(mux_rate & 0x3FFFFF, 22)
+    w.put(1, 1)
+    w.put(1, 1)
+    w.put(0x1F, 5)
+    w.put(stuffing & 0x07, 3)
+    w.flush()
+    return w.bytes() + b"\xff" * stuffing
+
+
+def pack_mpeg1_ps(scr, mux_rate):
+    w = PsBitWriter()
+    w.put(0x000001BA, 32)
+    w.put(0x2, 4)
+    w.put((scr >> 30) & 0x07, 3)
+    w.put(1, 1)
+    w.put((scr >> 15) & 0x7FFF, 15)
+    w.put(1, 1)
+    w.put(scr & 0x7FFF, 15)
+    w.put(1, 1)
+    w.put(1, 1)
+    w.put(mux_rate & 0x3FFFFF, 22)
+    w.put(1, 1)
+    w.flush()
+    return w.bytes()
+
+
+def system_header_ps(rate_bound, audio_bound, video_bound, entries):
+    w = PsBitWriter()
+    w.put(0x000001BB, 32)
+    w.put(6 + 3 * len(entries), 16)
+    w.put(1, 1)
+    w.put(rate_bound & 0x3FFFFF, 22)
+    w.put(1, 1)
+    w.put(audio_bound & 0x3F, 6)
+    w.put(0, 1)  # fixed flag
+    w.put(0, 1)  # CSPS flag
+    w.put(0, 1)  # audio lock
+    w.put(0, 1)  # video lock
+    w.put(1, 1)
+    w.put(video_bound & 0x1F, 5)
+    w.put(0, 1)  # packet rate restriction
+    w.put(0x7F, 7)
+    for stream_id, scale, size in entries:
+        w.put(stream_id, 8)
+        w.put(3, 2)
+        w.put(scale & 1, 1)
+        w.put(size & 0x1FFF, 13)
+    w.flush()
+    return w.bytes()
+
+
+def psm_ps(entries, version, current):
+    body = bytearray([(0x80 if current else 0x00) | (version & 0x1F), 0xFF])
+    body += struct.pack(">H", 0)  # program stream info length: none
+    body += struct.pack(">H", len(entries) * 4)
+    for stream_type, stream_id in entries:
+        body += bytes([stream_type, stream_id])
+        body += struct.pack(">H", 0)  # elementary stream info length: none
+    head = bytes([0x00, 0x00, 0x01, 0xBC]) + struct.pack(">H", len(body) + 4)
+    # The CRC covers the length field and the body that follows it.
+    crc = crc32_mpeg(head[4:] + bytes(body))
+    return head + bytes(body) + struct.pack(">I", crc)
+
+
+def pes_mpeg2_ps(stream_id, coded, has_pts, pts, has_dts=False, dts=0):
+    stamps = b""
+    if has_pts:
+        stamps += pes_stamp(0x3 if has_dts else 0x2, pts)
+    if has_dts:
+        stamps += pes_stamp(0x1, dts)
+    pes = bytearray([0x00, 0x00, 0x01, stream_id])
+    pes += struct.pack(">H", 3 + len(stamps) + len(coded))
+    pes += bytes([0x80, (0x80 if has_pts else 0x00) | (0x40 if has_dts else 0x00), len(stamps)])
+    pes += stamps + coded
+    return bytes(pes)
+
+
+def pes_mpeg1_ps(stream_id, coded, has_pts, pts, has_dts=False, dts=0,
+                 stuffing=0, buffer_field=False):
+    pes = bytearray([0x00, 0x00, 0x01, stream_id])
+    header = bytearray(b"\xff" * stuffing)
+    if buffer_field:
+        header += bytes([0x40, 0x00])  # '01', scale 0, buffer size high bits 0
+    if has_pts:
+        header += pes_stamp(0x3 if has_dts else 0x2, pts)
+        if has_dts:
+            header += pes_stamp(0x1, dts)
+    else:
+        header.append(0x0F)
+    pes += struct.pack(">H", len(header) + len(coded))
+    pes += header + coded
+    return bytes(pes)
+
+
+def padding_ps(length):
+    return bytes([0x00, 0x00, 0x01, 0xBE]) + struct.pack(">H", length) + b"\xff" * length
+
+
+def private2_ps(data):
+    return bytes([0x00, 0x00, 0x01, 0xBF]) + struct.pack(">H", len(data)) + data
+
+
+def build_ps_hand(tmpdir):
+    """A hand-built PS in the MPEG-2 pack dialect: a pack, a system
+    header naming both buffer bounds, a PSM (H.264 video on 0xE0, MP2
+    audio on 0xC0), an MPEG-2 video PES with PTS and DTS, a padding
+    packet, an MPEG-1 audio PES, a private-stream packet, an MPEG-1
+    private-stream-1 PES, a second pack with a stamp-less audio PES,
+    and the program end code. Every expected value is the layout's
+    own arithmetic."""
+    stream = bytearray()
+    offsets = {}
+
+    def append(chunk):
+        at = len(stream)
+        stream.extend(chunk)
+        return at
+
+    append(pack_mpeg2_ps(90000, 0, 100000, 3))
+    append(system_header_ps(100000, 1, 1, [(0xE0, 1, 230), (0xC0, 0, 32)]))
+    append(psm_ps([(0x1B, 0xE0), (0x03, 0xC0)], 0, True))
+    offsets["video"] = append(pes_mpeg2_ps(0xE0, b"\xab" * 40, True, 180000, True, 180000))
+    append(padding_ps(7))
+    append(pes_mpeg1_ps(0xC0, b"\xcd" * 20, True, 179000, stuffing=2, buffer_field=True))
+    append(private2_ps(b"\x77" * 5))
+    append(pes_mpeg1_ps(0xBD, b"\xef" * 4, False, 0))
+    append(pack_mpeg2_ps(270000, 0, 100000, 0))
+    append(pes_mpeg2_ps(0xC0, b"\x42" * 10, False, 0))
+    append(bytes([0x00, 0x00, 0x01, 0xB9]))
+    data = bytes(stream)
+    dest = os.path.join(ROOT, "tests", "media", "ps", "ps_hand.ps")
+    if os.path.exists(dest):
+        raise AssertionError("ps_hand.ps already exists; the generator never overwrites")
+    open(dest, "wb").write(data)
+    return {
+        "name": "ps_hand.ps",
+        "path": "tests/media/ps/ps_hand.ps",
+        "kind": "ps",
+        "made_by": "hand-built (ISO/IEC 13818-1 §2.5, ISO/IEC 11172-1 §2.3/§2.4): two MPEG-2 packs "
+                   "(SCR 90000 then 270000, mux rate 100000), a system header, a PSM "
+                   "(stream_type 0x1B on 0xE0, 0x03 on 0xC0), an MPEG-2 video PES "
+                   "(payload 40, PTS=DTS=180000), padding, an MPEG-1 audio PES, a private "
+                   "stream 2 packet, an MPEG-1 private-stream-1 PES, a stamp-less audio PES, "
+                   "the program end code",
+        "pyav_opens": False,
+        "expect": {"container": "mpegps", "status": "Ok",
+                   "packs": 2, "packs_mpeg1": 0, "packs_mpeg2": 2,
+                   "mux_rate": 100000, "first_scr": 90000, "last_scr": 270000,
+                   "system_headers": 1, "rate_bound": 100000,
+                   "audio_bound": 1, "video_bound": 1, "padding_bytes": 7,
+                   "has_psm": 1, "psm_version": 0,
+                   "tracks": 3,
+                   "track0_stream_id": 0xE0, "track0_kind": "video",
+                   "track0_codec": "H.264 video", "track0_samples": 1,
+                   "track0_buffer_bound": 1, "track0_buffer_scale": 1,
+                   "track0_buffer_size": 230,
+                   "sample0_offset": offsets["video"],
+                   "sample0_pes_size": 59, "sample0_payload_size": 40,
+                   "sample0_has_pts": 1, "sample0_pts": 180000,
+                   "sample0_has_dts": 1, "sample0_dts": 180000,
+                   "sampleN_pts": 1, "sampleN_pts_value": 180000,
+                   "decode": {"pcm_written": False, "reason_contains": "compressed codec"}},
+    }
+
+
+def build_ps_mpeg1_hand(tmpdir):
+    """A hand-built PS in the MPEG-1 pack dialect: one pack, one
+    MPEG-1 audio PES naming no map, so the track is named by its
+    stream id's range."""
+    stream = bytearray(pack_mpeg1_ps(123456, 777))
+    at = len(stream)
+    stream += pes_mpeg1_ps(0xC0, b"\x11" * 5, True, 999)
+    append_end = bytes([0x00, 0x00, 0x01, 0xB9])
+    stream += append_end
+    data = bytes(stream)
+    dest = os.path.join(ROOT, "tests", "media", "ps", "ps_mpeg1_hand.ps")
+    if os.path.exists(dest):
+        raise AssertionError("ps_mpeg1_hand.ps already exists; the generator never overwrites")
+    open(dest, "wb").write(data)
+    return {
+        "name": "ps_mpeg1_hand.ps",
+        "path": "tests/media/ps/ps_mpeg1_hand.ps",
+        "kind": "ps",
+        "made_by": "hand-built (ISO/IEC 11172-1 §2.3): one MPEG-1 pack (SCR 123456, mux rate 777) "
+                   "and one MPEG-1 audio PES (payload 5, PTS 999), no system header and no PSM",
+        "pyav_opens": False,
+        "expect": {"container": "mpegps", "status": "Ok",
+                   "packs": 1, "packs_mpeg1": 1, "packs_mpeg2": 0,
+                   "mux_rate": 777, "first_scr": 123456, "last_scr": 123456,
+                   "system_headers": 0, "rate_bound": 0,
+                   "audio_bound": 0, "video_bound": 0, "padding_bytes": 0,
+                   "has_psm": 0, "psm_version": -1,
+                   "tracks": 1,
+                   "track0_stream_id": 0xC0, "track0_kind": "audio",
+                   "track0_codec": "audio stream", "track0_samples": 1,
+                   "track0_buffer_bound": 0,
+                   "sample0_offset": at,
+                   "sample0_pes_size": 16, "sample0_payload_size": 5,
+                   "sample0_has_pts": 1, "sample0_pts": 999,
+                   "sample0_has_dts": 0,
+                   "sampleN_pts": 1, "sampleN_pts_value": 999,
+                   "decode": {"pcm_written": False, "reason_contains": "compressed codec"}},
+    }
+
+
+def build_ps_muxed(tmpdir):
+    script = (
+        "import av, numpy as np, sys\n"
+        "out = av.open(sys.argv[1], 'w', format='vob')\n"
+        "st = out.add_stream('mp2', rate=44100)\n"
+        "st.bit_rate = 128000\n"
+        "st.layout = 'mono'\n"
+        "pos = 0\n"
+        "while pos < 44100:\n"
+        "    arr = (12000*np.sin(2*np.pi*440*(np.arange(1152)+pos)/44100)).astype(np.int16)\n"
+        "    f = av.AudioFrame.from_ndarray(arr.reshape(1,-1), format='s16', layout='mono')\n"
+        "    f.sample_rate = 44100\n"
+        "    for p in st.encode(f): out.mux(p)\n"
+        "    pos += 1152\n"
+        "for p in st.encode(None): out.mux(p)\n"
+        "out.close()\n"
+        "r = av.open(sys.argv[1])\n"
+        "import json\n"
+        "n = sum(1 for _ in r.demux())\n"
+        "print(json.dumps({'demux': n}))\n"
+    )
+    path = os.path.join(tmpdir, "ps_mp2_muxed.ps")
+    out = subprocess.run([VENV, "-c", script, path], capture_output=True, text=True)
+    if out.returncode != 0:
+        raise AssertionError("PyAV vob mux failed: " + out.stderr[-300:])
+    truth = json.loads(out.stdout.strip().splitlines()[-1])
+    dest = os.path.join(ROOT, "tests", "media", "ps", "ps_mp2_muxed.ps")
+    os.replace(path, dest)
+    data = open(dest, "rb").read()
+    # The engine's own read decides the facts the manifest expects.
+    probe = subprocess.run([os.path.join(ROOT, "build", "media_check"), "--probe-media", dest],
+                           capture_output=True, text=True)
+    kv = {}
+    for line in probe.stdout.splitlines():
+        if "=" in line:
+            k, v = line.split("=", 1)
+            kv[k.strip()] = v.strip()
+    expect = {"container": "mpegps", "status": "Ok",
+              "packs": int(kv.get("packs", "0")),
+              "packs_mpeg1": int(kv.get("packs_mpeg1", "0")),
+              "packs_mpeg2": int(kv.get("packs_mpeg2", "0")),
+              "mux_rate": int(kv.get("mux_rate", "0")),
+              "first_scr": int(kv.get("first_scr", "0")),
+              "last_scr": int(kv.get("last_scr", "0")),
+              "system_headers": int(kv.get("system_headers", "0")),
+              "rate_bound": int(kv.get("rate_bound", "0")),
+              "audio_bound": int(kv.get("audio_bound", "0")),
+              "video_bound": int(kv.get("video_bound", "0")),
+              "padding_bytes": int(kv.get("padding_bytes", "0")),
+              "has_psm": int(kv.get("has_psm", "0")),
+              "psm_version": int(kv.get("psm_version", "-1")),
+              "tracks": int(kv.get("tracks", "0")),
+              "track0_stream_id": int(kv.get("track0_stream_id", "0")),
+              "track0_kind": kv.get("track0_kind", ""),
+              "track0_codec": kv.get("track0_codec", ""),
+              "track0_samples": int(kv.get("track0_samples", "0")),
+              "track0_buffer_bound": int(kv.get("track0_buffer_bound", "0")),
+              "pyav_packets": truth["demux"],
+              "decode": {"pcm_written": False, "reason_contains": "compressed codec"}}
+    if kv.get("track0_buffer_bound") == "1":
+        expect["track0_buffer_scale"] = int(kv.get("track0_buffer_scale", "0"))
+        expect["track0_buffer_size"] = int(kv.get("track0_buffer_size", "0"))
+    if kv.get("track0_samples", "0") != "0":
+        expect["sample0_offset"] = int(kv.get("track0_sample0_offset", "0"))
+        expect["sample0_pes_size"] = int(kv.get("track0_sample0_pes_size", "0"))
+        expect["sample0_payload_size"] = int(kv.get("track0_sample0_payload_size", "0"))
+        expect["sample0_has_pts"] = int(kv.get("track0_sample0_has_pts", "0"))
+        if kv.get("track0_sample0_has_pts") == "1":
+            expect["sample0_pts"] = int(kv.get("track0_sample0_pts", "0"))
+        expect["sample0_has_dts"] = int(kv.get("track0_sample0_has_dts", "0"))
+        if kv.get("track0_sample0_has_dts") == "1":
+            expect["sample0_dts"] = int(kv.get("track0_sample0_dts", "0"))
+        expect["sampleN_pts"] = int(kv.get("track0_sampleN_pts", "0"))
+        if kv.get("track0_sampleN_pts") == "1":
+            expect["sampleN_pts_value"] = int(kv.get("track0_sampleN_pts_value", "0"))
+    return {
+        "name": "ps_mp2_muxed.ps",
+        "path": "tests/media/ps/ps_mp2_muxed.ps",
+        "kind": "ps",
+        "made_by": "ffmpeg's vob muxer (MP2 audio, 128 kbps mono 44.1 kHz, one second of a "
+                   "440 Hz sine) through the PyAV wheel; the engine's probe read the file's own "
+                   "facts at build time and the manifest records them",
+        "pyav_opens": True,
+        "expect": expect,
+    }
+
+
+def build_ps_refusals():
+    """The PS refusals, each broken one named way."""
+    out = []
+    # 1. a pack header with a cleared marker bit.
+    bad = bytearray(pack_mpeg2_ps(90000, 0, 100000, 0))
+    bad[4] = bad[4] & ~0x04
+    dest = os.path.join(ROOT, "tests", "media", "ps", "refused_marker.ps")
+    open(dest, "wb").write(bytes(bad))
+    out.append({"name": "refused_marker.ps", "path": "tests/media/ps/refused_marker.ps",
+                "kind": "ps", "made_by": "hand-built: the pack header's second marker bit is cleared",
+                "pyav_opens": False,
+                "expect": {"container": "mpegps", "status": "Malformed",
+                           "reason_contains": "marker bit"}})
+    # 2. a pack header cut short.
+    cut = pack_mpeg2_ps(90000, 0, 100000, 0)[:8]
+    dest = os.path.join(ROOT, "tests", "media", "ps", "refused_truncated_pack.ps")
+    open(dest, "wb").write(cut)
+    out.append({"name": "refused_truncated_pack.ps", "path": "tests/media/ps/refused_truncated_pack.ps",
+                "kind": "ps", "made_by": "hand-built: the pack header is cut at eight bytes",
+                "pyav_opens": False,
+                "expect": {"container": "mpegps", "status": "Malformed",
+                           "reason_contains": "truncated"}})
+    # 3. an unbounded PES packet (length 0): the parser refuses it
+    # Unsupported with its reason, as Phase 1591 recorded.
+    stream = bytearray(pack_mpeg2_ps(90000, 0, 100000, 0))
+    stream += bytes([0x00, 0x00, 0x01, 0xE0, 0x00, 0x00, 0x80, 0x00, 0x00])
+    dest = os.path.join(ROOT, "tests", "media", "ps", "refused_unbounded.ps")
+    open(dest, "wb").write(bytes(stream))
+    out.append({"name": "refused_unbounded.ps", "path": "tests/media/ps/refused_unbounded.ps",
+                "kind": "ps", "made_by": "hand-built: a video PES packet whose length is 0 (unbounded)",
+                "pyav_opens": False,
+                "expect": {"container": "mpegps", "status": "Unsupported",
+                           "reason_contains": "unbounded"}})
+    # 4. a PES packet cut past the file.
+    stream = bytearray(pack_mpeg2_ps(90000, 0, 100000, 0))
+    stream += pes_mpeg2_ps(0xE0, b"\xab" * 40, True, 1, False, 0)[:-3]
+    dest = os.path.join(ROOT, "tests", "media", "ps", "refused_pes_overrun.ps")
+    open(dest, "wb").write(bytes(stream))
+    out.append({"name": "refused_pes_overrun.ps", "path": "tests/media/ps/refused_pes_overrun.ps",
+                "kind": "ps", "made_by": "hand-built: the last three bytes of the video PES are missing",
+                "pyav_opens": False,
+                "expect": {"container": "mpegps", "status": "Malformed",
+                           "reason_contains": "runs past the file"}})
+    return out
+
+
 def build_mp3_refusals() -> list:
     """The MP3 refusals, each broken one named way."""
     out = []
@@ -1551,7 +2178,7 @@ def build_refusals(tmpdir: str, only: "str | None" = None) -> list:
 def main() -> int:
     ap = argparse.ArgumentParser(description="Build the media demux fixtures and their manifest")
     ap.add_argument("--dry-run", action="store_true")
-    ap.add_argument("--only", choices=("mp4", "ogg", "webm", "mp3", "ts"),
+    ap.add_argument("--only", choices=("mp4", "ogg", "webm", "mp3", "ts", "ps"),
                     help="build one container family only, and merge its manifest entries "
                          "with the others' recorded ones; existing files of that family "
                          "are removed first, the other families' bytes are never touched")
@@ -1582,10 +2209,32 @@ def main() -> int:
         with tempfile.TemporaryDirectory(prefix="litebird_media_demux_") as tmpdir:
             fixtures.append(build_cbr_mp3(tmpdir))
             fixtures.append(build_vbr_mp3(tmpdir))
+            fixtures.append(build_lsf_cbr_mp3(
+                tmpdir, "cbr_22050.mp3", 22050, "mono", 64000, "MPEG2"))
+            fixtures.append(build_lsf_cbr_mp3(
+                tmpdir, "cbr_24000.mp3", 24000, "stereo", 64000, "MPEG2"))
+            fixtures.append(build_lsf_cbr_mp3(
+                tmpdir, "cbr_16000.mp3", 16000, "mono", 64000, "MPEG2"))
+            fixtures.append(build_lsf_cbr_mp3(
+                tmpdir, "cbr_11025.mp3", 11025, "mono", 64000, "MPEG2.5"))
+            fixtures.append(build_lsf_cbr_mp3(
+                tmpdir, "cbr_12000.mp3", 12000, "stereo", 64000, "MPEG2.5"))
+            fixtures.append(build_lsf_cbr_mp3(
+                tmpdir, "cbr_8000.mp3", 8000, "mono", 64000, "MPEG2.5"))
             fixtures.append(build_xing_hand_mp3(tmpdir))
             fixtures.append(build_layer1_hand(tmpdir))
             fixtures.append(build_layer2_hand(tmpdir))
             fixtures.append(build_layer2_encoded(tmpdir))
+            fixtures.append(build_layer1_lsf_hand(tmpdir))
+            fixtures.append(build_layer2_lsf25_hand(tmpdir))
+            fixtures.append(build_layer2_lsf_encoded(
+                tmpdir, "layer2_lsf_encoded.mp3", 22050, "mono", 64000, 1,
+                "ffmpeg's mp2 encoder (MPEG-2 Layer II, 64 kbps mono 22.05 kHz, one "
+                "second of a 440 Hz sine) through the PyAV wheel"))
+            fixtures.append(build_layer2_lsf_encoded(
+                tmpdir, "layer2_lsf_stereo_encoded.mp3", 24000, "stereo", 96000, 2,
+                "ffmpeg's mp2 encoder (MPEG-2 Layer II, 96 kbps stereo 24 kHz, one "
+                "second of a 440 Hz sine) through the PyAV wheel"))
             fixtures.extend(build_mp3_refusals())
         with open(MP3_JSON, "w") as f:
             json.dump({
@@ -1619,6 +2268,28 @@ def main() -> int:
             }, f, indent=2)
             f.write("\n")
         print(f"Wrote {len(fixtures)} TS fixture(s) and the manifest into tests/conformance/media_demux_ts.json.")
+        return 0
+    if only == "ps":
+        ps_dir = os.path.join(ROOT, "tests", "media", "ps")
+        if os.path.isdir(ps_dir):
+            shutil.rmtree(ps_dir)
+        os.makedirs(ps_dir, exist_ok=True)
+        fixtures = []
+        with tempfile.TemporaryDirectory(prefix="litebird_media_demux_") as tmpdir:
+            fixtures.append(build_ps_hand(tmpdir))
+            fixtures.append(build_ps_mpeg1_hand(tmpdir))
+            fixtures.append(build_ps_muxed(tmpdir))
+            fixtures.extend(build_ps_refusals())
+        with open(PS_JSON, "w") as f:
+            json.dump({
+                "schema": "litebird.ps_demux_fixtures.v1",
+                "made_by": "tools/conformance/make_media_demux_fixtures.py --only ps; PyAV means the fixture "
+                           "was muxed by the PyAV wheel's ffmpeg, hand-built means the bytes were laid out "
+                           "by the script per ISO/IEC 13818-1 and ISO/IEC 11172-1; no fixture is overwritten by a rerun",
+                "fixtures": fixtures,
+            }, f, indent=2)
+            f.write("\n")
+        print(f"Wrote {len(fixtures)} PS fixture(s) and the manifest into tests/conformance/media_demux_ps.json.")
         return 0
     fixtures = []
     with tempfile.TemporaryDirectory(prefix="litebird_media_demux_") as tmpdir:

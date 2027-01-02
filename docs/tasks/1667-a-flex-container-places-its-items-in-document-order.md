@@ -20,13 +20,24 @@ places, and an item with a larger `order` goes to the end of it in both.
 
 ## What is open
 
-- The order of items in a line, in the main axis, for a row or a column,
-  and for `flex-wrap` (the line breaking follows the order too).
-- The order the items are painted and hit-tested in, which follows the same
-  list.
-- Not part of this task: `align-self: baseline` and `align-items: baseline`
-  (placement on the item baseline), and an `inline-flex` box's baseline rule,
-  which Phase 1546 settled.
+**Done in Phases 1667, 1696 and 1791**
+([phase](../phases/1667-a-flex-container-places-its-items-in-document-order.md),
+[finding](../findings/1667-a-flex-container-places-its-items-in-document-order.md),
+[phase](../phases/1696-a-flex-container-paints-its-items-in-order.md),
+[finding](../findings/1696-a-flex-container-paints-its-items-in-document-order.md),
+[phase](../phases/1791-a-flex-containers-items-take-their-order-in-every-direction.md),
+[finding](../findings/1791-task-1667-was-done-twice-and-stayed-open.md)):
+placement in order-modified order (1667), the same list painted
+(1696), and the boundaries neither held — column, column-reverse,
+wrap, wrap-reverse, column-wrap and rtl — measured and held by the
+1791 suite, all already correct on `main`; no engine change was
+needed.
+
+Hit-testing in that order remains wherever `elementFromPoint`
+itself is tracked (it answers `null` engine-wide today; task
+1696's note), `order: calc(...)` is the `<integer>` calc row's
+(task 1237), and baseline placement of flex items was never this
+task's to do.
 
 ## Files
 

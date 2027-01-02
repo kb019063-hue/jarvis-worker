@@ -33,3 +33,11 @@ static position came from a line takes its right edge as the block-start edge.
 
 CSS 2.1 §10.3.7, §10.6.4; CSS Writing Modes 3 §7.1 (the block axis of a vertical mode);
 `docs/tasks/873-an-absolutely-positioned-box-among-text.md`, the row's own file.
+
+## Done by Phase 1826
+
+An out-of-flow block box with no insets takes its block-start edge from the line in a vertical
+mode, and its inline start at the line's top (
+[phase](../phases/1826-a-block-level-positioned-box-among-text-in-a-vertical-mode.md),
+[finding](../findings/1826-a-block-level-positioned-box-among-text-in-a-vertical-mode.md)).
+Row 873's rtl pen was measured and agrees with Chromium, so it is not open.

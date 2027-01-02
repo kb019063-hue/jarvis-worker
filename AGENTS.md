@@ -693,7 +693,7 @@ was when the last watch ended.
 | | | | |
 | **An absolutely positioned box among text: an inline one is never painted, a block one breaks its line** ([task](docs/tasks/873-an-absolutely-positioned-box-among-text.md)) | | | |
 | | | | |
-| **A block-level absolutely positioned box among text in a vertical writing mode is placed on the wrong axis** ([task](docs/tasks/1826-a-block-level-positioned-box-among-text-in-a-vertical-mode.md)) | | | |
+| ~~**A block-level absolutely positioned box among text in a vertical writing mode is placed on the wrong axis**~~ **Done in Phase 1826** ([phase](docs/phases/1826-a-block-level-positioned-box-among-text-in-a-vertical-mode.md), [finding](docs/findings/1826-a-block-level-positioned-box-among-text-in-a-vertical-mode.md)) | | | |
 | | | | |
 | ~~**A float that overflows its block does not band the following sibling's line**~~ **Done in Phase 1787** ([phase](docs/phases/1787-a-float-that-overflows-its-block-bands-the-following-sibling.md), [finding](docs/findings/1787-a-float-that-overflows-its-block-bands-the-following-sibling.md)) | | | |
 | | | | |

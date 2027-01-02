@@ -180,10 +180,12 @@ void media_slot_set_string(const JsValue& wrapper, const char* name, const std::
 // and answers what the engine can honestly answer for the bytes:
 //
 //   * files whose audio decodes — WAV PCM, an MP4's PCM (`ipcm`/`fpcm`/`twos`
-//     family) tracks, an MPEG audio stream's layers I and II and MPEG-1
-//     layer III (the decoder #1728 landed) — load metadata:
-//     HAVE_ENOUGH_DATA, a finite duration, `buffered` and `currentSrc` set.
-//   * files whose codecs stay refused — vorbis, opus, flac, Layer III, AAC,
+//     family) tracks, an MPEG audio stream's layers I, II and III in
+//     MPEG-1 and in the low-sampling-frequency extension (the decoders
+//     #1567, #1704, #1728 and #1767 landed; the extension's Layer III
+//     wired here by #1806) — load metadata: HAVE_ENOUGH_DATA, a finite
+//     duration, `buffered` and `currentSrc` set.
+//   * files whose codecs stay refused — vorbis, opus, flac, AAC,
 //     H.264 and the rest — answer the resource-selection failure the HTML
 //     specification answers for codecs the user agent cannot decode:
 //     MEDIA_ERR_SRC_NOT_SUPPORTED carrying the codec's recorded refusal
@@ -313,21 +315,13 @@ MediaLoadAnswer media_load_data_media(const uint8_t* data, std::size_t size) {
         return ans;
     }
 
-    // MPEG audio: an ID3 tag or a frame sync opens it. Layer III refuses
-    // with its recorded reason; layers I and II load with the demuxer's
-    // frames-times-samples duration.
+    // MPEG audio: an ID3 tag or a frame sync opens it; every layer loads
+    // with the demuxer's frames-times-samples duration, in MPEG-1 and in
+    // the extension alike.""
     if (size >= 3 && std::memcmp(data, "ID3", 3) == 0) {
         Mp3Container::File mp3 = Mp3Container::parse(data, size);
         if (mp3.status != Mp3Container::Status::Ok) {
             refuse("MP3 container error: " + mp3.error);
-            return ans;
-        }
-        // #1728 landed MPEG-1 Layer III's decoder; the low-sampling-
-        // frequency extension's Layer III stays its own piece, and the
-        // refusal is the recorded one.
-        if (mp3.layer == 3 && mp3.version_name != "MPEG1") {
-            refuse("MPEG audio layer III in the low-sampling-frequency "
-                   "extension (MPEG-2/2.5) is not decoded");
             return ans;
         }
         ans.ok = true;
@@ -337,11 +331,6 @@ MediaLoadAnswer media_load_data_media(const uint8_t* data, std::size_t size) {
     if (size >= 2 && data[0] == 0xFF && (data[1] & 0xE0) == 0xE0) {
         Mp3Container::File mp3 = Mp3Container::parse(data, size);
         if (mp3.status == Mp3Container::Status::Ok) {
-            if (mp3.layer == 3 && mp3.version_name != "MPEG1") {
-                refuse("MPEG audio layer III in the low-sampling-frequency "
-                       "extension (MPEG-2/2.5) is not decoded");
-                return ans;
-            }
             ans.ok = true;
             ans.duration_seconds = static_cast<double>(mp3.duration_ns) / 1e9;
             return ans;
@@ -360,14 +349,8 @@ MediaLoadAnswer media_load_data_media(const uint8_t* data, std::size_t size) {
                                     std::string& why_not) {
         Mp3Container::File mp3 = Mp3Container::parse(payload, payload_size);
         if (mp3.status == Mp3Container::Status::Ok
-            && ((mp3.layer >= 1 && mp3.layer <= 2)
-                || (mp3.layer == 3 && mp3.version_name == "MPEG1"))) return true;
-        if (mp3.status == Mp3Container::Status::Ok && mp3.layer == 3) {
-            why_not = "MPEG audio layer III in the low-sampling-frequency "
-                      "extension (MPEG-2/2.5) is not decoded";
-        } else {
-            why_not = "the MPEG audio layer the PES payload names is not identified";
-        }
+            && mp3.layer >= 1 && mp3.layer <= 3) return true;
+        why_not = "the MPEG audio layer the PES payload names is not identified";
         return false;
     };
 

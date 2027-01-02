@@ -14,22 +14,22 @@ lane can lose a whole family — `url/`, or `dom/events` with `dom/abort`,
 listed lines (run 52094253278) and a Release binary that lost 91, both against the
 **561**-line listing of that day, and `expected-failures.txt` has **910** lines now, over 513 run files where Phase 1492 counted 297 the same week.
 
-**Still open.**
-
-1. One CI run of the sanitizer lane reading what it actually reports:
-   `make asan-wpt` with `--min-pass 0`, or with `--json`, on a head that has `main`
-   in it. `--max-absent-listing 0` on the same run prints which listed lines the
-   600 s clock never reaches, and `--timeout 600` is what the lane itself uses.
-2. `WPT_ASAN_FLOOR` raised to that pass count minus the headroom the comment argues
-   for, and `WPT_ASAN_ABSENT` raised above the absent set with the same room —
-   both bounds are ceilings on a measurement, not targets, which is what their
-   comments say.
-3. The comment rewritten to quote the new runs (run ids and dates, as now), because
-   its whole argument is its provenance. `docs/metrics.json`'s `wpt` note and
-   `tests/wpt/README.md` carry the same figures and need the same pass; the note
-   already says the Makefile comment is what to read.
-4. The same question for `JS_ASAN_FLOOR`, which the split was modelled on: is it
-   measured against today's `js/` corpus or the one of its own 27 December?
+**Done in #1794.** One CI run read what the sanitizer lane actually reports
+(run 53077084922, 1 January 2027, on `01681e5b8` — the head of `main` after
+#1715 landed — with the floors raised past any count so the failure's
+annotations carried the summary lines, job logs being on a host a sandbox
+cannot reach): the sanitizer build reads **20,281 of 20,712** subtests in 521
+files, 431 listed subtests named and 91 listed lines unnamed at the 600 s
+clock, where the plain lane reads 20,328 of 20,856 here. `WPT_ASAN_FLOOR` is
+20,246 — the pass count minus the 35 of headroom the comment argues for — and
+`WPT_ASAN_ABSENT` stays 120: 91 is the same figure Phase 1525 measured on a
+Release binary at this clock, so the bound keeps its 29 lines of room over the
+larger figure it has always quoted. The Makefile comments beside the two
+bounds, `tests/wpt/README.md`'s two passages and `docs/metrics.json`'s `wpt`
+note now quote run 53077084922 and its date. `JS_ASAN_FLOOR` was indeed
+measured against its own 27 December corpus of 1,149 cases: today's is 1,203
+cases in 30 files, the sanitizer build reads all 1,203 in the same run as
+Release does here, and the floor is 1,202, one case under.
 
 **Not open here:** running any of it in a sandbox. `make asan` is CI's, the machine
 has not the memory, and AGENTS.md records two sandboxes lost that way. A repair of

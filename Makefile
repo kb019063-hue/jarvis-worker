@@ -184,27 +184,32 @@ XML_FLOOR ?= 1718
 WPT_FLOOR ?= 20328
 # The same corpus in the sanitizer build is a second measurement, the way
 # JS_ASAN_FLOOR is a second floor beside the JS one: under ASan the runner
-# reports 12,486 subtests rather than 12,630 — a page whose first `promise_test`
+# reports 20,712 subtests rather than 20,856 — a page whose first `promise_test`
 # never settles names fewer of its neighbours at the sanitizer lane's 600 s wall
-# clock — and it passes 12,035 of them where Release passes 12,082, the
+# clock — and it passes 20,281 of them where Release passes 20,328, the
 # difference being the timing-sensitive tests a slower build was already
-# losing. Both figures are CI's, from the lots of 27 December 2026 (runs
-# 52070171230 and 52079506477, which read 12,036 and 12,035 against a floor of
-# 12,083 and 12,082); a sandbox is not run for `make asan-wpt`, as `make asan`
-# is not (AGENTS.md, "What done means"). Leave 35 subtests of runner headroom.
-WPT_ASAN_FLOOR ?= 12000
+# losing. The figure is CI's, from run 53077084922 (1 January 2027, on main
+# 01681e5b8 with the floors raised past any count so the failure's annotations
+# carried the summary line, the job log being on a host a sandbox cannot
+# reach): it read 20,281, and the floor below is 35 under it. A sandbox is not
+# run for `make asan-wpt`, as `make asan` is not (AGENTS.md, "What done
+# means"). Leave 35 subtests of runner headroom.
+WPT_ASAN_FLOOR ?= 20246
 # How many lines of `expected-failures.txt` the sanitizer lane may not name.
 # A listed line the run never reports is a stale line and `make wpt` fails on it,
 # because that is the run the listing is written from; the sanitizer lane reads
 # the same file at a 600 s file limit, and a page whose first `promise_test`
 # never settles spends that whole limit inside the one test, so it never reaches
-# the neighbours the sixty-second run names. Two states were measured at that
-# clock: CI's sanitizer lane lost 59 lines of `dom/events` (run 52094253278) and
-# a Release binary here lost 91 of them, across 23 files, with the very same
-# totals the lane reports (12,035 of 12,486, 451 listed) — it is the clock that
-# moves the set, not the sanitizer, and the score is measurable here in nine
-# minutes while the memory errors are not. The bound is above both figures with
-# room for a slower runner: it is a ceiling on a listing that rots, not a target,
+# the neighbours the sixty-second run names. The state measured for this bound
+# is CI's sanitizer lane on 1 January 2027 (run 53077084922): 91 listed lines
+# unnamed at that clock, all of them `dom/events`, with the lane's own totals
+# (20,281 of 20,712, 431 listed subtests named) — it is the clock that moves
+# the set, not the sanitizer, and the score is measurable here in nine minutes
+# while the memory errors are not. Phase 1525 measured the same 91 lines on a
+# Release binary at this clock, on the then-copy. The bound is above the
+# figure with room for a slower runner — 120 is 29 lines over 91, the room
+# this bound has always kept over the larger of its two figures: it is a
+# ceiling on a listing that rots, not a target,
 # and `make wpt` is still where a stale line is actually caught. Raise it only
 # with the two files beside it said: `python3 tools/conformance/run_wpt.py
 # --timeout 600 --max-absent-listing 0` prints them by name.
@@ -239,7 +244,12 @@ URL_FLOOR ?= 1188
 # Phase 81 made `delete a[1]` leave a hole, which is what arrays.dat's *delete
 # leaves a hole* had always expected: 1 more, so leave one case of headroom
 # under 1129 (one deep-recursion case passes in Release and not under ASan).
-JS_ASAN_FLOOR ?= 1122
+# The corpus has since grown to 1,203 cases in 30 files, and the deep-recursion
+# case passes under ASan too: CI run 53077084922 (1 January 2027) read 1,203
+# of 1,203 in the sanitizer build, as Release reads here, so the floor is one
+# case under today's count — measured against today's corpus, not December's
+# 1,149.
+JS_ASAN_FLOOR ?= 1202
 # The DOM corpus must pass whole in the sanitizer build: none of its cases
 # is about depth.
 DOM_ASAN_FLOOR ?= 678

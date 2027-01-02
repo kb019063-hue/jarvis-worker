@@ -10708,33 +10708,111 @@ void parse_keyframe_blocks(const std::string& css, std::size_t& at, std::vector<
         }
         if (!opened) return;
         std::string body;
-        // The frame's block ends by the same rule as a style rule's: a
-        // `}` under an open `(` or `[` is a token of a declaration, not
-        // the frame's end.
+        // The frame's block is cut by the same reader a style rule's is, and for the
+        // same reasons: the text of the block is handed to `parse_declarations` whole,
+        // so every delimiter in it stays where it was written. CSS Syntax 3 §4.3.1
+        // gives a `{`, a `(` and a `[` to whoever reads the tokens, §4.3.4 keeps them
+        // as text inside a string, and §4.3.3 makes a comment no delimiter at all.
+        // Dropping the openers here is what made `--x: url(a b)` come back `urla b`
+        // and `--x: {a; top: 7px}` come back as two declarations; counting a `(`
+        // inside an unquoted `url(` as a frame of the value's own is what made the
+        // frame after it disappear, when §4.3.6 makes that `(` the first character of
+        // a bad url token and §4.3.7 lets its remnant end at the `)` the url never
+        // closed — the same `)` that then closes the frame's own block.
+        const std::size_t body_start = at;
         std::vector<char> open(1, '{');
+        bool closed = false;
+        bool stray_brace = false;
+        char quote = 0;
+        int url_depth = 0;
+        bool url_bad = false;
+        const auto frame_ends_with_url = [&body] { return css_ends_in_url_function(body); };
         while (at < css.size()) {
             const char c = css[at++];
-            if (c == '{') open.push_back('{');
-            else if (c == '(') open.push_back('(');
-            else if (c == '[') open.push_back('[');
-            else if (c == ')') {
+            if (quote) {
+                body += c;
+                if (c == '\\' && at < css.size()) body += css[at++];
+                else if (c == quote) quote = 0;
+            } else if (c == '/' && at < css.size() && css[at] == '*') {
+                const auto end = css.find("*/", at + 1);
+                if (url_depth > 0) {
+                    // A comment inside an unquoted url( token is the token's own text:
+                    // `url(a/*q*/b)` is the url `a/*q*/b`, as Chromium 158 reads it.
+                    if (end == std::string::npos) {
+                        body.append(css, at - 1, css.size() - (at - 1));
+                        at = css.size();
+                        break;
+                    }
+                    body.append(css, at - 1, end + 2 - (at - 1));
+                    at = end + 2;
+                } else {
+                    body += ' ';
+                    if (end == std::string::npos) { at = css.size(); break; }
+                    at = end + 2;
+                }
+            } else if (c == '"' || c == '\'') {
+                quote = c;
+                body += c;
+            } else if (c == '\\' && at < css.size()) {
+                // An escape is one character of the token it stands in (§4.3.8), and it
+                // is no delimiter of the frame's.
+                body += c;
+                body += css[at++];
+            } else if (c == '{') {
+                if (url_depth == 0) open.push_back('{');
+                body += c;
+            } else if (c == '(') {
+                if (url_depth > 0) {
+                    url_bad = true;   // the address holds a `(`: it opens no frame
+                } else {
+                    open.push_back('(');
+                    if (frame_ends_with_url()) ++url_depth;
+                }
+                body += c;
+            } else if (c == '[') {
+                if (url_depth == 0) open.push_back('[');
+                body += c;
+            } else if (c == ')') {
+                const bool closes_url = url_depth > 0;
                 if (!open.empty() && open.back() == '(') open.pop_back();
+                if (closes_url) --url_depth;
+                if (closes_url && url_bad) {
+                    // The remnant's `)` is reconsumed, so it closes the frame the url
+                    // stood in as well.
+                    url_bad = false;
+                    if (!open.empty() && open.back() == '(') open.pop_back();
+                }
                 body += c;
             } else if (c == ']') {
                 if (!open.empty() && open.back() == '[') open.pop_back();
                 body += c;
             } else if (c == '}') {
+                if (url_depth > 0) {
+                    // A brace inside an unquoted url( token is its text.
+                    body += c;
+                    continue;
+                }
+                // Only a `{` on top may close the frame; a `}` under an open `(` or
+                // `[` is a token of what is being read.
                 if (!open.empty() && open.back() == '{') {
                     open.pop_back();
-                    if (open.empty()) break;
+                    if (open.empty()) {
+                        closed = true;
+                        break;
+                    }
+                } else {
+                    stray_brace = true;
                 }
                 body += c;
             } else body += c;
         }
+        // A frame whose block never closed holds the rest of the sheet as its source,
+        // token boundaries and all — the same thing the rule reader keeps (#1007).
+        if (!closed) body = css.substr(body_start, at - body_start);
         auto frame = std::make_shared<SheetRule>();
         frame->kind = SheetRule::Kind::Keyframe;
         frame->key_text = canonical_keyframe_selector(trim(prelude));
-        frame->declarations = parse_declarations(body, false, false, block_shield);
+        frame->declarations = parse_declarations(body, stray_brace, !closed, block_shield);
         filter_invalid_keyword_declarations(frame->declarations);
         if (!frame->key_text.empty()) out.push_back(std::move(frame));
     }
@@ -18832,7 +18910,13 @@ struct StyleState : JsExotic {
             declarations->clear();
             const std::string stored = font_face() || !block.has_integer_precision()
                 ? source : block.text(true, /*exact_integers=*/true);
-            for (const auto& declaration : parse_declarations(stored)) {
+            // The text being read back is a block a page wrote, not the sheet's
+            // own text: `setProperty('--x', '{a; top: 7px}')` on a rule's style
+            // writes a `;` that is inside the value's own `{` block, and CSS
+            // Syntax 3 §5.4.2 counts that nest wherever a declaration list is
+            // consumed. Read at the sheet's level the value came back `{a`, and
+            // the rule's own `cssText` wrote `{a; }` instead of `{a; top: 7px};`.
+            for (const auto& declaration : parse_inline_declaration_list(stored)) {
                 if (!font_face() && !is_css_property(declaration.name)) continue;
                 declarations->push_back(declaration);
             }

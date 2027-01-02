@@ -1378,6 +1378,10 @@ std::unique_ptr<Stmt> JsParser::parse_for_statement() {
             if (is_of && starts_async_of) {
                 fail("The left-hand side of a for-of loop may not be 'async'");
             }
+            if (init_expr->kind == NodeKind::TaggedTemplate) {
+                // Never a target, sloppy or strict (Phase 1782).
+                fail("Invalid left-hand side in for-in/of statement");
+            }
             if (is_call_expression(init_expr.get()) && !is_strict()) {
                 // `for (f() of xs)` in sloppy code: the iterable and the
                 // call are evaluated, then the ReferenceError is thrown
@@ -2514,11 +2518,21 @@ std::unique_ptr<Expr> JsParser::parse_assignment() {
         return assign;
     }
     if (!is_assignable(left.get()) && is_call_expression(left.get()) && !is_strict()) {
-        // Sloppy web-compat: evaluate the call, then throw before the
-        // right-hand side. The right-hand side is still parsed -- its
-        // tokens must be consumed -- and discarded unevaluated.
-        (void)parse_assignment();
-        return wrap_call_assignment_target(std::move(left));
+        // Two shapes keep the parse-time SyntaxError (§13.15.5; Phase
+        // 1782): a logical assignment requires a *simple* target, and a
+        // call is not simple; and a tagged template's
+        // AssignmentTargetType is invalid outright, where a plain
+        // call's has the runtime form below. Both fall through to the
+        // fail() after this block.
+        const bool logical_op = op == JsTokenType::AmpAmpEqual || op == JsTokenType::PipePipeEqual ||
+                                op == JsTokenType::NullishEqual;
+        if (!logical_op && left->kind != NodeKind::TaggedTemplate) {
+            // Sloppy web-compat: evaluate the call, then throw before the
+            // right-hand side. The right-hand side is still parsed -- its
+            // tokens must be consumed -- and discarded unevaluated.
+            (void)parse_assignment();
+            return wrap_call_assignment_target(std::move(left));
+        }
     }
     if (!is_assignable(left.get())) fail("Invalid left-hand side in assignment");
     if (left->kind == NodeKind::Identifier && is_strict()) {
@@ -2665,6 +2679,11 @@ std::unique_ptr<Expr> JsParser::parse_unary() {
         case JsTokenType::MinusMinus: {
             JsTokenType op = advance().type;
             auto target = parse_unary();
+            // A tagged template is never a target, in any mode (Phase
+            // 1782); a plain call keeps the runtime form in sloppy code.
+            if (target->kind == NodeKind::TaggedTemplate) {
+                fail("Invalid left-hand side expression in prefix operation");
+            }
             if (!is_assignable(target.get()) && is_call_expression(target.get()) && !is_strict()) {
                 return wrap_call_assignment_target(std::move(target));
             }
@@ -2708,6 +2727,9 @@ std::unique_ptr<Expr> JsParser::parse_postfix() {
     // the operator ends the expression instead (restricted production).
     if ((check(JsTokenType::PlusPlus) || check(JsTokenType::MinusMinus)) && !peek().newline_before) {
         JsTokenType op = advance().type;
+        if (expr->kind == NodeKind::TaggedTemplate) {
+            fail("Invalid left-hand side expression in postfix operation");
+        }
         if (!is_assignable(expr.get()) && is_call_expression(expr.get()) && !is_strict()) {
             return wrap_call_assignment_target(std::move(expr));
         }

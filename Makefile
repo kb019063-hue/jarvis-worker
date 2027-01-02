@@ -659,8 +659,8 @@ bench-js-core: $(TARGET)
 		$(if $(BENCH_JS_BASELINE),--baseline $(BENCH_JS_BASELINE),)
 
 ## Whole pages, from bytes to a painted PNG, beside Chromium on the same
-## bytes: six of the real pages tools/real_pages/ freezes (a PEP article, a
-## Git manual, a text tool, 2048, Hextris, Punycode), served to both engines
+## bytes: seven of the real pages tools/real_pages/ freezes (two PEP articles,
+## a Git manual, a text tool, 2048, Hextris, Punycode), served to both engines
 ## from one local tree. Medians of interleaved cold runs; Chromium is also
 ## timed warm, for context. `BENCH_PAGES_MAX_RATIO` gates every page and fails
 ## closed (a missing sample, a stopped page, no reference or an empty table is a

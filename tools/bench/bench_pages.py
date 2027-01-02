@@ -85,13 +85,14 @@ ROOT = Path(__file__).resolve().parents[2]
 SITES_JSON = ROOT / "tools" / "real_pages" / "pages.json"
 ORIGIN = "http://bench.test"
 
-# Six pages, five publishers, five shapes: the largest PEP article (120 KB of
-# HTML and a stylesheet), a Git manual page, a text tool, the 2048 game (its
-# own scripts and stylesheet), Hextris (canvas and animation), and the
-# Punycode editor. `path` is exactly what pages.json has; a directory means
-# its index.html.
+# Seven pages, five publishers, five shapes: two PEP articles (including the
+# largest, 120 KB of HTML and a stylesheet), a Git manual page, a text tool,
+# the 2048 game (its own scripts and stylesheet), Hextris (canvas and
+# animation), and the Punycode editor. `path` is exactly what pages.json has;
+# a directory means its index.html.
 DEFAULT_PAGES = [
     ("pep-0008", "pep", "pep-0008/"),
+    ("pep-0257", "pep", "pep-0257/"),
     ("git-add", "git", "git-add.html"),
     ("byte-counter", "tool", "byte-counter/"),
     ("2048", "2048", "index.html"),
@@ -291,8 +292,20 @@ def self_test() -> int:
         failures.append("median of four")
     if page_file(Path("/sites"), "pep", "pep-0008/") != Path("/sites/pep/pep-0008/index.html"):
         failures.append("a directory names its index.html")
+    if page_file(Path("/sites"), "pep", "pep-0257/") != Path("/sites/pep/pep-0257/index.html"):
+        failures.append("the second PEP article names its index.html")
     if page_file(Path("/sites"), "git", "git-add.html") != Path("/sites/git/git-add.html"):
         failures.append("a file keeps its name")
+    try:
+        manifest = json.loads(SITES_JSON.read_text(encoding="utf-8"))
+        frozen = {(page["source"], page["path"]) for page in manifest["pages"]}
+        for name, source, path in DEFAULT_PAGES:
+            if (source, path) not in frozen:
+                failures.append(f"{name}: its source and path are not in the frozen manifest")
+    except (OSError, KeyError, TypeError, ValueError) as error:
+        failures.append(f"the frozen page manifest could not be checked: {error}")
+    if len({page[0] for page in DEFAULT_PAGES}) != len(DEFAULT_PAGES):
+        failures.append("default page names are unique")
     if page_url(8000, "git", "git-add.html") != "http://127.0.0.1:8000/git/git-add.html":
         failures.append("url")
     expected = ["--map-origin=http://bench.test=/sites", "--url=http://bench.test/git/git-add.html"]
@@ -344,7 +357,7 @@ def self_test() -> int:
         print(f"FAIL: {line}", file=sys.stderr)
     if failures:
         return 1
-    print("self-test: 25 checks pass")
+    print("self-test: all checks pass")
     return 0
 
 

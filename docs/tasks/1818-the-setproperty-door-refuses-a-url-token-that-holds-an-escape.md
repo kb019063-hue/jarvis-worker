@@ -30,7 +30,7 @@ same file and `CssParser` both call `css_decode_escapes_outside_urls`, and
 `CSS.supports` keeps a value that holds a `url()` as written — which is why
 they keep the declaration. This door is the odd one out.
 
-**This pull request** (no phase, no finding) makes `set_value` decode with
+**Done in #1818** (no phase, no finding): `set_value` now decodes with
 `css_decode_escapes_outside_urls`, the function its sibling doors use, so an
 escape inside a `url()` reaches the gates — and the store — as written, and
 is decoded only where an address is read. Suite
@@ -38,7 +38,8 @@ is decoded only where an address is read. Suite
 four doors against Chromium 158's answers, beside the Phase 1752 refusals
 that must stand.
 
-**Still open:** the fix and its suite.
+**Still open:** nothing of this task. The struck rows wait for the
+landing session's move to `docs/tasks-done.md`, as every struck row does.
 
 **What the fix leaves alone.** Phase 1752's behaviour that is right:
 `url(a(b.png)` (unescaped parenthesis) ends the declaration at every door,

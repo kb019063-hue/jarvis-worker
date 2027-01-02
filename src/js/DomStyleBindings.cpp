@@ -19051,14 +19051,21 @@ struct StyleState : JsExotic {
         // property's value keeps its source for GridGrammar, which reads the
         // escapes itself and needs them to tell `\31st` from `1st`.
         // Separate comments before decoding escapes: an escaped slash or
-        // asterisk is not the start of a source comment.
+        // asterisk is not the start of a source comment. The decode stops at
+        // a `url()`'s body, as the declaration-list door's does above and
+        // CssParser's does for a sheet: an escape there is part of the
+        // address and decides where the token ends, so decoding it first
+        // would turn `url(a\ b.png)` into a url holding a literal space —
+        // and `url(a\28 b.png)` into one holding a literal `(` — and the
+        // bad-url gate below would refuse a token §4.3.6 never made bad
+        // (#1818; Chromium 158 keeps both at every door).
         std::string margin_source;
         const std::string& source = name == "margin" && margin_comment_separators(raw, margin_source)
                                         ? margin_source : raw;
         const std::string text = (is_grid_property(name) || css_is_custom_name(name) ||
                                   (eof_length_math_property(name) && unclosed_calc_source(raw) &&
                                    !eof_existing_var_path(raw)))
-                                     ? source : css_decode_escapes(source);
+                                     ? source : css_decode_escapes_outside_urls(source);
         const bool blank = trim(raw).empty();
         if (font_face()) {
             std::string before = block_text();

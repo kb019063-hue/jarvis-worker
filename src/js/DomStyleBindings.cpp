@@ -14657,12 +14657,26 @@ std::string computed_value(Realm& realm, const Element& element, const Block& bl
 // as the absolute address it resolves to against the document's base, in
 // double quotes (CSSOM; jsdom 31.0.0 and Chromium 158.0 agree, Phase 963).
 bool takes_url_value(const std::string& name) {
-    static const char* const kNames[] = {"background", "background-image", "border-image", "border-image-source",
-                                         "cursor", "list-style", "list-style-image"};
-    for (const char* known : kNames) {
-        if (name == known) return true;
+    // Asked of every computed longhand read, so the names are told apart by
+    // length first: most properties a page asks about share no length with
+    // any of these and cost one comparison. A linear scan over the table was
+    // measurable against suite 906's scaling bound on container-rule reads.
+    switch (name.size()) {
+        case 4:
+            return name == "mask";
+        case 6:
+            return name == "cursor";
+        case 10:
+            return name == "background" || name == "list-style" || name == "mask-image";
+        case 12:
+            return name == "border-image";
+        case 16:
+            return name == "background-image" || name == "list-style-image";
+        case 19:
+            return name == "border-image-source";
+        default:
+            return false;
     }
-    return false;
 }
 
 // Every `url(...)` in a computed value, rewritten to `url("<absolute>")`. A url

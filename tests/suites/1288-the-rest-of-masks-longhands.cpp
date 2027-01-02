@@ -39,7 +39,9 @@ TEST(the_rest_of_masks_longhands) {
     assert(d("mask-size") == "contain");
     assert(k("mask-position") == "50% 50%");
     assert(k("mask-size") == "contain");
-    assert(k("mask") == "url(\"a.png\") 50% 50% / contain no-repeat");
+    // Phase 1779: the computed mask url is made absolute (Phase 963's rule,
+    // extended to the mask family); the declared reads above keep `a.png`.
+    assert(k("mask") == "url(\"https://example.test/a.png\") 50% 50% / contain no-repeat");
     js.eval("set('0')");
     assert(d("mask-position") == "0px center");
     assert(d("mask") == "0px center");
@@ -65,16 +67,16 @@ TEST(the_rest_of_masks_longhands) {
     assert(k("mask-origin") == "content-box");
     js.eval("c.style.cssText='';c.style.setProperty('mask','url(a.png), url(b.png)');"
             "c.style.setProperty('mask-repeat', 'space, round')");
-    assert(k("mask-image") == "url(\"a.png\"), url(\"b.png\")");
+    assert(k("mask-image") == "url(\"https://example.test/a.png\"), url(\"https://example.test/b.png\")");
     assert(k("mask-position") == "0% 0%, 0% 0%");
     assert(k("mask-size") == "auto, auto");
     assert(k("mask-repeat") == "space, round");
-    assert(k("mask") == "url(\"a.png\") space, url(\"b.png\") round");
+    assert(k("mask") == "url(\"https://example.test/a.png\") space, url(\"https://example.test/b.png\") round");
     // A one-word mode beside two images is the one word twice.
     js.eval("c.style.cssText='';c.style.setProperty('mask','url(a.png), url(b.png)');"
             "c.style.setProperty('mask-mode', 'alpha')");
     assert(k("mask-mode") == "alpha, alpha");
-    assert(k("mask") == "url(\"a.png\") alpha, url(\"b.png\") alpha");
+    assert(k("mask") == "url(\"https://example.test/a.png\") alpha, url(\"https://example.test/b.png\") alpha");
 
     // The shorthand resets every one of the eight: a box written before it is
     // gone, and a five-part position computes one offset per axis.

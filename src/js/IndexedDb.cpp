@@ -769,9 +769,20 @@ struct DatabaseState : JsExotic {
     std::string origin;
     std::string name;
     bool version_change{false};   // true while this database's upgrade runs
+    bool closed{false};           // `close()`; a closed one makes no transaction
+    /// The realm that opened it. A connection belongs to its page: when the
+    /// page is gone the connection is gone, and a version change stops waiting
+    /// for it (see `live_connections`).
+    std::uint64_t realm_id{0};
     std::shared_ptr<TransactionState> upgrade_tx;   // the versionchange transaction
     JsValue object;
-    void trace(Heap& heap) override { heap.mark_value(object); }
+    /// The open (or `deleteDatabase`) request that is waiting for this
+    /// connection to close, so that its handlers stay alive while it is.
+    JsValue waiting_on_me;
+    void trace(Heap& heap) override {
+        heap.mark_value(object);
+        heap.mark_value(waiting_on_me);
+    }
 };
 
 /// What one store held when a transaction first wrote to it: `abort()` puts it
@@ -1048,6 +1059,132 @@ void call_handler(const JsValue& target, const char* type, const JsValue& event)
     if (dispatched) end_event_dispatch_at_target(event);
 }
 
+// ------------------------------------------------------- the connections
+//
+// Every open of a database is a connection, and a connection that is still open
+// can stop a version change: an `open()` at a higher version, and a
+// `deleteDatabase()`, fire `versionchange` on the others and wait for them to
+// close. A connection that has not closed by the time the request would have
+// answered fires `blocked` on it, and the request answers when the last one
+// goes. `close()` is the page's side of that, and a closed connection makes no
+// transaction.
+
+struct PendingChange {
+    std::function<void()> proceed;   // the version change, once everyone has gone
+};
+
+std::map<std::string, std::vector<std::weak_ptr<DatabaseState>>>& connections() {
+    static std::map<std::string, std::vector<std::weak_ptr<DatabaseState>>> open_connections;
+    return open_connections;
+}
+
+/// Whether the realm that opened a connection is still there. A page that has
+/// gone took its connections with it, as a browser's document does, whether or
+/// not a collection has got round to its objects yet.
+bool realm_lives(std::uint64_t id) {
+    Realm* realm = find_realm(id);
+    return realm && realm->alive;
+}
+
+/// The connections to one database that have not been closed (or collected), and
+/// whose page is still there.
+std::vector<std::shared_ptr<DatabaseState>> live_connections(const std::string& key) {
+    std::vector<std::shared_ptr<DatabaseState>> live;
+    auto& all = connections()[key];
+    all.erase(std::remove_if(all.begin(), all.end(), [](const std::weak_ptr<DatabaseState>& weak) {
+                   auto held = weak.lock();
+                   return !held || held->closed || !realm_lives(held->realm_id);
+               }),
+               all.end());
+    for (const std::weak_ptr<DatabaseState>& weak : all) {
+        if (auto held = weak.lock()) live.push_back(held);
+    }
+    return live;
+}
+
+std::map<std::string, std::vector<std::shared_ptr<PendingChange>>>& pending_changes() {
+    static std::map<std::string, std::vector<std::shared_ptr<PendingChange>>> waiting;
+    return waiting;
+}
+
+void register_connection(const std::shared_ptr<DatabaseState>& db) {
+    std::lock_guard<std::recursive_mutex> guard(registry_mutex());
+    connections()[db->key].push_back(db);
+}
+
+/// `versionchange` says a version is about to be made that this connection
+/// cannot use: its stores and its indexes may go. `null` is a delete.
+void fire_versionchange(const std::shared_ptr<DatabaseState>& db, const JsValue& new_version) {
+    int64_t old_version = 0;
+    {
+        std::lock_guard<std::recursive_mutex> guard(registry_mutex());
+        auto found = registry().find(db->key);
+        if (found != registry().end()) old_version = found->second.version;
+    }
+    JsValue event = make_event(current_realm(), "Event", "versionchange", false, false);
+    event.set_property("oldVersion", JsValue::make_number(static_cast<double>(old_version)));
+    event.set_property("newVersion", new_version);
+    call_handler(db->object, "versionchange", event);
+}
+
+/// Runs `proceed` — the version change — now if this database has no other
+/// connection, or once they have closed. If they have not closed by the time it
+/// is asked, the request fires `blocked` and stays pending.
+void when_connections_close(const std::string& key, const JsValue& request, const JsValue& new_version,
+                            std::function<void()> proceed) {
+    std::vector<std::shared_ptr<DatabaseState>> live;
+    {
+        std::lock_guard<std::recursive_mutex> guard(registry_mutex());
+        live = live_connections(key);
+    }
+    if (live.empty()) {
+        proceed();
+        return;
+    }
+    for (const std::shared_ptr<DatabaseState>& db : live) fire_versionchange(db, new_version);
+    {
+        std::lock_guard<std::recursive_mutex> guard(registry_mutex());
+        live = live_connections(key);        // a handler may have closed it
+    }
+    if (live.empty()) {
+        proceed();
+        return;
+    }
+    auto pending = std::make_shared<PendingChange>();
+    pending->proceed = std::move(proceed);
+    {
+        std::lock_guard<std::recursive_mutex> guard(registry_mutex());
+        pending_changes()[key].push_back(pending);
+        for (const std::shared_ptr<DatabaseState>& db : live) db->waiting_on_me = request;
+    }
+    call_handler(request, "blocked", make_event(current_realm(), "Event", "blocked", false, false));
+}
+
+/// Posts a task to the loop for after the current script has finished.
+/// Declared here, defined below: both the connections and the transactions
+/// queue work.
+void queue_task(std::function<void()> task, const JsValue& keep);
+
+/// A connection has closed: if it was the last one a version change was waiting
+/// for, that version change runs, on a task of its own — a `close()` inside a
+/// handler must not run an upgrade inside it.
+void release_pending_change(const std::string& key) {
+    std::vector<std::shared_ptr<PendingChange>> ready;
+    {
+        std::lock_guard<std::recursive_mutex> guard(registry_mutex());
+        if (!live_connections(key).empty()) return;
+        auto found = pending_changes().find(key);
+        if (found == pending_changes().end()) return;
+        ready = std::move(found->second);
+        pending_changes().erase(found);
+    }
+    for (const std::shared_ptr<PendingChange>& pending : ready) {
+        queue_task([pending]() {
+            if (pending->proceed) pending->proceed();
+        }, JsValue::make_undefined());
+    }
+}
+
 struct TransactionState;
 struct RequestState;
 
@@ -1191,8 +1328,7 @@ bool conflicts(const TransactionState& later, const TransactionState& earlier) {
 }
 
 /// Queues a task for a transaction: now if it may run, or when the transactions
-/// it waits for have finished. `queue_task` is declared below.
-void queue_task(std::function<void()> task, const JsValue& keep);
+/// it waits for have finished.
 
 /// Registers a new transaction against the ones already live on its database,
 /// and returns whether it may run at once. The versionchange transaction is not
@@ -2466,6 +2602,7 @@ IndexedDbGlobals make_indexed_db_globals(const std::string& origin_key) {
             const JsValue self = JsValue::current_this();
             auto state = idb_state_of<DatabaseState>(self);
             if (!state) refuse_now("TypeError", "Illegal invocation");
+            if (state->closed) refuse_now("InvalidStateError", "The database connection is closed.");
             if (!state->version_change) {
                 refuse_now("InvalidStateError", "The database is not running a version change transaction.");
             }
@@ -2500,6 +2637,7 @@ IndexedDbGlobals make_indexed_db_globals(const std::string& origin_key) {
             const JsValue self = JsValue::current_this();
             auto state = idb_state_of<DatabaseState>(self);
             if (!state) refuse_now("TypeError", "Illegal invocation");
+            if (state->closed) refuse_now("InvalidStateError", "The database connection is closed.");
             if (!state->version_change) {
                 refuse_now("InvalidStateError", "The database is not running a version change transaction.");
             }
@@ -2517,6 +2655,9 @@ IndexedDbGlobals make_indexed_db_globals(const std::string& origin_key) {
             const JsValue self = JsValue::current_this();
             auto state = idb_state_of<DatabaseState>(self);
             if (!state) refuse_now("TypeError", "Illegal invocation");
+            if (state->closed) {
+                refuse_now("InvalidStateError", "Failed to execute 'transaction' on 'IDBDatabase': The database connection is closed.");
+            }
             std::vector<std::string> names;
             if (args.empty()) {
                 refuse_now("TypeError", "Failed to execute 'transaction' on 'IDBDatabase': 1 argument required, but only 0 present.");
@@ -2546,7 +2687,18 @@ IndexedDbGlobals make_indexed_db_globals(const std::string& origin_key) {
             }
             return make_transaction(state, names, mode, *protos);
         });
-        js_define_method(proto, "close", 0, [](Args) -> JsValue { return JsValue::make_undefined(); });
+        /// `close()`: this connection is done. Its own transactions finish —
+        /// the standard closes the connection, not their work — and a version
+        /// change that was waiting for it may go ahead.
+        js_define_method(proto, "close", 0, [](Args) -> JsValue {
+            auto state = idb_state_of<DatabaseState>(JsValue::current_this());
+            if (!state) refuse_now("TypeError", "Illegal invocation");
+            if (state->closed) return JsValue::make_undefined();
+            state->closed = true;
+            state->waiting_on_me = JsValue::make_undefined();
+            release_pending_change(state->key);
+            return JsValue::make_undefined();
+        });
     }
 
     // ------------------------------------------------------ IDBKeyRange
@@ -2671,18 +2823,21 @@ IndexedDbGlobals make_indexed_db_globals(const std::string& origin_key) {
             JsValue request = make_request(nullptr, protos->open_request);
             queue_task([request, protos, origin = state->origin, name, asked,
                         version_argument]() mutable {
-                Realm& realm = current_realm();
-                JsValue database_object;
-                int64_t old_version = 0;
-                int64_t new_version = 0;
-                bool upgrade = false;
                 // The origin's file is read before its database is looked for,
                 // so a page that opens a database it made last time gets it back
                 // at the version it left, with no `upgradeneeded` to run.
                 load_origin_databases(origin);
+                const std::string key = database_key(origin, name);
+                // Everything the open does once it may: by value, because it
+                // may run later, from a `close()` of another connection.
+                auto finish = [request, protos, origin, name, asked, version_argument, key]() mutable {
+                    Realm& realm = current_realm();
+                    JsValue database_object;
+                    int64_t old_version = 0;
+                    int64_t new_version = 0;
+                    bool upgrade = false;
                 {
                     std::lock_guard<std::recursive_mutex> guard(registry_mutex());
-                    const std::string key = database_key(origin, name);
                     DatabaseData& data = registry()[key];
                     data.name = name;
                     const int64_t target = asked ? static_cast<int64_t>(version_argument)
@@ -2707,6 +2862,7 @@ IndexedDbGlobals make_indexed_db_globals(const std::string& origin_key) {
                     database_state->origin = origin;
                     database_state->name = name;
                     database_state->version_change = upgrade;
+                    database_state->realm_id = realm.id;
                     database_object = make_instance(protos->database, database_state);
                     database_state->object = database_object;
                     request.set_property("result", database_object);
@@ -2736,8 +2892,29 @@ IndexedDbGlobals make_indexed_db_globals(const std::string& origin_key) {
                         database_state->version_change = false;
                     }
                     request.set_property("transaction", JsValue::make_undefined());
+                    register_connection(database_state);
                 }
                 answer(request, database_object);
+                };
+                // A version that is higher than the one on disk is a version
+                // change, and a connection that still has the database open
+                // holds it: `versionchange` on each of them, `blocked` on this
+                // request, and the upgrade when the last of them has gone.
+                int64_t target = 0;
+                int64_t current = 0;
+                {
+                    std::lock_guard<std::recursive_mutex> guard(registry_mutex());
+                    DatabaseData& data = registry()[key];
+                    if (data.name.empty()) data.name = name;
+                    current = data.version;
+                    target = asked ? static_cast<int64_t>(version_argument)
+                                   : (data.version == 0 ? 1 : data.version);
+                }
+                if (target > current) {
+                    when_connections_close(key, request, JsValue::make_number(static_cast<double>(target)), finish);
+                } else {
+                    finish();
+                }
             }, request);
             return request;
         });
@@ -2758,12 +2935,29 @@ IndexedDbGlobals make_indexed_db_globals(const std::string& origin_key) {
             const std::string name = name_argument(args, "deleteDatabase");
             JsValue request = make_request(nullptr, protos->open_request);
             queue_task([request, origin = state->origin, name]() {
+                load_origin_databases(origin);
+                const std::string key = database_key(origin, name);
+                auto erase_now = [request, origin, key]() {
+                    {
+                        std::lock_guard<std::recursive_mutex> guard(registry_mutex());
+                        registry().erase(key);
+                    }
+                    persist_origin_databases(origin);
+                    answer(request, JsValue::make_undefined());
+                };
+                // A connection that has the database open holds the delete, as
+                // it holds an upgrade: `versionchange` with no new version,
+                // `blocked` on this request, and the delete when it has gone.
+                bool held = false;
                 {
                     std::lock_guard<std::recursive_mutex> guard(registry_mutex());
-                    registry().erase(database_key(origin, name));
+                    held = !live_connections(key).empty();
                 }
-                persist_origin_databases(origin);
-                answer(request, JsValue::make_undefined());
+                if (held) {
+                    when_connections_close(key, request, JsValue::make_null(), erase_now);
+                } else {
+                    erase_now();
+                }
             }, request);
             return request;
         });

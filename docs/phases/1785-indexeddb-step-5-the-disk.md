@@ -127,10 +127,14 @@ The six suites of the earlier steps still pass
   number — the bytes a person means — and it is O(the origin) per write.
 - The quota is per origin in memory; a browser also counts what the store, the
   caches and `localStorage` together may use, and answers `navigator.storage`.
-- A `deleteDatabase()` while another page has the database open should fire
-  `versionchange` and wait; it deletes, as it has since step 1.
+- ~~A `deleteDatabase()` while another page has the database open should fire
+  `versionchange` and wait; it deletes, as it has since step 1.~~ **Done in
+  Phase 1801** ([phase](1801-indexeddb-close-versionchange-and-blocked.md)): it
+  fires `versionchange`, answers `blocked` while a connection refuses, and runs
+  when the last of them has gone.
 - Files are never removed, only emptied: an origin that deletes its last
   database leaves the 38 bytes behind, because the seam has no unlink.
-- The engine still does not model `close()`'s pending-request refusal,
-  `versionchange`/`blocked`, a sequence key path, or `IDBVersionChangeEvent` as
-  an interface (all as the earlier steps left them).
+- The engine still does not model a sequence key path or
+  `IDBVersionChangeEvent` as an interface; `close()`'s pending-request refusal
+  and `versionchange`/`blocked` are in since
+  [Phase 1801](1801-indexeddb-close-versionchange-and-blocked.md).

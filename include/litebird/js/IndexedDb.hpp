@@ -4,8 +4,8 @@
 // order between overlapping scopes, indexes, cursors, and the disk.
 //
 // What is deliberately not here, each its own piece of work: a sequence key
-// path, `versionchange`/`blocked` and `close()`, and a quota that counts what
-// the store, the caches and `localStorage` together may use.
+// path, and a quota that counts what the store, the caches and `localStorage`
+// together may use.
 //
 // A value and a key are kept as the engine's structured clone — the same
 // thread-neutral packet `postMessage` uses — so a stored value is a copy and

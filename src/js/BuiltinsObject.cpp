@@ -1469,7 +1469,7 @@ std::string object_tag(const JsValue& value) {
                value.object_val->klass != ObjectClass::Arguments;
     }();
     {
-        JsValue tag = value.get_property("@@toStringTag");
+        JsValue tag = value.get_property("@@\x01toStringTag");
         if (tag.type == JsType::String) return tag.string_val.str();
     }
     if (is_array) return "Array";
@@ -1988,9 +1988,9 @@ void add_disposable_resource(DisposableStackData& data, const JsValue& value, bo
         if (!value.is_object_like())
             js_throw_type_error("DisposableStack: value is not an object");
         JsValue method;
-        bool found = async_hint ? get_dispose_method(value, "@@asyncDispose", method)
-                                : get_dispose_method(value, "@@dispose", method);
-        if (!found && async_hint) found = get_dispose_method(value, "@@dispose", method);
+        bool found = async_hint ? get_dispose_method(value, "@@\x01asyncDispose", method)
+                                : get_dispose_method(value, "@@\x01dispose", method);
+        if (!found && async_hint) found = get_dispose_method(value, "@@\x01dispose", method);
         if (!found)
             js_throw_type_error("DisposableStack: value has no dispose method");
         resource.method = method;
@@ -2404,15 +2404,15 @@ void install_resource_management_builtins(JsIntrinsics& realm, const JsValue& er
             js_define_hidden(proto, dispose_key, dispose_async_fn);
         }
 
-        auto& tag = proto->properties.entry("@@toStringTag");
+        auto& tag = proto->properties.entry("@@\x01toStringTag");
         tag.second = JsValue::make_string(name);
         tag.flags = PropertyMap::Configurable;
 
         realm.add_global(name, ctor);
     };
 
-    install_stack("DisposableStack", ObjectClass::DisposableStack, "@@dispose", "[Symbol.dispose]");
-    install_stack("AsyncDisposableStack", ObjectClass::AsyncDisposableStack, "@@asyncDispose",
+    install_stack("DisposableStack", ObjectClass::DisposableStack, "@@\x01dispose", "[Symbol.dispose]");
+    install_stack("AsyncDisposableStack", ObjectClass::AsyncDisposableStack, "@@\x01asyncDispose",
                   "[Symbol.asyncDispose]");
 }
 
@@ -3322,7 +3322,7 @@ void install_object_builtins(JsIntrinsics& realm) {
         if (!fn.is_function()) return JsValue::make_boolean(false);
         return JsValue::make_boolean(js_ordinary_has_instance(fn, js_arg(args, 0)));
     });
-    js_object_value(fp).define_property("@@hasInstance", has_instance, 0);
+    js_object_value(fp).define_property("@@\x01hasInstance", has_instance, 0);
     realm.function_has_instance_method = has_instance;
 
     // ---- Boolean ----------------------------------------------------------
@@ -3372,10 +3372,10 @@ void install_object_builtins(JsIntrinsics& realm) {
     js_define_hidden(realm.symbol_proto, "constructor", symbol_ctor);
     for (const auto& [name, key] : {std::pair<const char*, const char*>{"iterator", kIteratorKey},
                                     {"asyncIterator", kAsyncIteratorKey},
-                                    {"hasInstance", "@@hasInstance"},
-                                    {"toPrimitive", "@@toPrimitive"},
-                                    {"toStringTag", "@@toStringTag"},
-                                    {"unscopables", "@@unscopables"},
+                                    {"hasInstance", "@@\x01hasInstance"},
+                                    {"toPrimitive", "@@\x01toPrimitive"},
+                                    {"toStringTag", "@@\x01toStringTag"},
+                                    {"unscopables", "@@\x01unscopables"},
                                     // ES2026 explicit resource management: the
                                     // names a `using` declaration looks a
                                     // disposer up by. `using` is not parsed
@@ -3388,8 +3388,8 @@ void install_object_builtins(JsIntrinsics& realm) {
                                     // the whole of PropertyMap's flags), so the
                                     // property cannot afterwards be replaced or
                                     // deleted, as the standard requires.
-                                    {"dispose", "@@dispose"},
-                                    {"asyncDispose", "@@asyncDispose"}}) {
+                                    {"dispose", "@@\x01dispose"},
+                                    {"asyncDispose", "@@\x01asyncDispose"}}) {
         symbol_ctor.define_property(name, js_symbol_for_key(key, std::string("Symbol.") + name), 0);
     }
     js_define_method(symbol_ctor, "for", 1, [](Args args) {
@@ -3423,7 +3423,7 @@ void install_object_builtins(JsIntrinsics& realm) {
         // §20.4.3.4 Symbol.prototype[Symbol.toPrimitive]: returns the
         // wrapped Symbol, whether `this` is a primitive Symbol or a Symbol
         // object, else throws TypeError with the specified message.
-        auto& entry = realm.symbol_proto->properties.entry("@@toPrimitive");
+        auto& entry = realm.symbol_proto->properties.entry("@@\x01toPrimitive");
         entry.second = js_make_method("[Symbol.toPrimitive]", 1, [](Args) -> JsValue {
             const JsValue& me = JsValue::current_this();
             if (me.type == JsType::Symbol) return me;
@@ -3644,7 +3644,7 @@ void install_object_builtins(JsIntrinsics& realm) {
     // namespace's name has -- not writable, not enumerable, configurable --
     // which is the descriptor `Math` and `JSON` already carry. Without it
     // `Object.prototype.toString.call(Reflect)` answered "[object Object]".
-    reflect.define_property("@@toStringTag", JsValue::make_string("Reflect"), PropertyMap::Configurable);
+    reflect.define_property("@@\x01toStringTag", JsValue::make_string("Reflect"), PropertyMap::Configurable);
     realm.add_global("Reflect", reflect);
 
     // ---- Miscellaneous globals --------------------------------------------

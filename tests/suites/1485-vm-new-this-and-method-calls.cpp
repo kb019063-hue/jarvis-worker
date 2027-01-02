@@ -289,8 +289,11 @@ TEST(vm_new_this_and_method_calls) {
                    .to_string() == "11,true,22");
     }
 
+    // Phase 1771 enabled `with` statements.
+    agree("with ({ m() { return this; } }) { m() !== globalThis }", "true", JsType::Boolean);
+
     // Retained parser / compiler refusal boundaries.
-    refuse("with ({}) {}");
+    refuse("function* g() { yield 1; }");
     {
         std::string many_args = "function F(){}; new F(";
         for (int i = 0; i < 256; ++i) {

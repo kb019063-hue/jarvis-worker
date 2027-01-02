@@ -328,10 +328,25 @@ WATCH_OFF_TEXT = (
 
 
 def gh(*arguments: str, check: bool = True) -> str:
-    result = subprocess.run(("gh",) + arguments, capture_output=True, text=True)
+    """`gh`, run through tools/ci/ghjson.exec_gh — the fleet's one transport.
+
+    The contract is unchanged, because callers depend on it: a failure still ends this script with
+    the command and gh's stderr. What changed is that there is now a timeout (600 s): without one,
+    a `gh` that hung inside `landed N` left an agent waiting forever with neither an answer nor an
+    error."""
+    result = ghjson.exec_gh(*arguments)
     if check and result.returncode != 0:
         sys.exit(f"gh {' '.join(arguments)}\n{result.stderr.strip()}")
     return result.stdout
+
+
+def gh_api(path: str, timeout: int = 30) -> subprocess.CompletedProcess:
+    """One `gh api PATH` with the short timeout these lookups deserve.
+
+    Through the shared transport, so the timeout and the repair are the fleet's and not this
+    function's: every one of these callers treats a failed lookup as "no answer" rather than an
+    error, and a hung `gh` would have meant waiting forever for an answer that never comes."""
+    return ghjson.exec_gh("api", f"{REPO}/{path}", timeout=timeout)
 
 
 def gh_json(*arguments: str):
@@ -699,11 +714,11 @@ def recent_comments(hours: float) -> list[dict]:
     since = (datetime.now(timezone.utc) - timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
     found: list[dict] = []
     for page in (1, 2, 3):
-        answer = gh("api", f"{REPO}/issues/comments?since={since}&sort=created&direction=desc&per_page=100&page={page}",
-                    check=False)
         try:
-            comments = ghjson.loads(answer)
-        except ValueError:
+            # read(), not gh+loads: when a stored comment holds the shape that makes GitHub's own
+            # JSON invalid, gh cannot deliver the page at all and the repair never sees a byte.
+            comments = ghjson.read(f"{REPO}/issues/comments?since={since}&sort=created&direction=desc&per_page=100&page={page}")
+        except (RuntimeError, ValueError, json.JSONDecodeError):
             return found
         if not isinstance(comments, list):
             return found
@@ -748,7 +763,13 @@ def all_pages(fetch, most: int = COMMENT_PAGES) -> list[dict]:
 
     Half of it would be worse than none: the newest comments are on the
     last page, and what `written_since` shows is what stands after the
-    agent's last word."""
+    agent's last word.
+
+    This is NOT ghjson.read_pages, and the difference is the contract, not an oversight:
+    read_pages raises when a page will not read, and this returns nothing at all, because
+    its callers print "no notes" and must not print a partial thread as if it were a
+    complete one. Anyone tempted to unify them should change `written_since` and the
+    `landed N` output with it, not just this call."""
     found: list[dict] = []
     for page in range(1, most + 1):
         more = fetch(page)
@@ -773,8 +794,8 @@ def comments_on(number: int) -> list[dict]:
     did."""
     def page(at: int):
         try:
-            return ghjson.loads(gh("api", f"{REPO}/issues/{number}/comments?per_page=100&page={at}", check=False))
-        except ValueError:
+            return ghjson.read(f"{REPO}/issues/{number}/comments?per_page=100&page={at}")
+        except (RuntimeError, ValueError, json.JSONDecodeError):
             return None
     return all_pages(page)
 
@@ -1417,7 +1438,7 @@ def twin_of_main(sha: str, bad: list[str]) -> dict | None:
     (`runs_since`). A lookup that fails finds nothing, and `main` is called
     broken as before."""
     def api(path: str) -> dict:
-        got = subprocess.run(("gh", "api", f"{REPO}/{path}"), capture_output=True, text=True, timeout=30)
+        got = gh_api(path)
         return ghjson.loads(got.stdout or "{}") if got.returncode == 0 else {}
     try:
         commit = api(f"commits/{sha}")
@@ -1473,15 +1494,13 @@ def main_run_note() -> str | None:
     Since when is not known. It was found by typing the same flag by hand.
     """
     try:
-        listed = subprocess.run(("gh", "api", f"{REPO}/actions/runs?branch=main&event=push&per_page=1"),
-                                capture_output=True, text=True, timeout=30)
+        listed = gh_api("actions/runs?branch=main&event=push&per_page=1")
         if listed.returncode != 0:
             return unread_main_note(listed.stderr or listed.stdout)
         run = newest_run_on_main(ghjson.loads(listed.stdout or "{}"))
         if not run or (run.get("status") == "completed" and run.get("conclusion") == "success"):
             return None
-        jobs = subprocess.run(("gh", "api", f"{REPO}/actions/runs/{run['databaseId']}/jobs?per_page=100"),
-                              capture_output=True, text=True, timeout=30)
+        jobs = gh_api(f"actions/runs/{run['databaseId']}/jobs?per_page=100")
         if jobs.returncode != 0:
             return unread_main_note(jobs.stderr or jobs.stdout)
         its_jobs = ghjson.loads(jobs.stdout or "{}").get("jobs", [])
@@ -1535,8 +1554,8 @@ def required_checks() -> list[str]:
     names: the names are for the line that is printed, and what decides is
     GitHub's verdict on the pull request (`rule_note`)."""
     try:
-        branch = subprocess.run(("gh", "api", f"{REPO}/branches/main"), capture_output=True, text=True, timeout=30)
-        rules = subprocess.run(("gh", "api", f"{REPO}/rules/branches/main"), capture_output=True, text=True, timeout=30)
+        branch = gh_api("branches/main")
+        rules = gh_api("rules/branches/main")
         got_branch = ghjson.loads(branch.stdout or "{}") if branch.returncode == 0 else {}
         got_rules = ghjson.loads(rules.stdout or "[]") if rules.returncode == 0 else []
         return required_from(got_branch if isinstance(got_branch, dict) else {},

@@ -21,6 +21,34 @@ preserved newline: `pre-line` as Phase 1247 left it, and `pre-wrap` and
 which `pre` counted as one. Measured on 19 December 2026 on `main`
 `66cf073b`.
 
+**Answered since Phase 1751**
+([phase](../phases/1751-a-close-quote-at-depth-zero-paints-nothing-and-quotes-is-read.md),
+[finding](../findings/1751-a-close-quote-at-depth-zero-painted.md)):
+a `close-quote` at quote depth 0 inserts nothing (the depth is the
+document's, clamped at 0, carried across elements in layout order),
+and the strings `open-quote`/`close-quote` insert are the pairs the
+element's `quotes` property names — inherited, or declared on the
+`::before` itself, the last pair reused past the list's end, and
+nothing under `quotes: none` while the depth still moves. On the
+11-case page of phase 1751 the engine now agrees with Chromium 158
+on every row, where before it painted a straight `"` for every
+quote keyword and read the property nowhere. The `auto` pairs are
+the curly ones Chromium paints (U+201C at depth 0, measured to the
+digit in a proportional font). Measured on 31 December 2026.
+
+**Answered since Phase 1789**
+([phase](../phases/1789-a-counters-naming-no-counter-gives-its-box-a-line.md),
+[finding](../findings/1789-a-counters-naming-no-counter-gave-no-text.md)):
+a `counters()` that names no counter renders the
+nonexistent-counter value in the style asked, as `counter()` does
+-- Chromium lays out that 0 (an inline-block box of the list is a
+one-glyph width there, where `""` measures 0px), the block form
+taking its 12px line and answering `300px` / `12px`, and a
+`none`-styled value answering `300px` / `0px`. Phase 1655 mended
+this once before and the lot's revert (`3cd387b45`) took it back;
+1789 restores the evaluation on the kept-empty-text reading
+Phase 1751 left. Measured on 1 January 2027.
+
 How it was: `getComputedStyle(el, "::before").width` and `.height` answered
 `auto` for all five contents, where Chromium 158.0.8127.0 answers `300px` and
 `12px`; with `width: 50px` on the box the width was answered and the height
@@ -34,18 +62,6 @@ again on 19 December 2026 on `main` `66cf073b`.
 
 **Still open:** what Phase 1249 found and did not do.
 
-- A `counters()` that names no counter makes no text. The engine's layout
-  gives the box no line (the host is `0px` high) where Chromium gives one
-  (`12px`), and the reader has no text to read: `auto` / `auto` against
-  `300px` / `12px`. `counter()` is not affected: a counter that does not
-  exist is `0`.
-- A `close-quote` with no `open-quote` before it is painted by the engine's
-  layout and not by Chromium (CSS Generated Content 3 §2.4: at quote depth 0
-  a `close-quote` inserts nothing), and the engine takes no notice of the
-  `quotes` property. The reader answers what the engine laid out, so
-  `content: close-quote` reads `300px` / `12px` where Chromium answers
-  `300px` / `0px`. Before Phase 1249 the reader answered `auto` / `auto` for
-  it.
 - A list with a `url()` or an alternative text in it is not answered, as it
   was not before: the engine paints no picture for `content`, and the box's
   height would be the picture's. `counter(c) url(x.png)` and
@@ -60,7 +76,8 @@ again on 19 December 2026 on `main` `66cf073b`.
   custom property set on the originating element. The used size does not
   depend on it.
 
-The row stays open rather than struck through, for the first of these.
+The row stays open rather than struck through, for the bullets
+that remain.
 
 ## Files
 

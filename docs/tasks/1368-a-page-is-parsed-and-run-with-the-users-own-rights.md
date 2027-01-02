@@ -60,6 +60,13 @@ renderer sandbox (Linux seccomp at minimum)" open. (Read on 23 December 2026, at
    and `WebBrowserServer.cpp`, connects in `ResourceLoader.cpp` and
    `WebSocket.cpp`, and loads OpenSSL with `dlopen`. Each goes through one
    interface, with today's code behind it.
+
+   Begun (#1749): the interface is `litebird::Kernel`
+   (`include/litebird/kernel/Kernel.hpp`, `src/kernel/Kernel.cpp`, the default
+   backend today's libc I/O, `set_kernel` for a backend that checks or
+   records), and `Storage.cpp` is behind it. The rest of the files follow, one
+   a pull request. `ImageDecoder.cpp` is behind it too (#1788): `save_png`
+   writes and `decode_file` reads through the seam.
 3. **Two processes.** A broker keeps that interface and the user's rights; the
    renderer asks over a socket pair, and what arrives is untrusted. Requests are
    checked in the broker: a page from `https:` gets no `file:`.

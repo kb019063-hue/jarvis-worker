@@ -879,11 +879,8 @@ void install_iterator_builtins(JsIntrinsics& realm) {
     JsObject* ip = realm.iterator_proto;
 
     // %IteratorPrototype%[@@iterator] ( ) (§27.1.2.1): name must be "[Symbol.iterator]".
-    // Keep the legacy "Symbol.iterator" string alias pointing to the same function
-    // so both key lookups share one identity.
     JsValue self_iter_fn = js_make_method("[Symbol.iterator]", 0, [](Args) { return self(); });
     js_define_hidden(ip, kIteratorKey, self_iter_fn);
-    js_define_hidden(ip, "Symbol.iterator", self_iter_fn);
 
     // %IteratorPrototype%[@@dispose] ( ): explicit resource management —
     // RequireObjectCoercible(this), then GetMethod("return") and a call
@@ -905,7 +902,7 @@ void install_iterator_builtins(JsIntrinsics& realm) {
         ret.call_with_this(obj, {});
         return JsValue::make_undefined();
     });
-    js_define_hidden(ip, "@@dispose", dispose_fn);
+    js_define_hidden(ip, "@@\x01dispose", dispose_fn);
 
     // %AsyncIteratorPrototype%[@@asyncDispose] ( ): the async twin. Every
     // abrupt completion — the `return` getter, a missing or non-callable
@@ -944,7 +941,7 @@ void install_iterator_builtins(JsIntrinsics& realm) {
         return then_method.call_with_this(adopted, {discard});
     });
     if (JsObject* aip = realm.async_iterator_proto) {
-        js_define_hidden(aip, "@@asyncDispose", async_dispose_fn);
+        js_define_hidden(aip, "@@\x01asyncDispose", async_dispose_fn);
     }
 
     // ---- Iterator constructor (§27.1.1.1) ---------------------------------
@@ -988,7 +985,7 @@ void install_iterator_builtins(JsIntrinsics& realm) {
     JsObject* helper_proto = Heap::default_heap().allocate_object();
     helper_proto->prototype = ip;
     {
-        auto& tag_entry = helper_proto->properties.entry("@@toStringTag");
+        auto& tag_entry = helper_proto->properties.entry("@@\x01toStringTag");
         tag_entry.second = JsValue::make_string("Iterator Helper");
         tag_entry.flags = PropertyMap::Configurable;
     }
@@ -1291,9 +1288,9 @@ void install_iterator_builtins(JsIntrinsics& realm) {
         });
         JsValue tag_set = js_make_method("set [Symbol.toStringTag]", 1, [](Args args) {
             return setter_ignoring_prototype_properties(
-                self(), JsIntrinsics::get().iterator_proto, "@@toStringTag", "Symbol.toStringTag", js_arg(args, 0));
+                self(), JsIntrinsics::get().iterator_proto, "@@\x01toStringTag", "Symbol.toStringTag", js_arg(args, 0));
         });
-        js_object_value(ip).define_accessor("@@toStringTag", tag_get, tag_set, PropertyMap::Configurable);
+        js_object_value(ip).define_accessor("@@\x01toStringTag", tag_get, tag_set, PropertyMap::Configurable);
     }
 
     // ---- Lazy Iterator.prototype helpers ----------------------------------

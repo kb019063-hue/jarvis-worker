@@ -338,7 +338,7 @@ JsValue css_namespace(Realm& realm) {
         if (CssParser::supports_condition(text)) return boolean(true);
         return boolean(CssParser::supports_declaration_text(text));
     }), kMemberFlags);
-    css.define_property("@@toStringTag", str("CSS"), PropertyMap::Configurable);
+    css.define_property("@@\x01toStringTag", str("CSS"), PropertyMap::Configurable);
     return css;
 }
 
@@ -1731,6 +1731,13 @@ JsValue response_object(Realm& r, const JsValue& self, RequestState& state) {
 void deliver(Realm& r, const JsValue& self, unsigned generation) {
     RequestState* state = state_of<RequestState>(self);
     if (!r.alive || !state || state->generation != generation || !state->send_flag) return;
+    // A request that was in flight when its frame left the tree answers
+    // nothing: Chromium 158 fires no `load`, no `error` and no
+    // `readystatechange` for it, and its `readyState` stays where it was --
+    // measured at OPENED -- because the document that would have advanced it
+    // is gone. Nothing is delivered here either, and the state is left as the
+    // browser leaves it (Phase 1781).
+    if (r.document && document_is_detached_frame(*r.document)) return;
     const auto current = [&]() { return state->generation == generation; };
     RequestResponse response;
     perform(r, *state, response);
@@ -1901,6 +1908,20 @@ void setup_request(Iface& I) {
         const JsValue self = JsValue::current_this();
         RequestState& state = this_request();
         if (state.ready_state != 1 || state.send_flag) throw_dom(r, "InvalidStateError", "The object's state must be OPENED.");
+        // A document the window's tree has let go of sends nothing. Chromium
+        // 158 answers `send()` with a NetworkError that names the URL and says
+        // the document is already detached -- which is true of this engine
+        // too, its realm being retained and its document detached -- and the
+        // words here are the browser's, reason and all (Phase 1781).
+        if (r.document && document_is_detached_frame(*r.document)) {
+            // Chromium 158 leaves the object DONE after this throw; measured,
+            // and the state is set before the throw so the caller sees it.
+            state.ready_state = 4;
+            state.send_flag = false;
+            throw_dom(r, "NetworkError",
+                      "Failed to execute 'send' on 'XMLHttpRequest': Failed to load '" +
+                          state.url.href() + "': Document is already detached.");
+        }
         const std::string upper_method = ascii_upper(state.method);
         if (!args.empty() && !args[0].is_nullish() && upper_method != "GET" && upper_method != "HEAD") {
             std::string form_bytes;
@@ -2210,15 +2231,49 @@ void setup_window(Iface& I) {
         bool empty_declaration = false;
         if (args.size() > 1 && !args[1].is_nullish() && args[1].type == JsType::String) {
             const std::string text = ascii_lower(to_str(args[1]));
+            // The named pseudo-elements the references answer (Phase 1763,
+            // measured beside Chromium 158 and jsdom 31.0.0): the four CSS
+            // Pseudo-Elements 4 spellings, ::backdrop, ::marker and the
+            // highlight/target/column family. The legacy single-colon forms
+            // are four (Selectors 4 §3.6.1): `:marker` and `:placeholder`
+            // are empty declarations in both references, as any name that is
+            // not a pseudo-element's (`::foo`, `:: cue`, `"::before "` with
+            // the space after) is. `::view-transition` and `::cue` the two
+            // references disagree about the display of; the answer held is
+            // Chromium's. `::scroll-marker` Chromium answers with an empty
+            // declaration and jsdom with the element's own style; the empty
+            // one is held.
             if (text == "::backdrop") pseudo_element = "backdrop";
             else if (text == "::before" || text == ":before") pseudo_element = "before";
             else if (text == "::after" || text == ":after") pseudo_element = "after";
+            else if (text == "::first-line" || text == ":first-line") pseudo_element = "first-line";
+            else if (text == "::first-letter" || text == ":first-letter") pseudo_element = "first-letter";
+            else if (text == "::selection") pseudo_element = "selection";
+            else if (text == "::marker") pseudo_element = "marker";
+            else if (text == "::placeholder") pseudo_element = "placeholder";
+            else if (text == "::target-text") pseudo_element = "target-text";
+            else if (text == "::column") pseudo_element = "column";
+            else if (text == "::details-content") pseudo_element = "details-content";
+            else if (text == "::file-selector-button") pseudo_element = "file-selector-button";
+            else if (text == "::grammar-error") pseudo_element = "grammar-error";
+            else if (text == "::spelling-error") pseudo_element = "spelling-error";
+            else if (text == "::cue") pseudo_element = "cue";
+            else if (text == "::view-transition") pseudo_element = "view-transition";
+            else if (text == "::scroll-marker") empty_declaration = true;
+            else if (text.rfind("::highlight(", 0) == 0 && text.back() == ')') pseudo_element = text.substr(2);
             // CSSOM explicitly excludes ::part() and ::slotted(). Even a
             // malformed argument beginning with either function cannot
             // name a computable pseudo-element. Do not turn it into the
             // originating element's style. Other pseudo syntax is separate.
             else if (text.rfind("::part(", 0) == 0 || text.rfind("::slotted(", 0) == 0)
                 empty_declaration = true;
+            // A name that is not a pseudo-element's is an empty declaration
+            // when it is spelled as one (`::foo`, `:: cue`, `"::before "`
+            // with the space after); a word with no colon in front of it is
+            // no pseudo-element spelling at all, and the element's own style
+            // is what the references answer for it (`'backdrop'` without the
+            // colons, Phase 776).
+            else if (!text.empty() && text[0] == ':') empty_declaration = true;
         }
         return computed_style(r, static_cast<Element&>(*node), pseudo_element, empty_declaration);
     });

@@ -1389,6 +1389,7 @@ void LayoutBox::layout(float containing_width, float containing_height) {
     if (!needs_layout && !child_needs_layout) {
         return;
     }
+    escaping_bands.clear();
 
     // Every way layout goes one level deeper passes through here (block, flex,
     // grid, table and inline layout all call layout() on their children), so
@@ -2026,6 +2027,9 @@ void LayoutBox::layout_block(float containing_width, bool cb_intrinsic,
     float lowest_float = -1.0f;         // bottom of the lowest float; -1 without one, as clearance_y says it
     float lowest_left_float = -1.0f;
     float lowest_right_float = -1.0f;
+    // Every band this box placed itself: its own floats, and the floats a block
+    // child reached past its bottom (below). Inherited bands are not in it.
+    std::vector<FloatBand> placed_here;
     auto add_band = [&](const FloatBand& band) {
         has_floats = true;
         lowest_float = std::max(lowest_float, band.bottom);
@@ -2034,6 +2038,31 @@ void LayoutBox::layout_block(float containing_width, bool cb_intrinsic,
         if (band.bottom > band.top) {
             float_bands.push_back(band);
             placement_index->add(band);
+            placed_here.push_back(band);
+        }
+    };
+    // CSS 2.1 §9.5: a float of a block child that reaches below that child is
+    // in this box's formatting context, so the lines after it are shortened by
+    // it too. A box with no floats of its own takes its inherited bands in
+    // first, as the inline pass does, so that they keep shortening those lines.
+    auto add_escaped_band = [&](const FloatBand& band) {
+        if (!placement_index) placement_index.emplace(dimensions.content.width);
+        if (!has_floats && inherited_bands && !inherited_bands->empty()) {
+            for (FloatBand inherited : *inherited_bands) {
+                inherited.top += inherited_bands_offset_y;
+                inherited.bottom += inherited_bands_offset_y;
+                float_bands.push_back(inherited);
+            }
+        }
+        add_band(band);
+    };
+    // The escaping bands of this box, for its parent (see `escaping_bands`).
+    auto export_escapes = [&]() {
+        escaping_bands.clear();
+        if (establishes_bfc()) return;
+        const float border_bottom = dimensions.content.height + dimensions.padding.bottom + dimensions.border.bottom;
+        for (const FloatBand& band : placed_here) {
+            if (band.bottom > border_bottom) escaping_bands.push_back(band);
         }
     };
 
@@ -2370,6 +2399,24 @@ void LayoutBox::layout_block(float containing_width, bool cb_intrinsic,
             pending_has_clearance = child->bottom_margin_has_clearance;
         }
 
+        // A block child's floats that reach below it are in this box's
+        // formatting context: the child is where it is now, so they are moved
+        // from its coordinates to this box's (the child's content origin, and
+        // the right edge, which is measured from this box's right edge).
+        if (!child->escaping_bands.empty() && !child->style->is_out_of_flow()) {
+            const float dx = child->dimensions.content.x - dimensions.content.x;
+            const float dy = child->dimensions.content.y - dimensions.content.y;
+            const float right_gap = (dimensions.content.x + dimensions.content.width) -
+                                    (child->dimensions.content.x + child->dimensions.content.width);
+            for (FloatBand band : child->escaping_bands) {
+                band.top += dy;
+                band.bottom += dy;
+                if (band.left > 0.0f) band.left += dx;
+                if (band.right > 0.0f) band.right += right_gap;
+                add_escaped_band(band);
+            }
+        }
+
         // A float that follows comes on this run's last line box when it fits
         // there (CSS 2.1 §9.5.1); any other child ends the run.
         if (child->box_type == BoxType::AnonymousBlock && !child->line_boxes.empty()) {
@@ -2407,6 +2454,7 @@ void LayoutBox::layout_block(float containing_width, bool cb_intrinsic,
         has_collapsed_margins = true;
         margin_self_collapsing = true;
         bottom_margin_has_clearance = false;
+        export_escapes();
         return;
     }
 
@@ -2629,6 +2677,7 @@ void LayoutBox::layout_block(float containing_width, bool cb_intrinsic,
                             child->dimensions.margin_box().width;
         }
     }
+    export_escapes();
 }
 
 namespace {
@@ -2649,6 +2698,39 @@ AlignItems resolve_item_align(AlignSelf self, AlignItems container_default) {
 // alignment then places that box in the track (CSS Box Alignment 3 §6; CSS
 // Grid 1 §6.6). A replaced element and an iframe keep their own sizing,
 // which `item_lays_out_at_its_area` already leaves alone.
+// The first line box in flow under `box`, with the relative offsets of
+// the boxes between them accumulated -- the walk
+// `layout_inline_formatting_context` makes for an inline-block's own
+// baseline, needed here where no line layout is running.
+static std::optional<std::pair<const LineBox*, float>>
+grid_first_line_in_flow(const LayoutBox& box) {
+    if (!box.line_boxes.empty()) return std::pair<const LineBox*, float>{&box.line_boxes.front(), 0.0f};
+    for (const auto& ch : box.children) {
+        if (!ch || !ch->style) continue;
+        if (ch->style->is_out_of_flow() || ch->style->is_floated()) continue;
+        if (auto found = grid_first_line_in_flow(*ch)) {
+            found->second += ch->relative_offset_y;
+            return found;
+        }
+    }
+    return std::nullopt;
+}
+
+// A grid item's first baseline, as an offset from its top margin edge:
+// the first line's baseline when it has a line, and for a box with
+// none (an empty block, a replaced element) its bottom margin edge,
+// the synthesized baseline (CSS Align 3 §8.1). Read after the item's
+// pass-1 layout, so the line boxes are where that layout put them.
+static float grid_item_baseline_offset(const LayoutBox& box) {
+    const auto& d = box.dimensions;
+    if (const auto found = grid_first_line_in_flow(box)) {
+        const float within =
+            (found->first->rect.y - d.content.y - found->second) + found->first->baseline;
+        return d.margin.top + d.border.top + d.padding.top + within;
+    }
+    return d.margin_box().height;
+}
+
 static bool grid_item_fits_content_width(const LayoutBox& box) {
     auto p = box.parent.lock();
     if (!p || !p->style || !box.style || p->box_type != BoxType::GridNode) return false;
@@ -4283,6 +4365,32 @@ void LayoutBox::layout_grid(float containing_width) {
         row_heights[r] = h;
     }
 
+    // Items aligned by their baseline (`align-self: baseline`, the
+    // flag Phase 1546 keeps for it) share the row's baseline: the
+    // largest above-baseline extent sets where that baseline sits,
+    // and the row grows until the largest below-baseline extent fits
+    // under it (CSS Align 3 §8.1, Grid §11.5). Only single-row items
+    // take part; a baseline item spanning rows falls back to the
+    // start edge. Offsets are read from the pass-1 layout above.
+    std::vector<float> row_baseline(num_rows, 0.0f);
+    std::vector<float> row_below_baseline(num_rows, 0.0f);
+    std::vector<char> row_has_baseline(num_rows, 0);
+    for (size_t i = 0; i < in_flow.size(); ++i) {
+        if (!in_flow[i]->style || !in_flow[i]->style->align_self_baseline) continue;
+        const size_t rs = std::min(placements[i].r_start, num_rows - 1);
+        const size_t re = std::min(placements[i].r_end, num_rows);
+        if (re - rs != 1) continue;
+        const float above = grid_item_baseline_offset(*in_flow[i]);
+        const float below = in_flow[i]->dimensions.margin_box().height - above;
+        row_baseline[rs] = std::max(row_baseline[rs], above);
+        row_below_baseline[rs] = std::max(row_below_baseline[rs], below);
+        row_has_baseline[rs] = 1;
+    }
+    for (size_t r = 0; r < num_rows; ++r) {
+        if (row_has_baseline[r])
+            row_heights[r] = std::max(row_heights[r], row_baseline[r] + row_below_baseline[r]);
+    }
+
     float container_inner_h = -1.0f;
     if (s.height >= 0.0f) {
         container_inner_h = (s.box_sizing == BoxSizing::BorderBox)
@@ -4404,9 +4512,14 @@ void LayoutBox::layout_grid(float containing_width) {
         }
 
         // Block-axis alignment: `align-self` overrides `align-items`.
+        // A baseline item keeps its content height (the stretch case
+        // below must not take it) and sits on the row's shared
+        // baseline, computed in the row-sizing pass above.
         AlignItems eff_v = resolve_item_align(item_cs.align_self, s.align_items);
         float y_offset = 0.0f;
-        switch (eff_v) {
+        if (item_cs.align_self_baseline && re - rs == 1 && row_has_baseline[rs]) {
+            y_offset = row_baseline[rs] - grid_item_baseline_offset(*child);
+        } else switch (eff_v) {
             case AlignItems::Stretch: {
                 // A replaced element whose **width** the page declared is not
                 // stretched on the block axis either: the ratio has already
@@ -6783,11 +6896,13 @@ void LayoutBox::layout_inline_formatting_context(float containing_width,
             for (auto& frag : line.fragments) {
                 const float along = frag.rect.x;
                 const float reach = frag.rect.width;
-                if (frag.box) {
+                if (frag.box && frag.box->style->is_atomic_inline()) {
                     // An atomic inline-level box keeps its own size and its own
                     // place across the column: only where it stands along the
                     // line is new. Its own inline size in the mode, and the
                     // line thickness it asks for, are a phase of their own.
+                    // (A text fragment has a box too — its `TextBox` — and it
+                    // is the one the turn is for, so it takes the swap below.)
                     frag.rect.x = x;
                     frag.rect.y = dimensions.content.y + along;
                     continue;

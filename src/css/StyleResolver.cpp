@@ -1351,6 +1351,11 @@ std::size_t ComputedStyle::hash() const {
     hash_color(h, color);
     hash_color(h, background_color);
     hash_combine(h, dark_color_scheme ? 1u : 0u);
+    hash_combine(h, static_cast<std::size_t>(quotes.size()) * 2u + (quotes_none ? 1u : 0u));
+    for (const auto& quote_pair : quotes) {
+        hash_combine(h, std::hash<std::string>{}(quote_pair.first));
+        hash_combine(h, std::hash<std::string>{}(quote_pair.second));
+    }
     hash_combine(h, hash_float(width));
     hash_combine(h, hash_float(height));
     hash_combine(h, hash_float(aspect_ratio_num));
@@ -1845,6 +1850,11 @@ SharedComputedStyle ComputedStylePool::inherited_only(const SharedComputedStyle&
     s.border_collapse = key->border_collapse;
     s.border_spacing_x = key->border_spacing_x;
     s.border_spacing_y = key->border_spacing_y;
+    // `quotes` inherits (CSS Generated Content 3 S2.4): a generated box
+    // inserts its originating element's pairs, the way it inherits its
+    // element's colour and font (Phase 1751).
+    s.quotes = key->quotes;
+    s.quotes_none = key->quotes_none;
     if (!key->custom_properties.empty()) s.custom_properties = key->custom_properties;
 
     SharedComputedStyle interned = intern(std::move(s));
@@ -2184,6 +2194,20 @@ int StyleResolver::layer_rank(const std::string& layer_name) const {
     auto it = std::find(m_layer_order.begin(), m_layer_order.end(), layer_name);
     if (it == m_layer_order.end()) return -1;
     return static_cast<int>(it - m_layer_order.begin());
+}
+
+// CSS Scoping 1 §3: `:host` matches the host of a shadow tree from that tree's
+// own stylesheet. In a document stylesheet it matches nothing, so a selector
+// whose compound carries a top-level `:host` never styles an element here.
+// Only the top-level pseudo-class counts: `:not(:host)` and `:is(:host)` are
+// still tested by the matcher, as Chromium tests them.
+static bool has_top_level_host_pseudo(const Selector& selector) {
+    for (const auto& part : selector.parts) {
+        for (const auto& pc : part.pseudo_classes) {
+            if (pc.name == "host") return true;
+        }
+    }
+    return false;
 }
 
 std::vector<StyleResolver::IndexedSelector> StyleResolver::indexed_candidates(
@@ -5163,7 +5187,14 @@ static std::string eval_counters_function(const std::string& inner, const std::u
     std::string style = args.size() >= 3 ? args[2] : std::string();
     auto it = counters->find(lname);
     if (it == counters->end()) it = counters->find(name);
-    if (it == counters->end() || it->second.empty()) return std::string();
+    // No counter of that name in scope: Chromium 158 renders the
+    // nonexistent-counter value, formatted in the style asked, as
+    // `counter()` does -- an inline-block generated box of the list is
+    // one glyph wide there (9.64062px at 16px monospace) where an empty
+    // list measures 0, and the block form takes a 12px line (Phase 1789).
+    // With no scope at all (style resolution) nothing is evaluated, as
+    // before: the layout is what hands a scope down, possibly empty.
+    if (it == counters->end() || it->second.empty()) return format_counter_value(0, style);
     std::string out;
     for (size_t i=0;i<it->second.size();++i) {
         if (i) out += sep;
@@ -5185,7 +5216,25 @@ std::string StyleResolver::evaluate_content(const std::string& raw_in,
                                             const Element* element,
                                             const std::unordered_map<std::string, std::string>& vars,
                                             const std::unordered_map<std::string, std::vector<int>>* counters,
-                                            bool* plain) const {
+                                            bool* plain,
+                                            const ComputedStyle* quote_style,
+                                            int* quote_depth) const {
+    // The quote depth is the document's, carried in evaluation (layout)
+    // order across generated boxes (CSS Generated Content 3 S2.4, Phase
+    // 1751); a caller with no depth to share starts at 0 for this list.
+    int local_quote_depth = 0;
+    int& qdepth = quote_depth ? *quote_depth : local_quote_depth;
+    const auto quote_text = [&](bool opening) -> std::string {
+        if (quote_style && quote_style->quotes_none) return std::string();
+        static const std::vector<std::pair<std::string, std::string>> k_auto_pairs{
+            {"\u201C", "\u201D"}, {"\u2018", "\u2019"}};
+        const auto& pairs = (quote_style && !quote_style->quotes.empty())
+                                ? quote_style->quotes
+                                : k_auto_pairs;
+        const std::size_t index = std::min<std::size_t>(
+            static_cast<std::size_t>(qdepth < 0 ? 0 : qdepth), pairs.size() - 1);
+        return opening ? pairs[index].first : pairs[index].second;
+    };
     if (plain) *plain = true;
     std::string raw = raw_in;
     if (css_holds_variable_call(raw) && !vars.empty()) {
@@ -5263,9 +5312,22 @@ std::string StyleResolver::evaluate_content(const std::string& raw_in,
                 i = k;
                 continue;
             }
-            if (lower_ident == "open-quote") result += "\"";
-            else if (lower_ident == "close-quote") result += "\"";
-            else if (lower_ident == "no-open-quote" || lower_ident == "no-close-quote") { }
+            if (lower_ident == "open-quote") {
+                result += quote_text(true);
+                ++qdepth;
+            } else if (lower_ident == "close-quote") {
+                // At depth 0 a close-quote inserts nothing (the depth
+                // does not go negative): Chromium 158 paints no glyph
+                // for a lone `close-quote` (Phase 1751).
+                if (qdepth > 0) {
+                    --qdepth;
+                    result += quote_text(false);
+                }
+            } else if (lower_ident == "no-open-quote") {
+                ++qdepth;
+            } else if (lower_ident == "no-close-quote") {
+                if (qdepth > 0) --qdepth;
+            }
             else if (lower_ident == "normal" || lower_ident == "none") { }
             else {
                 // An ident that is no component of a content list: the
@@ -6069,6 +6131,41 @@ void StyleResolver::apply_longhand(ComputedStyle& style, std::string prop, const
         }
     } else if (prop == "border-collapse") {
         style.border_collapse = (val == "collapse") ? BorderCollapse::Collapse : BorderCollapse::Separate;
+    } else if (prop == "quotes") {
+        // CSS Generated Content 3 §2.4 (Phase 1751): `auto` (the initial
+        // value), `none`, or an even list of strings -- one opening and one
+        // closing string per quote depth. `inherit` and `unset` keep the
+        // inherited copy already in `style`, as the other inherited
+        // keywords here do; `initial` resets to `auto`. A value that is
+        // not pairs of strings is no declaration and keeps what stood.
+        if (val_lower == "inherit" || val_lower == "unset") {
+        } else if (val_lower == "initial" || val_lower == "auto") {
+            style.quotes = {{"\u201C", "\u201D"}, {"\u2018", "\u2019"}};
+            style.quotes_none = false;
+        } else if (val_lower == "none") {
+            style.quotes.clear();
+            style.quotes_none = true;
+        } else {
+            std::vector<std::pair<std::string, std::string>> pairs;
+            std::size_t pos = 0;
+            bool ok = true;
+            const auto skip_space = [&]() {
+                while (pos < val.size() && std::isspace(static_cast<unsigned char>(val[pos]))) ++pos;
+            };
+            while (ok) {
+                skip_space();
+                if (pos >= val.size()) break;
+                std::string opening_text, closing_text;
+                if (!css_decode_string_at(val, pos, opening_text)) { ok = false; break; }
+                skip_space();
+                if (!css_decode_string_at(val, pos, closing_text)) { ok = false; break; }
+                pairs.emplace_back(std::move(opening_text), std::move(closing_text));
+            }
+            if (ok && !pairs.empty()) {
+                style.quotes = std::move(pairs);
+                style.quotes_none = false;
+            }
+        }
     } else if (prop == "border-spacing") {
         std::stringstream ss(val);
         std::string first, second;
@@ -9319,7 +9416,7 @@ ComputedStyle StyleResolver::cascade_pseudo_element(const std::shared_ptr<Elemen
         }
         return total;
     };
-    auto take = [&](const StyleSheet& sheet, bool user_agent) {
+    auto take = [&](const StyleSheet& sheet, bool user_agent, bool document_sheet) {
         for (const auto& rule : sheet.rules) {
             bool media_matches = true;
             for (const auto& mq : rule.media_queries) {
@@ -9331,6 +9428,7 @@ ComputedStyle StyleResolver::cascade_pseudo_element(const std::shared_ptr<Elemen
                 // Only a selector that names this pseudo-element can style it,
                 // and only the last part's pseudo-element counts: `a::before b`
                 // is not a selector for `b`'s before box.
+                if (document_sheet && has_top_level_host_pseudo(sel)) continue;
                 if (!matches_selector_for_pseudo(element, sel, which)) continue;
                 const int lrank = layer_rank(rule.layer_name);
                 const Specificity spec = specificity_of(sel);
@@ -9350,7 +9448,7 @@ ComputedStyle StyleResolver::cascade_pseudo_element(const std::shared_ptr<Elemen
             }
         }
     };
-    if (with_user_agent_sheet) take(m_ua_sheet, true);
+    if (with_user_agent_sheet) take(m_ua_sheet, true, false);
     ShadowRoot* shadow_scope = nullptr;
     auto curr_p = element->parent();
     while (curr_p) {
@@ -9361,9 +9459,9 @@ ComputedStyle StyleResolver::cascade_pseudo_element(const std::shared_ptr<Elemen
         curr_p = curr_p->parent();
     }
     if (shadow_scope) {
-        for (const auto& sheet : shadow_scope->parsed_stylesheets()) take(sheet, false);
+        for (const auto& sheet : shadow_scope->parsed_stylesheets()) take(sheet, false, false);
     } else {
-        for (const auto& sheet : m_author_sheets) take(sheet, false);
+        for (const auto& sheet : m_author_sheets) take(sheet, false, true);
     }
 
     std::stable_sort(matched.begin(), matched.end(), [](const Matched& a, const Matched& b) {
@@ -9528,6 +9626,11 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
         // empty-cells and caption-side inherit per CSS 2.1 17.5.1.2 and 17.4.1.
         style.empty_cells = parent_style->empty_cells;
         style.caption_side = parent_style->caption_side;
+        // `quotes` inherits with its pairs (CSS Generated Content 3 S2.4,
+        // Phase 1751): a descendant's generated content inserts the pairs
+        // its ancestor declared unless it declares its own.
+        style.quotes = parent_style->quotes;
+        style.quotes_none = parent_style->quotes_none;
         if (parent_style->line_height_number >= 0.0f) {
             // A declared multiplier is inherited as a multiplier.
             style.line_height_number = parent_style->line_height_number;
@@ -9653,6 +9756,7 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
             if (!container_queries_match(element, rule.container_queries)) continue;
 
             const auto& sel = rule.selectors[candidate.selector_index];
+            if (has_top_level_host_pseudo(sel)) continue;
             Specificity spec;
             if (match_selector_impl(element, sel, &spec)) {
                 const int rank = layer_rank(rule.layer_name);

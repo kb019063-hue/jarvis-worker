@@ -304,16 +304,8 @@ dom/events/event-global.html	window.event is undefined if the target is in a sha
 dom/events/event-global.html	window.event is undefined inside window.onerror if the target is in a shadow tree (ErrorEvent dispatched inside shadow tree)	window-event-semantics
 dom/events/event-listener-not-fully-active-adopted-node.html	Adopting the target into a removed iframe's document during dispatch	not-fully-active-listeners
 dom/events/event-listener-not-fully-active-navigated.html	Targets in a document that its iframe has navigated away from	not-fully-active-listeners
-dom/events/event-listener-not-fully-active-navigated.html	Targets in a nested iframe whose parent document is no longer fully active	not-fully-active-listeners
-dom/events/event-listener-not-fully-active-navigated.html	Targets in a nested iframe whose parent iframe was removed	not-fully-active-listeners
-dom/events/event-listener-not-fully-active-target.html	Abort listeners on an AbortSignal from a removed iframe do not run	not-fully-active-listeners
-dom/events/event-listener-not-fully-active-target.html	Dispatch still happens for an EventTarget in a removed iframe, only the listeners are skipped	not-fully-active-listeners
-dom/events/event-listener-not-fully-active-target.html	EventTarget created in a removed iframe	not-fully-active-listeners
-dom/events/event-listener-not-fully-active-target.html	EventTarget created in a removed iframe, with a listener added after removal	not-fully-active-listeners
-dom/events/event-listener-not-fully-active-target.html	EventTarget created in a removed iframe, with an event from that iframe	not-fully-active-listeners
 dom/events/event-listener-not-fully-active-target.html	Removing the iframe during the capture phase skips the remaining objects in the event path	not-fully-active-listeners
 dom/events/event-listener-not-fully-active-target.html	Removing the iframe from within a listener skips the remaining listeners on the same target	not-fully-active-listeners
-dom/events/event-listener-not-fully-active-target.html	handleEvent is not looked up for an EventTarget in a removed iframe	not-fully-active-listeners
 dom/events/focus-event-document-move.html	(harness)	no-user-input-channel
 dom/events/focus-event-document-move.html	Moving a node during mousedown should not crash	no-user-input-channel
 dom/events/mouse-event-retarget.html	offsetX is correctly adjusted	no-user-input-channel
@@ -445,8 +437,6 @@ dom/events/scrolling/wheel-event-transactions-target-move.html	Move the initial 
 dom/events/scrolling/wheel-event-transactions-target-removal.html	Remove the initial wheel event target.	no-scroll-animation
 dom/events/scrolling/wheel-event-transactions-target-resize.html	Resize the initial target and use a passive:false listener	no-scroll-animation
 dom/events/scrolling/wheel-event-transactions-target-resize.html	Resize the initial target and use a passive:true listener	no-scroll-animation
-dom/events/shadow-relatedTarget.html	relatedTarget should not leak at capturing phase, at window object.	shadow-retarget-related-target
-dom/events/shadow-relatedTarget.html	relatedTarget should not leak at target.	shadow-retarget-related-target
 dom/events/webkit-animation-end-event.html	(harness)	no-animation-timeline
 dom/events/webkit-animation-end-event.html	event types for prefixed and unprefixed animationend event handlers should be named appropriately	no-animation-timeline
 dom/events/webkit-animation-end-event.html	event types for prefixed and unprefixed animationend event listeners should be named appropriately	no-animation-timeline
@@ -514,3 +504,11 @@ css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridAut
 css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridFixedMinContentAndMaxContentUnsorted' grid-template-columns value computes to '30px 50px'	grid-resolved-tracks
 css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridAutoMaxContentUnsorted' grid-template-columns value computes to '40px 50px'	grid-resolved-tracks
 dom/nodes/Node-normalize.html	normalize() merges text inside an element before merging its following text siblings	normalize-descendants-after-siblings
+hr-time/idlharness.any.js	(harness)	no-idlharness
+hr-time/performance-tojson.html	Test performance.toJSON()	no-performance-timing
+hr-time/test_cross_frame_start.html	Child and parent time bases are correct	no-performance-timing
+hr-time/test_cross_frame_start.html	Child created at least 1 second after parent	no-performance-timing
+hr-time/timeOrigin.html	Window and worker timeOrigins are close when created one after another.	no-object-url
+hr-time/timeOrigin.html	Window and worker timeOrigins differ when worker is created after a delay.	no-object-url
+hr-time/timing-attack.html	The recommended minimum resolution of the Performance interface has been set to 100 microseconds for cross-origin isolated contexts.	no-cross-origin-isolation
+hr-time/clamped-time-origin.html	timeOrigins are clamped.	no-cross-origin-isolation

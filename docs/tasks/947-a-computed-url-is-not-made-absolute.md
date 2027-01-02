@@ -24,9 +24,20 @@ written with absolute addresses for the shorthand to be comparable at all.
 now read as Chromium 158 gives them, and a `cursor` with a `url()` and an
 optional hot spot computes to its list.
 
-**Still open:**
+**Still open:** (both bullets below were closed on main before Phase 1779
+re-measured them; kept here as the record, with the one remainder Phase 1779
+found)
 
-- A multi-layer `background` shorthand keeps its stored text, relative urls
-  included: `background: url(x.png),url(y.png) red` reads back as written.
-  Chromium gives the layered form with absolute urls.
-- A `border-image` shorthand is not read back in full (see task 963).
+- ~~A multi-layer `background` shorthand keeps its stored text, relative urls
+  included~~ — **Done in Phase 1000**: the computed shorthand composes every
+  longhand layer by layer, urls absolute. Re-verified in Phase 1779.
+- ~~A `border-image` shorthand is not read back in full~~ — **Done in Phase
+  1522**: specified `url("img.png") 30 / 1 / 0 round` on a style attribute,
+  computed with the absolute address. Re-verified in Phase 1779.
+- **Done in Phase 1779:** `mask-image` and the `mask` shorthand now join
+  Phase 963's table — a computed mask url is made absolute
+  ([phase](../phases/1779-a-computed-mask-url-is-made-absolute.md),
+  [finding](../findings/1779-a-computed-mask-url-was-echoed-as-written.md)).
+- **Still open (found in Phase 1779):** `mask-border-source` computes to the
+  empty string — the mask-border properties have no computed read at all, so
+  there is no url to absolutize until they do.

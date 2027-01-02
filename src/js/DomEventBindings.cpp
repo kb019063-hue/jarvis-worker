@@ -1514,6 +1514,29 @@ void invoke_listeners(Realm& realm, EventState& state, const JsValue& event, con
     state.target = entry.target;
     state.phase = entry.at_target ? 2 : (capture_pass ? 1 : 3);
 
+    // `relatedTarget` is retargeted against the target this listener sees, the
+    // way `target` itself is: a node inside a shadow tree appears as that
+    // tree's host to every listener outside it, so a closed tree's own node
+    // never leaks (DOM §2.7, "retargeting"; Chromium 158, measured; Phase
+    // 1616's family). A related node the walk does not reach — one in another
+    // document, a node in a tree with no host between it and the listener —
+    // and a `relatedTarget` that is no node are left as they are, and so is a
+    // listener inside the same tree, which sees the node itself.
+    //
+    // The value is not put back afterwards: the last struct a dispatch reached
+    // keeps its answer, as `target` does, so reading `relatedTarget` after the
+    // dispatch gives what the outermost listener saw (Chromium 158, measured).
+    if (JsValue* related = state.field("relatedTarget")) {
+        if (Node* from = node_ptr(*related)) {
+            if (Node* shown = node_ptr(entry.target)) {
+                const std::shared_ptr<Node> home = ShadowRoot::tree_of(*shown);
+                const std::shared_ptr<Node> adjusted =
+                    ShadowRoot::retargeted_into(from->shared_from_this(), home.get());
+                if (adjusted && adjusted.get() != from) *related = wrap(realm, adjusted);
+            }
+        }
+    }
+
     // Listeners native code put on the node.
     if (entry.node && entry.node->has_listeners(state.type)) {
         if (!native) {
@@ -1672,11 +1695,29 @@ bool dispatch(Realm& realm, const JsValue& target, const JsValue& event, bool tr
         detached_target = doc && document_is_detached_frame(*doc);
     } else if (target.is_object() && target.object_val) {
         for (Realm* owner : live_realms()) {
-            if (owner->window.is_object() && owner->window.object_val.get() == target.object_val.get()
-                && owner->document && document_is_detached_frame(*owner->document)) {
+            if (!owner->window.is_object() || !owner->document) continue;
+            if (!document_is_detached_frame(*owner->document)) continue;
+            if (owner->window.object_val.get() == target.object_val.get()) {
                 detached_target = true;
                 break;
             }
+            // Any other object that realm made -- a plain `EventTarget`, an
+            // `AbortSignal`, a `MessagePort` -- is a target of the same
+            // detached realm, and Chromium 158 runs no listener of one either:
+            // measured, `target.dispatchEvent(new Event('ping'))` from the page
+            // fires nothing, and neither does `signal.abort()`, whichever realm
+            // the listener function itself was made in. The object is known by
+            // its realm from its prototype chain, the realm's own
+            // `EventTarget.prototype` being one of its links (Phase 1803).
+            if (!owner->has_proto("EventTarget")) continue;
+            JsObject* event_target_proto = owner->proto("EventTarget");
+            for (JsObject* at = target.object_val->prototype; at; at = at->prototype) {
+                if (at == event_target_proto) {
+                    detached_target = true;
+                    break;
+                }
+            }
+            if (detached_target) break;
         }
     }
 

@@ -170,7 +170,12 @@ def report(board: list[dict], prs: dict[int, dict], since: str, retired: set[str
 
 
 def gh(*args: str) -> str:
-    done = subprocess.run(["gh", *args], capture_output=True, text=True, timeout=180)
+    """`gh` through the shared transport, still exiting with this tool's name on the line.
+
+    The recorder runs unattended, so a failure that prints only `gh api failed` is not actionable;
+    the prefix stays. The timeout is record's own 180 s, not the shared default: a watch would
+    rather report a gap than sit on one call for ten minutes."""
+    done = ghjson.exec_gh(*args, timeout=180)
     if done.returncode != 0:
         sys.exit(f"record: gh {' '.join(args[:3])} failed: {done.stderr.strip()[:200]}")
     return done.stdout
@@ -184,15 +189,8 @@ def fetch_board() -> list[dict]:
     merge: a body carrying the sequence that broke the board on 29 December then
     fails inside gh, where no repair can reach it. Asking for the plain body leaves
     the bytes untouched, and ghjson.loads mends them here."""
-    out: list[dict] = []
-    page = 1
-    while True:
-        answer = gh("api", f"repos/{REPO}/issues/{BOARD}/comments?per_page=100&page={page}")
-        found = ghjson.loads(answer)
-        out += [{"at": comment["created_at"], "body": comment.get("body") or ""} for comment in found]
-        if len(found) < 100:
-            return out
-        page += 1
+    found = ghjson.read_pages(f"repos/{REPO}/issues/{BOARD}/comments")
+    return [{"at": comment["created_at"], "body": comment.get("body") or ""} for comment in found]
 
 
 def fetch_prs() -> dict[int, dict]:
@@ -230,9 +228,15 @@ def answer_of(event: dict, comments: list[dict], board: list[dict]) -> str:
 
 
 def answered(event: dict, board: list[dict]) -> str:
-    text = gh("api", "--paginate", f"repos/{REPO}/issues/{event['number']}/comments?per_page=100",
-              "--jq", ".[] | {at: .created_at, body}")
-    return answer_of(event, ghjson.lines(text), board)
+    """The thread of the pull request, paged by hand.
+
+    Not `--paginate --jq`, for the reason in ghjson's docstring: gh parses the response
+    itself when it has to filter or merge it, so a comment holding the shape that makes
+    GitHub's own JSON invalid fails inside gh, where no repair can reach it. Paged the
+    same way fetch_board pages."""
+    found = ghjson.read_pages(f"repos/{REPO}/issues/{event['number']}/comments")
+    return answer_of(event, [{"at": comment["created_at"], "body": comment.get("body") or ""}
+                             for comment in found], board)
 
 
 def retired_names() -> set[str]:

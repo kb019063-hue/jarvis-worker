@@ -1678,7 +1678,7 @@ private:
                     break;
                 }
             }
-            record->exports.define_property("@@toStringTag", JsValue::make_string("Module"), 0);
+            record->exports.define_property("@@\x01toStringTag", JsValue::make_string("Module"), 0);
             record->exports.object_val->extensible = false;
         }
     }
@@ -2324,7 +2324,7 @@ void ensure_atexit_registered() {
         // static table destructor runs.
         JsLexer warmup("var");
         (void)warmup.next_token();
-        (void)js_symbol_for_key("Symbol.iterator", "Symbol.iterator");
+        (void)js_symbol_for_key(kIteratorKey, "Symbol.iterator");
         (void)dom::find_interface("Event");
         std::atexit(&atexit_shutdown_workers);
     });
@@ -3422,7 +3422,7 @@ JsValue WorkerObject::create_constructor(ContextProvider context_provider) {
     // lambda (finding 792).
     JsValue proto = JsValue::make_object();
     if (proto.object_val) {
-        auto& tag = proto.object_val->properties.entry("@@toStringTag");
+        auto& tag = proto.object_val->properties.entry("@@\x01toStringTag");
         tag.second = JsValue::make_string("Worker");
         tag.flags = PropertyMap::Configurable;
     }

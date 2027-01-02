@@ -488,6 +488,10 @@ JsValue js_new_symbol(const std::string& description);
 JsValue js_symbol_for_key(const std::string& key, const std::string& description);
 /// The symbol whose property key is `key`, if `key` is a symbol key.
 bool js_symbol_from_key(const std::string& key, JsValue& out);
+/// Whether `key` is a symbol's key, without making the symbol: the key
+/// filters of `Object.keys` and `for…in` ask it of every key, and a JsValue
+/// costs a string block.
+bool js_is_symbol_key(const std::string& key);
 
 // ---------------------------------------------------------------------------
 // Structured clone packets

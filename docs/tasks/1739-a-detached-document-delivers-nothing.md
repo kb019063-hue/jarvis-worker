@@ -23,13 +23,24 @@ delivery instead of inherited from a discarded context.
 
 **Still open, unclaimed:**
 
-- A `fetch()` started in the frame before it is removed: this engine resolves
-  it, Chromium 158 rejects it. The browser's rejection comes from the frame's
-  context being discarded, not from a rule about documents, so what a retained
-  realm owes a page here has to be decided before it is coded.
-- A plain `EventTarget` of a detached realm (an `AbortSignal`'s own
-  `addEventListener`, a `MessagePort` used as an event target by the page) —
-  Phase 1111 lists it as unmeasured.
+- **`fetch()`, done in Phase 1759** ([phase](../phases/1759-a-fetch-from-a-document-that-left-the-tree-is-refused.md),
+  [finding](../findings/1759-a-fetch-from-a-document-that-left-the-tree.md)):
+  a request in flight when the frame goes rejects `TypeError: Failed to fetch`
+  as Chromium does, and one started from the retained realm afterwards rejects
+  with a `TypeError` that says the document is not fully active, where the
+  browser says the global scope is shutting down.
+- **`XMLHttpRequest`, done in Phase 1781** ([phase](../phases/1781-an-xmlhttprequest-of-a-document-that-left-the-tree-sends-nothing.md),
+  [finding](../findings/1781-an-xmlhttprequest-kept-its-document-alive.md)):
+  `send()` from a document that left the tree throws the browser's own
+  `NetworkError` (*"… Document is already detached."*) and leaves the object
+  DONE, and a request in flight when the frame went fires nothing and stays
+  OPENED — measured, and identical to Chromium 158.0.0 on every line.
+- **A plain `EventTarget` of a detached realm, done in Phase 1803**
+  ([phase](../phases/1803-a-plain-eventtarget-of-a-detached-realm-runs-no-listener.md),
+  [finding](../findings/1803-a-plain-eventtarget-of-a-detached-realm.md)): any
+  target of that realm — an `EventTarget`, an `AbortSignal`, a `MessagePort` —
+  takes a dispatch and runs no listener, whichever realm the listener was made
+  in, and eight listed `dom/events` subtests pass with it.
 - The canvas context-loss, the interface-object hiding (`frame.contentWindow.Event`
   is not `undefined` where a browser's removed frame has no such object) and
   the 32-realm cap — the rest of row 1111.

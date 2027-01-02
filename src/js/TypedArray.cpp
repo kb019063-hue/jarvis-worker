@@ -304,6 +304,10 @@ struct ArrayBufferData {
     bool resizable{false};
     bool immutable{false};
     bool detached{false};
+    /// True for a `SharedArrayBuffer`: the same bytes and the same views, but a
+    /// different prototype, a different brand to every method that asks for
+    /// one, and a `grow` that may only grow.
+    bool shared{false};
     /// A WebAssembly memory works on these bytes ([[ArrayBufferDetachKey]] is
     /// not undefined): only the memory detaches the buffer.
     bool external{false};
@@ -648,6 +652,19 @@ std::shared_ptr<ArrayBufferData> buffer_of(const JsValue& value) {
     return holder ? holder->data() : nullptr;
 }
 
+// The two brands a buffer can have. `buffer_of` answers for either, because a
+// view does not care which it is looking through; every method that is only one
+// buffer's asks for that one, and §25.1/§25.3 make the other a TypeError.
+std::shared_ptr<ArrayBufferData> array_buffer_of(const JsValue& value) {
+    auto buffer = buffer_of(value);
+    return buffer && !buffer->shared ? buffer : nullptr;
+}
+
+std::shared_ptr<ArrayBufferData> shared_buffer_of(const JsValue& value) {
+    auto buffer = buffer_of(value);
+    return buffer && buffer->shared ? buffer : nullptr;
+}
+
 // ---------------------------------------------------------------------------
 // Making the objects
 // ---------------------------------------------------------------------------
@@ -655,6 +672,8 @@ std::shared_ptr<ArrayBufferData> buffer_of(const JsValue& value) {
 struct TypedArrayRealm {
     JsObject* array_buffer_proto{nullptr};
     JsObject* array_buffer_ctor_cell{nullptr};
+    JsObject* shared_array_buffer_proto{nullptr};
+    JsObject* shared_array_buffer_ctor_cell{nullptr};
     JsObject* dataview_proto{nullptr};
     JsObject* typed_array_proto{nullptr};
     JsObject* protos[kElementTypeCount]{};
@@ -685,7 +704,8 @@ TypedArrayRealm& realm() { return typed_array_realm_for(&JsIntrinsics::get()); }
 
 JsValue allocate_buffer_object(const std::shared_ptr<ArrayBufferData>& bytes) {
     JsObject* cell = Heap::default_heap().allocate_object();
-    cell->prototype = realm().array_buffer_proto;
+    cell->prototype = bytes->shared ? realm().shared_array_buffer_proto
+                                    : realm().array_buffer_proto;
     bytes->owner_object = cell;
     cell->exotic = std::make_shared<ArrayBufferHolder>(bytes);
     return JsValue::make_object(cell);
@@ -778,7 +798,7 @@ std::shared_ptr<TypedArrayData> make_view_data(std::shared_ptr<ArrayBufferData> 
 }
 
 ElementType registered_type(const JsValue& constructor, ElementType fallback) {
-    JsValue marker = constructor.get_property("@@typedarray-kind");
+    JsValue marker = constructor.get_property("__typedarray_kind__");
     if (marker.type != JsType::Number) return fallback;
     const int kind = static_cast<int>(marker.number_val);
     if (kind < 0 || kind >= kElementTypeCount) return fallback;
@@ -1292,7 +1312,7 @@ void install_data_view(JsIntrinsics& intrinsics, JsEnvironment& global) {
     constructor.define_property("prototype", proto_value, 0);
     js_define_hidden(proto, "constructor", constructor);
     // §25.3.4.20: { writable: false, enumerable: false, configurable: true }.
-    proto_value.define_property("@@toStringTag", JsValue::make_string("DataView"),
+    proto_value.define_property("@@\x01toStringTag", JsValue::make_string("DataView"),
                                 PropertyMap::Configurable);
 
     define_proto_accessor(proto, "buffer", [](Args) {
@@ -1421,7 +1441,7 @@ void install_data_view(JsIntrinsics& intrinsics, JsEnvironment& global) {
 JsValue array_buffer_copy_and_detach(const JsValue& receiver, Args args,
                                      bool preserve_resizability, const char* what,
                                      bool make_immutable = false) {
-    auto buffer = buffer_of(receiver);
+    auto buffer = array_buffer_of(receiver);
     if (!buffer) js_throw_type_error(std::string(what) + ": receiver is not an ArrayBuffer");
     const bool has_new_length = !args.empty() && !args[0].is_undefined();
     const std::size_t parsed_length = has_new_length ? to_index(args[0], what) : 0;
@@ -1524,44 +1544,44 @@ void install_array_buffer(JsIntrinsics& intrinsics, JsEnvironment& global) {
     }
     js_define_hidden(proto, "constructor", constructor);
     // §25.1.5.4: { writable: false, enumerable: false, configurable: true }.
-    proto_value.define_property("@@toStringTag", JsValue::make_string("ArrayBuffer"),
+    proto_value.define_property("@@\x01toStringTag", JsValue::make_string("ArrayBuffer"),
                                 PropertyMap::Configurable);
 
     define_proto_accessor(proto, "byteLength", [](Args) {
-        auto buffer = buffer_of(JsValue::current_this());
+        auto buffer = array_buffer_of(JsValue::current_this());
         if (!buffer)
             js_throw_type_error("get ArrayBuffer.prototype.byteLength: receiver is not an ArrayBuffer");
         return JsValue::make_number(
             buffer->detached ? 0.0 : static_cast<double>(buffer->bytes.size()));
     });
     define_proto_accessor(proto, "maxByteLength", [](Args) {
-        auto buffer = buffer_of(JsValue::current_this());
+        auto buffer = array_buffer_of(JsValue::current_this());
         if (!buffer)
             js_throw_type_error("get ArrayBuffer.prototype.maxByteLength: receiver is not an ArrayBuffer");
         return JsValue::make_number(
             buffer->detached ? 0.0 : static_cast<double>(buffer->max_byte_length));
     });
     define_proto_accessor(proto, "resizable", [](Args) {
-        auto buffer = buffer_of(JsValue::current_this());
+        auto buffer = array_buffer_of(JsValue::current_this());
         if (!buffer)
             js_throw_type_error("get ArrayBuffer.prototype.resizable: receiver is not an ArrayBuffer");
         return JsValue::make_boolean(buffer->resizable);
     });
     define_proto_accessor(proto, "detached", [](Args) {
-        auto buffer = buffer_of(JsValue::current_this());
+        auto buffer = array_buffer_of(JsValue::current_this());
         if (!buffer)
             js_throw_type_error("get ArrayBuffer.prototype.detached: receiver is not an ArrayBuffer");
         return JsValue::make_boolean(buffer->detached);
     });
     define_proto_accessor(proto, "immutable", [](Args) {
-        auto buffer = buffer_of(JsValue::current_this());
+        auto buffer = array_buffer_of(JsValue::current_this());
         if (!buffer)
             js_throw_type_error("get ArrayBuffer.prototype.immutable: receiver is not an ArrayBuffer");
         return JsValue::make_boolean(buffer->immutable);
     });
 
     define_non_ctor_method(proto, "resize", 1, [](Args args) {
-        auto buffer = buffer_of(JsValue::current_this());
+        auto buffer = array_buffer_of(JsValue::current_this());
         if (!buffer) js_throw_type_error("ArrayBuffer.prototype.resize: receiver is not an ArrayBuffer");
         if (!buffer->resizable)
             js_throw_type_error("ArrayBuffer.prototype.resize: the buffer is not resizable");
@@ -1599,7 +1619,7 @@ void install_array_buffer(JsIntrinsics& intrinsics, JsEnvironment& global) {
 
     js_define_method(proto, "slice", 2, [](Args args) {
         const JsValue self = JsValue::current_this();
-        auto buffer = buffer_of(self);
+        auto buffer = array_buffer_of(self);
         if (!buffer) js_throw_type_error("ArrayBuffer.prototype.slice: receiver is not an ArrayBuffer");
         if (buffer->detached) js_throw_type_error("ArrayBuffer.prototype.slice: the buffer was detached");
         std::size_t begin = 0;
@@ -1609,7 +1629,7 @@ void install_array_buffer(JsIntrinsics& intrinsics, JsEnvironment& global) {
         const JsValue default_ctor = JsValue::make_object(realm().array_buffer_ctor_cell);
         const JsValue ctor = species_constructor(self, default_ctor);
         JsValue made = js_construct(ctor, {JsValue::make_number(static_cast<double>(new_len))});
-        auto next = buffer_of(made);
+        auto next = array_buffer_of(made);
         if (!next)
             js_throw_type_error("ArrayBuffer.prototype.slice: species constructor did not return an ArrayBuffer");
         if (next->detached)
@@ -1648,7 +1668,7 @@ void install_array_buffer(JsIntrinsics& intrinsics, JsEnvironment& global) {
     //  15. Let newBuffer be ? AllocateImmutableArrayBuffer(%ArrayBuffer%, newLen,
     //      fromBuf, first, newLen).
     define_non_ctor_method(proto, "sliceToImmutable", 2, [](Args args) {
-        auto buffer = buffer_of(JsValue::current_this());
+        auto buffer = array_buffer_of(JsValue::current_this());
         if (!buffer)
             js_throw_type_error(
                 "ArrayBuffer.prototype.sliceToImmutable: receiver is not an ArrayBuffer");
@@ -1703,6 +1723,174 @@ void install_array_buffer(JsIntrinsics& intrinsics, JsEnvironment& global) {
     }), PropertyMap::Hidden);
 
     global.define("ArrayBuffer", constructor);
+}
+
+/// §25.3 `SharedArrayBuffer`. The bytes, the views over them and the
+/// `byteLength`/`maxByteLength` pair are an ArrayBuffer's; what parts the two is
+/// the brand — §25.1's methods and accessors refuse a shared receiver, §25.3's
+/// refuse an ordinary one — and `grow`, which may only grow a buffer another
+/// agent may be reading, so nothing here shrinks or detaches. The two kinds of
+/// object share `ArrayBufferData`, and `shared` on it is what tells them apart.
+void install_shared_array_buffer(JsIntrinsics& intrinsics, JsEnvironment& global) {
+    JsObject* proto = Heap::default_heap().allocate_object();
+    proto->prototype = intrinsics.object_proto;
+    realm().shared_array_buffer_proto = proto;
+    JsValue proto_value = JsValue::make_object(proto);
+
+    JsValue constructor = js_make_native("SharedArrayBuffer", 1, [](Args args) {
+        require_new("SharedArrayBuffer");
+        const std::size_t byte_length = to_index(js_arg(args, 0), "SharedArrayBuffer");
+        bool growable = false;
+        std::size_t max_byte_length = byte_length;
+        if (args.size() > 1 && args[1].is_object_like()) {
+            JsValue max_val = args[1].get_property("maxByteLength");
+            if (!max_val.is_undefined()) {
+                max_byte_length = to_index(max_val, "SharedArrayBuffer");
+                if (byte_length > max_byte_length)
+                    js_throw_range_error("SharedArrayBuffer: byteLength exceeds maxByteLength");
+                growable = true;
+            }
+        }
+        const JsValue* derived =
+            JsValue::current_is_construct() ? JsValue::current_derived_this() : nullptr;
+        if (byte_length > kMaxArrayBufferByteLength || max_byte_length > kMaxArrayBufferByteLength)
+            js_throw_range_error("SharedArrayBuffer: allocation size exceeds maximum allowed length");
+        auto bytes = std::make_shared<ArrayBufferData>();
+        bytes->shared = true;
+        try {
+            bytes->bytes.assign(byte_length, 0);
+        } catch (const std::bad_alloc&) {
+            js_throw_range_error("SharedArrayBuffer: allocation failed");
+        }
+        bytes->max_byte_length = max_byte_length;
+        bytes->resizable = growable;
+        if (derived && derived->object_val) {
+            JsObject* cell = derived->object_val.get();
+            bytes->owner_object = cell;
+            cell->exotic = std::make_shared<ArrayBufferHolder>(bytes);
+            return JsValue::make_object(cell);
+        }
+        JsValue buffer = make_buffer_object(bytes);
+        if (JsObject* cell = buffer.object_val) {
+            JsObject* default_proto =
+                typed_array_realm_for(JsValue::default_proto_realm()).shared_array_buffer_proto;
+            if (default_proto) cell->prototype = default_proto;
+        }
+        return buffer;
+    });
+    constructor.define_property("prototype", proto_value, 0);
+    realm().shared_array_buffer_ctor_cell = constructor.as_prototype();
+    // §25.3.4.4 get SharedArrayBuffer [ @@species ]
+    {
+        JsValue species_getter =
+            js_make_method("get [Symbol.species]", 0, [](Args) { return JsValue::current_this(); });
+        constructor.define_accessor(kSymbolSpeciesKey, species_getter,
+                                    JsValue::make_undefined(), PropertyMap::Configurable);
+    }
+    js_define_hidden(proto, "constructor", constructor);
+    // §25.3.4.3: { writable: false, enumerable: false, configurable: true }.
+    // The key this tag is written under is the engine's, not a spelling of
+    // ours: `Symbol.iterator`'s key has carried a byte after the `@@` since
+    // Phase 1726 (`@@\x01iterator`), so that no script's string finds the
+    // symbol's slot, and Phase 1776 gives the other well-known symbols keys of
+    // their own the same way. `%ArrayBuffer.prototype%` — installed just above
+    // — puts its tag under whichever key the engine reads, and this prototype
+    // follows it, so that the two buffers answer `Object.prototype.toString`
+    // alike on either side of that phase.
+    const char* tag_key = "@@toStringTag";
+    {
+        const JsValue array_buffer_proto = global.get("ArrayBuffer").get_property("prototype");
+        const JsObject* cell = array_buffer_proto.object_val.get();
+        if (cell && cell->properties.find("@@\x01toStringTag") != cell->properties.end())
+            tag_key = "@@\x01toStringTag";
+    }
+    proto_value.define_property(tag_key, JsValue::make_string("SharedArrayBuffer"),
+                                PropertyMap::Configurable);
+
+    define_proto_accessor(proto, "byteLength", [](Args) {
+        auto buffer = shared_buffer_of(JsValue::current_this());
+        if (!buffer)
+            js_throw_type_error(
+                "get SharedArrayBuffer.prototype.byteLength: receiver is not a SharedArrayBuffer");
+        return JsValue::make_number(static_cast<double>(buffer->bytes.size()));
+    });
+    define_proto_accessor(proto, "maxByteLength", [](Args) {
+        auto buffer = shared_buffer_of(JsValue::current_this());
+        if (!buffer)
+            js_throw_type_error(
+                "get SharedArrayBuffer.prototype.maxByteLength: receiver is not a SharedArrayBuffer");
+        return JsValue::make_number(static_cast<double>(buffer->max_byte_length));
+    });
+    define_proto_accessor(proto, "growable", [](Args) {
+        auto buffer = shared_buffer_of(JsValue::current_this());
+        if (!buffer)
+            js_throw_type_error(
+                "get SharedArrayBuffer.prototype.growable: receiver is not a SharedArrayBuffer");
+        return JsValue::make_boolean(buffer->resizable);
+    });
+
+    // §25.3.4.3: only a growable buffer grows, only upwards, and only within
+    // the length it was made with. The bytes already there stay where they are,
+    // which is the difference between this and `ArrayBuffer.prototype.resize`.
+    define_non_ctor_method(proto, "grow", 1, [](Args args) {
+        auto buffer = shared_buffer_of(JsValue::current_this());
+        if (!buffer)
+            js_throw_type_error(
+                "SharedArrayBuffer.prototype.grow: receiver is not a SharedArrayBuffer");
+        if (!buffer->resizable)
+            js_throw_type_error("SharedArrayBuffer.prototype.grow: the buffer is not growable");
+        const std::size_t new_length =
+            to_index(js_arg(args, 0), "SharedArrayBuffer.prototype.grow");
+        if (new_length > buffer->max_byte_length)
+            js_throw_range_error(
+                "SharedArrayBuffer.prototype.grow: newLength exceeds maxByteLength");
+        const std::size_t current = buffer->bytes.size();
+        if (new_length < current)
+            js_throw_range_error("SharedArrayBuffer.prototype.grow: a shared buffer cannot shrink");
+        if (new_length > current) {
+            try {
+                buffer->bytes.resize(new_length, 0);
+            } catch (const std::bad_alloc&) {
+                js_throw_range_error("SharedArrayBuffer.prototype.grow: allocation failed");
+            }
+        }
+        return JsValue::make_undefined();
+    });
+
+    // §25.3.4.5: `ArrayBuffer.prototype.slice`'s steps with the species asking
+    // for a shared buffer and the answer required to be one — a species that
+    // hands back an ordinary ArrayBuffer, this same buffer, or a shorter one is
+    // a TypeError, not a copy.
+    js_define_method(proto, "slice", 2, [](Args args) {
+        const JsValue self = JsValue::current_this();
+        auto buffer = shared_buffer_of(self);
+        if (!buffer)
+            js_throw_type_error(
+                "SharedArrayBuffer.prototype.slice: receiver is not a SharedArrayBuffer");
+        std::size_t begin = 0;
+        std::size_t end = 0;
+        clamp_range(args, 0, buffer->bytes.size(), begin, end);
+        const std::size_t new_len = end > begin ? (end - begin) : 0;
+        const JsValue default_ctor = JsValue::make_object(realm().shared_array_buffer_ctor_cell);
+        const JsValue ctor = species_constructor(self, default_ctor);
+        JsValue made = js_construct(ctor, {JsValue::make_number(static_cast<double>(new_len))});
+        auto next = shared_buffer_of(made);
+        if (!next)
+            js_throw_type_error(
+                "SharedArrayBuffer.prototype.slice: species constructor did not return a SharedArrayBuffer");
+        if (next.get() == buffer.get())
+            js_throw_type_error(
+                "SharedArrayBuffer.prototype.slice: species constructor returned this SharedArrayBuffer");
+        if (next->bytes.size() < new_len)
+            js_throw_type_error(
+                "SharedArrayBuffer.prototype.slice: species constructor returned a SharedArrayBuffer that is too small");
+        const std::size_t avail =
+            begin < buffer->bytes.size() ? std::min(new_len, buffer->bytes.size() - begin) : 0;
+        if (avail > 0) std::memcpy(next->bytes.data(), buffer->bytes.data() + begin, avail);
+        return made;
+    });
+
+    global.define("SharedArrayBuffer", constructor);
 }
 
 // ---------------------------------------------------------------------------
@@ -1896,7 +2084,7 @@ void install_typed_array_prototype(JsIntrinsics& intrinsics, JsEnvironment& glob
     // constructors are ordinary objects whose prototype is this function. The
     // name `TypedArray` is not a global, so it is installed under an internal
     // key the interpreter's realm knows.
-    constructor.set_property("@@typedarray-base", JsValue::make_boolean(true));
+    constructor.set_property("__typedarray_base__", JsValue::make_boolean(true));
     constructor.define_property("prototype", proto_value, 0);
     js_define_hidden(proto, "constructor", constructor);
 
@@ -1925,7 +2113,7 @@ void install_typed_array_prototype(JsIntrinsics& intrinsics, JsEnvironment& glob
     // every concrete constructor inherits them, which is what makes
     // `Int8Array.from === Uint8Array.from` true and `TypedArray.from` exist at
     // all. Their receiver is the constructor, and the receiver's
-    // `@@typedarray-kind` is what decides the view — see typed_array_from_impl.
+    // `__typedarray_kind__` is what decides the view — see typed_array_from_impl.
     // `define_property` is the interface that works on a native function with
     // no heap cell yet: the cell is made at the end of this function, and a
     // `js_define_hidden` here would write through a null `object_val`.
@@ -1952,7 +2140,7 @@ void install_typed_array_prototype(JsIntrinsics& intrinsics, JsEnvironment& glob
     // strict, and the brand does not change.
     {
         // Named as `Function.prototype.toString` spells a symbol key
-        // ("[Symbol.toStringTag]", not the engine's "@@toStringTag"), because
+        // ("[Symbol.toStringTag]", not the engine's "@@\x01toStringTag"), because
         // that name is what a script reads back: the getter's own `name` and
         // the source text are the same string. Iterator.prototype's tag is
         // written the same way.
@@ -1961,7 +2149,7 @@ void install_typed_array_prototype(JsIntrinsics& intrinsics, JsEnvironment& glob
             if (!data) return JsValue::make_undefined();
             return JsValue::make_string(element_name(data->type));
         });
-        auto& entry = proto->properties.entry("@@toStringTag");
+        auto& entry = proto->properties.entry("@@\x01toStringTag");
         entry.second = std::move(tag_get);
         entry.setter.reset();
         entry.flags = PropertyMap::Configurable | PropertyMap::Accessor;
@@ -2753,7 +2941,7 @@ void install_typed_array_prototype(JsIntrinsics& intrinsics, JsEnvironment& glob
         return make_iterator(view, 1);
     });
     js_define_hidden(proto, "values", values_iterator);
-    js_define_hidden(proto, "@@iterator", values_iterator);
+    js_define_hidden(proto, kIteratorKey, values_iterator);
     js_define_method(proto, "entries", 0, [](Args) {
         JsValue view = JsValue::current_this();
         require_view(view, "TypedArray.prototype.entries");
@@ -3009,9 +3197,9 @@ void install_one(JsEnvironment& global, ElementType type) {
             cell->prototype = realm().typed_array_ctor_cell;
     }
     realm().ctor_cells[index] = constructor.as_prototype();
-    // `@@typedarray-kind` is how a subclass's `new.target` finds its element
+    // `__typedarray_kind__` is how a subclass's `new.target` finds its element
     // type: `class L extends Int16Array {}` makes an Int16Array view.
-    constructor.define_property("@@typedarray-kind", JsValue::make_number(index), 0);
+    constructor.define_property("__typedarray_kind__", JsValue::make_number(index), 0);
     constructor.define_property("prototype", proto_value, 0);
     constructor.define_property("BYTES_PER_ELEMENT", JsValue::make_number(element_size(type)), 0);
     js_define_hidden(proto, "constructor", constructor);
@@ -3438,6 +3626,7 @@ std::uint64_t bigint_to_raw64(const JsValue& value) { return bigint_to_uint64(to
 void install_typed_array_builtins(JsEnvironment& global) {
     JsIntrinsics& intrinsics = JsIntrinsics::get();
     install_array_buffer(intrinsics, global);
+    install_shared_array_buffer(intrinsics, global);
     install_data_view(intrinsics, global);
     install_typed_array_prototype(intrinsics, global);
     install_one(global, ElementType::Int8);

@@ -161,7 +161,46 @@ enum class OpCode : uint8_t {
     OpGetUpvalueChecked, // operands: upval_idx, name_const_idx (TDZ check)
     OpSetUpvalue,        // operand: upval_idx
     OpSetUpvalueChecked, // operands: upval_idx, name_const_idx (TDZ/const check)
-    OpCloseUpvalues      // operand: from_slot (close open upvalues >= slots_offset + from_slot)
+    OpCloseUpvalues,     // operand: from_slot (close open upvalues >= slots_offset + from_slot)
+
+    // Classes, [[HomeObject]], super, and private members
+    OpGetHomeObject,     // push callee's [[HomeObject]] slot or undefined
+    OpSuperBase,         // replace top [home] with home.prototype_object() or null
+    OpGetSuper,          // operands: flags (bit0=keep_recv, bit1=const_prop) [+ prop_idx]; stack [recv, home, key?]
+    OpSuperGetRef,       // peek [recv, base, raw_key], push js_get_from_chain
+    OpSuperSetRef,       // operand: flags (bit0=strict, bit1=postfix); [recv, base, raw_key, old?, val]
+    OpPackSuperRef,      // [recv, base, raw_key] -> [array{recv, base, raw_key}]
+    OpStorePackedSuper,  // operand: is_strict; [packed_ref, val] -> pops both, stores
+    OpSuperCall,         // operands: state_is_local, state_idx, this_is_local, this_idx, argc_or_255_spread
+    OpInitClassFields,   // initialize instance fields on [callee, this]
+    OpInitSuperState,    // [raw_this, ctor, new_target] -> [derived_super_state]
+    OpNewPrivateName,    // operand: name_const_idx; push unique private key string
+    OpCheckPrivateBase,  // operand: display_const_idx; peek base, throw TypeError if nullish
+    OpGetPrivate,        // operand: display_const_idx; [base, priv_key] -> [val]
+    OpGetPrivateRef,     // operand: display_const_idx; peek [base, priv_key], push val
+    OpSetPrivate,        // operand: flags (bit0=postfix), display_const_idx; [base, priv_key, old?, val] -> [res]
+    OpPackPrivateRef,    // [base, priv_key] -> [array{base, priv_key}]
+    OpStorePackedPrivate,// operand: display_const_idx; [packed_ref, val] -> pops both, stores
+    OpHasPrivate,        // operand: display_const_idx; [obj, priv_key] -> [bool]
+    OpSetFunctionName,   // stack [fn, name_str] -> pops name_str, sets fn's name
+    OpClassBuild,        // operand: has_super_expr; [super_val, ctor] -> [ctor, proto]
+    OpClassCheckStaticProto, // [key_val] -> pops key_val, throws if "prototype"
+    OpClassDefineMethod, // operands: flags, const_idx; [ctor, proto, key_val?, fn] -> [ctor, proto]
+    OpClassAddInstanceField, // operand: flags, const_idx; [ctor, proto, key_val?, display?, init_fn?] -> [ctor, proto]
+    OpClassSetName,      // operands: flags, const_idx; [ctor, proto, stack_hint?] -> [ctor, proto]
+    OpClassDefineStaticField, // operand: flags, const_idx; [ctor, proto, key_val?, display?, init_fn?] -> [ctor, proto]
+    OpClassRunStaticBlock, // [ctor, proto, block_fn] -> [ctor, proto]
+
+    // RegExp literals, dynamic import(), and `with` environments
+    OpRegExp,            // operands: pattern_const_idx, flags_const_idx; pushes fresh RegExp
+    OpToString,          // coerces top of stack via js_to_string (preserving root during coercion)
+    OpImportCall,        // operand: has_options (0 or 1); [spec_str, options?] -> [Promise]
+    OpToObject,          // pops top of stack, pushes js_to_object (throws TypeError on nullish)
+    OpResolveWithRead,   // operands: name_idx, count, (is_local, idx)*; pushes [val, true] or [false]
+    OpResolveWithCall,   // operands: name_idx, count, (is_local, idx)*; pushes [this_base, fn, true] or [false]
+    OpResolveWithRef,    // operands: name_idx, count, (is_local, idx)*; pushes [with_obj] or [undefined]
+    OpSetPropertyWith,   // operand: name_idx; [val, with_obj] -> [val], with strict §9.1.1.2.5 check
+    OpDeleteWith         // operands: name_idx, count, (is_local, idx)*; pushes [ok, true] or [false]
 };
 
 inline std::string_view opcode_name(OpCode op) {
@@ -278,6 +317,41 @@ inline std::string_view opcode_name(OpCode op) {
         case OpCode::OpSetUpvalue:        return "OP_SET_UPVALUE";
         case OpCode::OpSetUpvalueChecked: return "OP_SET_UPVALUE_CHECKED";
         case OpCode::OpCloseUpvalues:     return "OP_CLOSE_UPVALUES";
+        case OpCode::OpGetHomeObject:     return "OP_GET_HOME_OBJECT";
+        case OpCode::OpSuperBase:         return "OP_SUPER_BASE";
+        case OpCode::OpGetSuper:          return "OP_GET_SUPER";
+        case OpCode::OpSuperGetRef:       return "OP_SUPER_GET_REF";
+        case OpCode::OpSuperSetRef:       return "OP_SUPER_SET_REF";
+        case OpCode::OpPackSuperRef:      return "OP_PACK_SUPER_REF";
+        case OpCode::OpStorePackedSuper:  return "OP_STORE_PACKED_SUPER";
+        case OpCode::OpSuperCall:         return "OP_SUPER_CALL";
+        case OpCode::OpInitClassFields:   return "OP_INIT_CLASS_FIELDS";
+        case OpCode::OpInitSuperState:    return "OP_INIT_SUPER_STATE";
+        case OpCode::OpNewPrivateName:    return "OP_NEW_PRIVATE_NAME";
+        case OpCode::OpCheckPrivateBase:  return "OP_CHECK_PRIVATE_BASE";
+        case OpCode::OpGetPrivate:        return "OP_GET_PRIVATE";
+        case OpCode::OpGetPrivateRef:     return "OP_GET_PRIVATE_REF";
+        case OpCode::OpSetPrivate:        return "OP_SET_PRIVATE";
+        case OpCode::OpPackPrivateRef:    return "OP_PACK_PRIVATE_REF";
+        case OpCode::OpStorePackedPrivate: return "OP_STORE_PACKED_PRIVATE";
+        case OpCode::OpHasPrivate:        return "OP_HAS_PRIVATE";
+        case OpCode::OpSetFunctionName:   return "OP_SET_FUNCTION_NAME";
+        case OpCode::OpClassBuild:        return "OP_CLASS_BUILD";
+        case OpCode::OpClassCheckStaticProto: return "OP_CLASS_CHECK_STATIC_PROTO";
+        case OpCode::OpClassDefineMethod: return "OP_CLASS_DEFINE_METHOD";
+        case OpCode::OpClassAddInstanceField: return "OP_CLASS_ADD_INSTANCE_FIELD";
+        case OpCode::OpClassSetName:      return "OP_CLASS_SET_NAME";
+        case OpCode::OpClassDefineStaticField: return "OP_CLASS_DEFINE_STATIC_FIELD";
+        case OpCode::OpClassRunStaticBlock: return "OP_CLASS_RUN_STATIC_BLOCK";
+        case OpCode::OpRegExp:            return "OP_REGEXP";
+        case OpCode::OpToString:          return "OP_TO_STRING";
+        case OpCode::OpImportCall:        return "OP_IMPORT_CALL";
+        case OpCode::OpToObject:          return "OP_TO_OBJECT";
+        case OpCode::OpResolveWithRead:   return "OP_RESOLVE_WITH_READ";
+        case OpCode::OpResolveWithCall:   return "OP_RESOLVE_WITH_CALL";
+        case OpCode::OpResolveWithRef:    return "OP_RESOLVE_WITH_REF";
+        case OpCode::OpSetPropertyWith:   return "OP_SET_PROPERTY_WITH";
+        case OpCode::OpDeleteWith:        return "OP_DELETE_WITH";
     }
     return "UNKNOWN_OPCODE";
 }

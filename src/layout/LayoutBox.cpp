@@ -7108,11 +7108,24 @@ void LayoutBox::layout_inline_formatting_context(float containing_width,
             for (size_t i = 0; i < completed; ++i) {
                 static_y += line_boxes[i].rect.height;
             }
+            // In a vertical writing mode the block axis runs across the line, so
+            // the line's own thickness is the block position, not an inline one:
+            // the box's inline start is the line's start, at its top, and its
+            // block-start edge is the line's far side (CSS Writing Modes 3 §7.1).
+            const std::string& static_wm = static_parent->style->writing_mode;
+            const bool static_vertical = static_wm == "vertical-rl" || static_wm == "vertical-lr";
             if (pending.line_index < line_boxes.size()) {
                 const LineBox& line = line_boxes[pending.line_index];
-                static_y = line.rect.y + (pending.has_in_flow_before ? line.rect.height : 0.0f);
+                static_y = static_vertical ? line.rect.y
+                                           : line.rect.y + (pending.has_in_flow_before ? line.rect.height : 0.0f);
             }
             pending.box->static_offset_x = -1.0f;   // no line pen: block-start edge
+            if (static_vertical && pending.has_in_flow_before && pending.line_index < line_boxes.size()) {
+                const LineBox& line = line_boxes[pending.line_index];
+                const float block_edge = static_wm == "vertical-rl" ? line.rect.x
+                                                                    : line.rect.x + line.rect.width;
+                pending.box->static_offset_x = block_edge - static_parent->dimensions.content.x;
+            }
         } else if (pending.line_index < line_boxes.size()) {
             const LineBox& line = line_boxes[pending.line_index];
             // `inline_x` is the pen in the line's logical item stream; the
@@ -7386,6 +7399,13 @@ void LayoutBox::resolve_out_of_flow_positions(const std::shared_ptr<LayoutBox>& 
                     // In `rtl` the static position is the box's right margin
                     // edge, not its left one (§10.3.7), and `static_offset_x`
                     // holds the pen read from the line's right edge.
+                    x = static_parent->dimensions.content.x + box->static_offset_x -
+                        margin_right - d.border.right - d.padding.right - d.content.width;
+                } else if (box->static_offset_x >= 0.0f && writing_mode == "vertical-rl") {
+                    // A block-level box in `vertical-rl` whose static position
+                    // came from a line: its block-start edge is the right one,
+                    // and the offset is the line's left edge, where that
+                    // edge stands.
                     x = static_parent->dimensions.content.x + box->static_offset_x -
                         margin_right - d.border.right - d.padding.right - d.content.width;
                 } else if (box->static_offset_x >= 0.0f) {

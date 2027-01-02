@@ -286,7 +286,10 @@ TEST(recycled_call_frames_and_direct_dispatch_preserve_semantics) {
     assert(js.eval("rec(2000)").to_number() == 2000);
     js.eval(R"JS(
         var overflowCaught = false;
-        function inf(n) { return inf(n + 1); }
+        // Not in tail position on purpose (Phase 1708 made a proper tail
+        // call run to completion by design): the overflow recovery this
+        // suite pins belongs to the ordinary recursive evaluation.
+        function inf(n) { var t = inf(n + 1); return t; }
         try { inf(0); } catch (e) { overflowCaught = e instanceof RangeError; }
         check('overflow caught as RangeError', overflowCaught, true);
         check('post-overflow call works', f2(8, 9), 89);

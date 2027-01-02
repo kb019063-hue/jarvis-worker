@@ -275,3 +275,36 @@ expectation change, worker timeout or runtime workaround is introduced here.
 The previous phase's evidence remains pinned to its original source. Fresh
 current-main baseline, native/browser verification and final CI are pending
 on this reconciled tree; the PR stays draft/WIP while measuring it.
+
+### Fresh native result and a different full-run failure
+
+On reconciled code `edd18bdeb`, main baseline CLI and an identical copy build
+freshly from archived `6fe8e8b`; both SHA256
+`29a18aa852b3eea6fe896a5ad4a3c70dfc3e99b5157b52f042e6752901bf9467`.
+Only source-identical ordinary engine objects are reused for the branch;
+the feature observer binding and its full native test translation unit are
+compiled normally on the merged source. No dependency/runtime/harness edit.
+
+The exact normal wrappers for **1804, 1638, 1605, 1511, 1810 and 906 all
+pass**. The first four still exercise the independent API/lifetime contract;
+the last two verify the independently landed timing measurement work without
+altering it. Isolated 906's two-rule window is 3.9392 ms / 200 ms (control
+1.8119 ms, scale 1).
+
+The subsequent exclusive original `make -j1 test` **fails**, not passes:
+1340 PASSED markers / 1341 tests started, then browser-server history's
+`back_resp.success && .../demo/index.html` assertion, main test source line
+20051 (unchanged). At the last observation the process has 3,825,756 KiB RSS
+and only 87 MiB host availability. A stop request finds it already exited;
+make exit 2. No sanitizer report or kernel-OOM cause is established, nor is
+the response body captured. No unsafe whole-process rerun or pressure control.
+One exact original browser-server isolated wrapper then passes. That is not
+a whole-run pass or causal explanation; the [separate discovery task](../tasks/1804-browser-history-assertion-fails-late-in-unit-run.md)
+records full provenance and the unresolved question.
+
+Branch CLI SHA256
+`5e22725fce86957caf8333f87ee047d178a692e01a1413b574a97c54e0d1ced1`;
+normal test binary
+`3d743594a72c295eeff8f43cba520d17b8ab72c045f95b94f97c343c8cf0e786`.
+Genuine passing normal CI and full sanitizer/deep landing coverage remain
+required; isolated checks or older-revision fuzz do not replace them.

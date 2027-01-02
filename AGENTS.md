@@ -718,6 +718,8 @@ was when the last watch ended.
 | | | | |
 | **DOM accessor functions omit their get and set prefixes** ([task](docs/tasks/1804-dom-accessor-functions-omit-get-set-prefixes.md)) | | | |
 | | | | |
+| **Browser-server history assertion fails late in a normal unit run** ([task](docs/tasks/1804-browser-history-assertion-fails-late-in-unit-run.md)) | | | |
+| | | | |
 | **Worker startup fails after the full suite but passes alone** ([task](docs/tasks/1638-worker-startup-fails-after-the-full-suite.md)) | | | |
 | | | | |
 | **The approved own-sanitizer-suite build exhausts sandbox headroom** ([task](docs/tasks/1638-own-sanitizer-suite-build-exhausts-sandbox-headroom.md)) | | | |

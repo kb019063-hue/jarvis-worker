@@ -1,6 +1,7 @@
 #include "litebird/render/ImageDecoder.hpp"
 
 #include <chrono>
+#include "litebird/kernel/Kernel.hpp"
 #include "litebird/render/Av1IntraDecoder.hpp"
 #include "litebird/render/AvifContainer.hpp"
 #include "litebird/net/DataUrl.hpp"
@@ -19,7 +20,6 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
-#include <fstream>
 #include <sstream>
 
 namespace litebird {
@@ -416,10 +416,10 @@ bool ImageDecoder::encode_png(const ImageData& image, std::vector<uint8_t>& out)
 bool ImageDecoder::save_png(const ImageData& image, const std::string& path) {
     std::vector<uint8_t> bytes;
     if (!encode_png(image, bytes)) return false;
-    std::ofstream out(path, std::ios::binary);
-    if (!out.is_open()) return false;
-    out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-    return out.good();
+    // The one ask of the filesystem saving makes, through the seam a broker
+    // will check and a sandbox will deny (task 1368, step 2).
+    std::string data(bytes.begin(), bytes.end());
+    return kernel().write_whole_file(path, data);
 }
 
 std::shared_ptr<ImageData> ImageDecoder::decode_svg(std::string_view bytes, float hint_w, float hint_h) {
@@ -731,11 +731,10 @@ std::shared_ptr<AnimatedImage> ImageDecoder::decode_animation(
 }
 
 std::shared_ptr<ImageData> ImageDecoder::decode_file(const std::string& path) {
-    std::ifstream file(path, std::ios::binary);
-    if (!file.is_open()) return nullptr;
+    std::string data;
+    if (!kernel().read_whole_file(path, data)) return nullptr;
 
-    std::vector<uint8_t> buffer((std::istreambuf_iterator<char>(file)),
-                                 std::istreambuf_iterator<char>());
+    std::vector<uint8_t> buffer(data.begin(), data.end());
     return decode(buffer);
 }
 

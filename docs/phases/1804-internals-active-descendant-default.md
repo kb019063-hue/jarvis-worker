@@ -250,3 +250,28 @@ pre-existing blocker, then genuine final normal CI and full landing-lot
 unit/sanitizer/deep passes. No failed-head rerun loop, test-policy workaround,
 unsafe memory-exhausting compilation, source push after ready, or self merge.
 All local build/test/fuzz and CI-wait processes have ended.
+
+## Reconciliation with landed Phase 1810
+
+Dependency #1810 merged at `2027-01-02T12:46:42Z`. This branch now merges
+actual main `6fe8e8b6a976a506262c8092225a636f3d974189`, rather than copying
+an open claim's patch. Its only conflict is the shared 1638 timing task:
+kept main's completed-task/1810 diagnosis and sweep-cost follow-up, plus this
+phase's exact failed-run and independent clean-main reproduction evidence.
+Neither diagnosis is erased or attributed to this feature. The 906 wrapper,
+new suite 1810 and landing owner's sanitizer job changes are inherited from
+main; no additional timing, collector, harness or CI change is made here.
+
+The restored workspace first had source bytes matching pushed head `1b5208a`
+but Git HEAD at its base. Verified every restored new file against the pushed
+branch, realigned only index/HEAD with a mixed reset, unshallowed history, then
+merged main. No feature work was lost, no branch switch and no remote reset.
+
+Main's push run 53299614316 fails ordinary suite 1516's initial-worker-state
+assertion at line 182, while the identical lot tree passed run 53296192491.
+`check_pr.py` explicitly reports main is not broken; the landing owner has
+already recorded that intermittent failure on board #1378. No duplicate task,
+expectation change, worker timeout or runtime workaround is introduced here.
+The previous phase's evidence remains pinned to its original source. Fresh
+current-main baseline, native/browser verification and final CI are pending
+on this reconciled tree; the PR stays draft/WIP while measuring it.

@@ -16,9 +16,15 @@ document disposal, including numeric conversion that discards the frame:
 81 of 231 Chromium readings mended, zero LOST, 32 remain
 ([phase](../phases/1762-a-discarded-canvas-does-not-hit-a-supplied-path.md),
 [finding](../findings/1762-a-discarded-canvas-hit-a-supplied-path.md)). The two
-remaining Phase 1724 readings now match. Invalid fill rules, error realms,
-shared-prototype/receiver semantics, other legacy path operations and other
-retained-object faults remain open.
+remaining Phase 1724 readings now match. **Phase 1792** validates and converts
+`isPointInPath` fill rules on both overloads, including discarded contexts:
+104 of 145 Chromium readings mended, zero LOST
+([phase](../phases/1792-ispointinpath-validates-its-fill-rule.md),
+[finding](../findings/1792-hit-testing-ignored-invalid-fill-rules.md)). The
+16 invalid-rule readings from Phase 1762 now match; its 16 error-realm
+readings, shared-prototype/receiver semantics, fill-rule validation on other
+operations, other legacy path operations and retained-object faults remain
+open.
 
 ## Coordinate repair after the second return
 

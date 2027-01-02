@@ -51,8 +51,22 @@ value before it stays. Measured against Chromium 158 and identical line for
 line (`docs/probe-1274/`); see [phase 1274](docs/phases/1274-the-computed-content-keeps-its-text-as-written.md)
 and [finding 1274](docs/findings/1274-a-content-value-that-is-not-content-was-kept-and-its-slash-was-not-spaced.md).
 
-**Still open:** relative URLs need their parse-time base, and escaped,
-non-ASCII or whitespace-bearing URLs remain unsupported; also
+Phase 1760 ([phase](../phases/1760-content-url-escaping.md),
+[finding](../findings/1760-the-content-url-was-serialized-as-text.md)) takes the
+computed half of the escaped/non-ASCII/whitespace URL clause: a `url()` in a
+computed `content` now decodes its CSS escapes (`\ ` is a space, `\28 ` a
+parenthesis, `\"` a quote) and, when the address is absolute, writes the URL
+parser's serialization with the space, the quote and the non-ASCII bytes
+percent-encoded — nine rows measured against Chromium 158.0.0, all nine agreed.
+The declaration's own text keeps the unencoded space, as the browser does. What
+the phase leaves is the declaration door, filed on its own: since Phase 1752
+`style.setProperty('content', 'url(a\ b.png)')` is dropped, where Chromium keeps
+it and this engine's `style`-attribute door keeps it too
+([task 1760](1760-the-declaration-door-refuses-an-escaped-url-token.md)).
+
+**Still open:** relative URLs need their parse-time base (so a relative address
+cannot be percent-encoded as the browser encodes it); the declaration door of
+task 1760; also
 counter argument serialization, alternative text, replacement-element/pseudo inheritance and
 typed, non-string-fallback or escaped-name `attr()` values, and uppercase
 SVG names lost by declaration storage.

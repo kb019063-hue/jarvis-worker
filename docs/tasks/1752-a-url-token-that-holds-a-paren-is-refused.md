@@ -139,6 +139,27 @@ door plus nine controls, and fails on `main` with those seven rows. What is
 still open is the other two families of the table: eight reads inside
 `@keyframes` blocks and five EOF reads of a regular property's `var(`.
 
+**Mended in Phase 1805**
+([phase](../phases/1805-an-unclosed-var-at-eof-is-a-declaration.md),
+[finding](../findings/1805-the-eof-recovery-knew-only-math-calls.md)): the
+whole third family, the five EOF reads of an unclosed call at the end of the
+input. `close_eof_parens` and `eof_var_recovery` in
+`src/js/DomStyleBindings.cpp` append the `)` frames CSS Syntax 3 §4.3.7 says
+EOF consumes, but only when the innermost frame is a `var(` call, the text has
+no escape and the closed value still names something to substitute;
+`normalize_value` hands them to the grammars while keeping the authored text
+(Chromium's `var(--y`), and `substitute_vars` substitutes the closed token
+stream. The boundary is what suites 865, 998 and 1204 pin: `var()`,
+`calc(var(--u) !important` and an escaped delimiter are not recovered. The
+wide instrument's 20 gaps fall to **8** — only the eight `@keyframes` reads
+that #1793 owns — with the same 57 splits, and the row's own 346-read
+instrument goes from 2 to **0** (`unclosed-mt:cx` and `:len`). `make
+diff-vars`, `diff-style-api` and `diff-declarations` stay exact; the suite
+holds 37 answers of Chromium 158 read before the change and fails on `main`
+with 14 rows. Where the references split on the stored text, nothing is
+graded: this engine holds Chromium's `var(--y`, and at `calc-eof:cx` it now
+holds jsdom's `calc(5px)` against Chromium's `calc(5px`.
+
 This row is *not* the substitution scanner — Phase 1555 is that, landed.
 
 ## Files

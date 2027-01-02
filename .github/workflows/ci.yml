@@ -1032,7 +1032,9 @@ jobs:
   sanitizers-unit:
     name: "Sanitizers: unit suites"
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    # 90 since 1 January 2027 (was 60): stretch 0 alone measured 2,863 s of
+    # suites (run 52955625158) and main's own run was cancelled at 60 minutes.
+    timeout-minutes: 90
     # Not in the short run of a pull request. After the last merge of a lot it
     # builds and keeps the objects, and leaves the suites out (the top of this
     # file).

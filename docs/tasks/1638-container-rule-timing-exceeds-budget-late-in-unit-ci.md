@@ -1,12 +1,17 @@
 # Container-rule timing exceeds its budget late in whole-unit CI
 
-**Still open:** explain or reproduce the Phase 906 timing-budget failure in
-PR #1638's reconciled whole-unit CI, without changing its assertions,
-scaling, suite order or process lifetime. The same suite passes alone on
-both the reconciled branch and clean current main. That is not a clean-main
-whole-process reproduction, proof of runner noise, or exoneration of #1638.
-A later Phase 1804 normal whole-process control **does reproduce the failure
-on current main**, as recorded at the end; the mechanism remains unproved.
+**Done in [Phase 1810](../phases/1810-suite-906s-window-is-taken-on-a-swept-heap.md).**
+The failure was to explain or reproduce the Phase 906 timing-budget failure in
+PR #1638's reconciled whole-unit CI, and it is now both: reproduced on clean
+`main` `01681e5`, whole process, suite 1,033 of 1,491, `221.058 ms` of the 200
+allowed with the control at `2.0848 ms`; and explained as one automatic
+collection of the cells the earlier suites left unswept, which costs ~3 µs per
+cell and lands inside whichever window crosses the per-agent threshold. The
+window is now taken on a swept heap and retaken if the collector ran inside it
+([finding 1810](../findings/1810-the-timed-window-pays-the-collector.md)); the
+assertion, its bound, its scaling, the suite's order and the process lifetime are
+unchanged. What that left open is the price of the sweep itself, in
+[task 1810](1810-a-collection-costs-three-microseconds-a-cell.md).
 
 ## Files
 
@@ -133,3 +138,28 @@ was killed, so it did not land. Diagnosis or a policy change remains a
 separate claim, not a hidden change inside the feature. The roadmap claim
 stays draft/WIP pending owner disposition, with no threshold relaxation,
 failed-head rerun loop or claim that isolated passes establish cause.
+
+## What Phase 1810 read, in this record's own terms
+
+`tests/suites/1810-…cpp` builds the state above in one process and times 906's
+window after each step. After 250 pages built and dropped the window read
+**894.43 ms with one collection counted inside it**, and the same window taken
+again immediately after read **4.30 ms**. Heap size is not it (483k live cells:
+4.7 ms, none collected inside), retained documents are not it (400 alive: 4.37 ms),
+and the resolver is not it: with the automatic collector switched off the window
+reads 4.74 / 7.13 / 12.42 ms at 2 / 8 / 32 rules, which is the growth Phase 906
+was written to hold. #1638's own table is the same fact seen from the other side:
+its control read 21-23 ms when the suite ran alone and 1.9-2.7 ms late in a
+process — the instrument moved the wrong way with age, because it was never
+measuring the machine.
+
+## Reconciliation after Phase 1810 landed
+
+The Phase 1804 failures and clean-main reproduction above are preserved as
+historical measurements on `01681e5`, not an instruction to reopen the now
+resolved measurement-window task. Phase 1810 independently diagnosed the
+collector cost and landed its own bounded instrumentation change; Phase 1804
+now inherits that change only by merging actual main `6fe8e8b`. Both the
+original 221.058 ms reproduction and the independent 224.539 ms clean-main
+control remain recorded. The sweep-cost follow-up stays in task 1810. New
+feature verification on the reconciled tree remains separate and pending.

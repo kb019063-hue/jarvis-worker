@@ -400,6 +400,39 @@ TEST(getcomputedstyle_with_many_container_rules) {
         }
         return std::chrono::duration<double, std::milli>(stop - start).count();
     };
+    // Phase 1810: which window the collector sweeps is not the resolver's cost.
+    //
+    // A collection of what the suites before this one left unswept costs 2.6-3.1 us
+    // per cell -- suite 1810 measures 300.426 ms for 95,600 cells and 595.124 ms
+    // for 191,200, on this machine -- and it lands inside whichever window crosses the
+    // per-agent threshold, which late in the whole-unit process is the first
+    // window of the loop below: `main` 01681e5 read 221.058 ms of 200 here at
+    // suite 1,033 with a control of 2.0848 ms, and CI has read 201-251 ms on
+    // branches that touch nothing in the style path (#1746 five runs, #1778 four,
+    // the lot of eleven twice, #1638's reconciled run 251.169). The control cannot
+    // see the sweep because it runs *before* the crossing -- which is why the
+    // control moves the wrong way with process age, #1638's table having it at
+    // 21-23 ms alone and 1.9-2.2 ms late in a process.
+    //
+    // So a window is taken on a swept heap, and retaken if the collector ran
+    // inside it, up to four times. Nothing else moves: the same bound, the same
+    // answers checked inside the span, and growth with the rules still refused,
+    // cubic growth being 1.7 s at 16 rules and 22 s at 32 -- a hundred sweeps
+    // away from this budget, not one. A machine that is genuinely slow is still
+    // caught: a fourth window that also collected is timed and asserted as it is.
+    const auto timed_window = [&](const std::string& html, int rules, bool nested) -> double {
+        double taken = 0.0;
+        for (int tries = 1; tries <= 4; ++tries) {
+            Heap::default_heap().collect_garbage();
+            const unsigned long long before = Heap::default_heap().auto_gc_collections();
+            taken = milliseconds(html, rules, nested);
+            if (Heap::default_heap().auto_gc_collections() == before) return taken;
+            std::cerr << "container rules: the collector swept inside the window of " << rules
+                      << (nested ? " nested" : "") << " rules (" << taken << " ms), taking it again"
+                      << (tries == 4 ? " a fourth time and keeping it" : "") << "\n";
+        }
+        return taken;
+    };
     // Every window's time is printed, not only a failing one. The sanitizer
     // lane's budget has been argued about twice on the board (24 December 2026,
     // 04:34 and 04:57 UTC: Weaver and Turaco) and a run that passes says
@@ -420,10 +453,10 @@ TEST(getcomputedstyle_with_many_container_rules) {
     // unchanged: the time grows at most linearly with the number of
     // rules, where re-asking per ancestor was cubic and worse (seconds
     // against these budgets).
-    const double task_control = milliseconds(task_page(0), 0, false);
+    const double task_control = timed_window(task_page(0), 0, false);
     const double task_scale = task_control > 10.0 ? task_control / 10.0 : 1.0;
     for (const int rules : {2, 4, 8, 16, 32}) {
-        const double taken = milliseconds(task_page(rules), rules, false);
+        const double taken = timed_window(task_page(rules), rules, false);
         const double allowed = (100.0 + 50.0 * rules) * task_scale;
         std::cerr << "container rules: 32 calls with " << rules << " rules took " << taken
                   << " ms of " << allowed << " allowed (scale " << task_scale << ", control " << task_control << " ms)\n";
@@ -433,12 +466,12 @@ TEST(getcomputedstyle_with_many_container_rules) {
             assert(taken <= allowed);
         }
     }
-    const double nested_control = milliseconds(nested_page("", 32), 0, true);
+    const double nested_control = timed_window(nested_page("", 32), 0, true);
     const double nested_scale = nested_control > 10.0 ? nested_control / 10.0 : 1.0;
     for (const int rules : {4, 8, 16, 32}) {
         std::string rules_text;
         for (int i = 0; i < rules; ++i) rules_text += rule_for(i);
-        const double taken = milliseconds(nested_page(rules_text, 32), rules, true);
+        const double taken = timed_window(nested_page(rules_text, 32), rules, true);
         const double allowed = (100.0 + 50.0 * rules) * nested_scale;
         std::cerr << "container rules: 32 calls with " << rules << " nested rules took " << taken
                   << " ms of " << allowed << " allowed (scale " << nested_scale << ", control " << nested_control << " ms)\n";

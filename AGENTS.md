@@ -670,6 +670,7 @@ was when the last watch ended.
 | | | | |
 | ~~**Four rows of "Open tasks" are done: a dispatch, a form, a refusal and an inline background**~~ **Done in #1743** ([task](docs/tasks/1743-four-rows-of-open-tasks-are-done-dispatch-forms-refusals-inline.md)) | | | |
 | ~~**Five rows of "Open tasks" are done: backgrounds, text properties, a rectangle, generated boxes, canvas ops**~~ **Done in #1783** ([task](docs/tasks/1783-five-rows-of-open-tasks-are-done-backgrounds-properties-rectangle-pseudo-canvas.md)) | | | |
+| ~~**Three rows of "Open tasks" are done: a selection, a wall clock and an offscreen canvas**~~ **Done in #1807** ([task](docs/tasks/1807-three-rows-of-open-tasks-are-done-selection-wall-clock-offscreen.md)) | | | |
 | ~~**`ARCHITECTURE.md`'s Known gaps contradicts the tree in four clauses**~~ **Done in #1479** ([task](docs/tasks/1443-the-frozen-known-gaps-list-contradicts-the-tree.md)) | | | |
 | | | | |
 | **Two of three defects left; one was taken in Phase 1572** ([task](docs/tasks/1492-what-the-newer-tests-reveal.md)) | | | |
@@ -686,15 +687,19 @@ was when the last watch ended.
 | | | | |
 | **The WPT listing is measured at one wall clock and read at two** ([task](docs/tasks/1493-the-wpt-listing-is-measured-at-one-wall-clock-and-read-at-two.md)) | | | |
 | | | | |
-| **The sanitizer lane's floor quotes a corpus that no longer exists** ([task](docs/tasks/1671-the-sanitizer-lane-s-floor-quotes-a-corpus-that-no-longer-exists.md)) | | | |
+| ~~**The sanitizer lane's floor quotes a corpus that no longer exists**~~ **Done in #1794** ([pull request](https://github.com/kb019063-hue/jarvis-worker/pull/1794), no phase: the sanitizer floors measured in CI run 53077084922 and set from the lane) ([task](docs/tasks/1671-the-sanitizer-lane-s-floor-quotes-a-corpus-that-no-longer-exists.md)) | | | |
 | | | | |
 | **The `hr-time` family lists three gaps now that it is vendored** ([task](docs/tasks/1715-what-the-hr-time-family-reveals.md)) | | | |
 | | | | |
 | **An absolutely positioned box among text: an inline one is never painted, a block one breaks its line** ([task](docs/tasks/873-an-absolutely-positioned-box-among-text.md)) | | | |
 | | | | |
+| ~~**A float that overflows its block does not band the following sibling's line**~~ **Done in Phase 1787** ([phase](docs/phases/1787-a-float-that-overflows-its-block-bands-the-following-sibling.md), [finding](docs/findings/1787-a-float-that-overflows-its-block-bands-the-following-sibling.md)) | | | |
+| | | | |
 | **A declaration list, parsed and serialised by three implementations** ([task](docs/tasks/847-a-declaration-list-parsed-and-serialised.md)) | | | |
 | | | | |
 | **A url token that holds a parenthesis ends the declaration that holds it** ([task](docs/tasks/1752-a-url-token-that-holds-a-paren-is-refused.md)) | | | |
+| | | | |
+| **A keyframes frame keeps the delimiters it was written with** ([task](docs/tasks/1793-a-keyframes-frame-keeps-the-delimiters-it-was-written-with.md)) | | | |
 | | | | |
 | **A custom property whose value holds braces ends the enclosing rule early in layout** ([task](docs/tasks/1721-a-custom-property-whose-value-holds-braces-ends-the-enclosing-rule-early-in-layout.md)) | | | |
 | | | | |
@@ -707,7 +712,7 @@ was when the last watch ended.
 | **`::part()` styles a shadow tree's parts from the outer document** ([task](docs/tasks/1569-part-styles-a-shadow-tree-from-the-outer-document.md)) | | | |
 | | | | |
 | | | | |
-| **A selection, its anchor and its focus, by three implementations** ([task](docs/tasks/894-a-selection-its-anchor-and-its-focus.md)) | | | |
+| ~~**A selection, its anchor and its focus, by three implementations**~~ **Done in Phases 894, 911 and 918** ([phase](docs/phases/894-a-selection-its-anchor-and-its-focus.md), [phase](docs/phases/911-backwards-selection.md), [phase](docs/phases/918-selection-extend-moves-the-focus.md)) ([task](docs/tasks/894-a-selection-its-anchor-and-its-focus.md)) | | | |
 | | | | |
 | [Accessibility beyond Element’s ARIA string reflection](docs/tasks/1421-accessibility-beyond-aria-strings.md) | `src/js/DomElementBindings.cpp`, `src/js/DomHtmlBindings.cpp`, `include/litebird/dom/Element.hpp` | Phase 1421 | L |
 | | | | |
@@ -717,15 +722,15 @@ was when the last watch ended.
 | | | | |
 | **The approved own-sanitizer-suite build exhausts sandbox headroom** ([task](docs/tasks/1638-own-sanitizer-suite-build-exhausts-sandbox-headroom.md)) | | | |
 | | | | |
-| **Container-rule timing exceeds its budget late in whole-unit CI** ([task](docs/tasks/1638-container-rule-timing-exceeds-budget-late-in-unit-ci.md)) | | | |
+| ~~**Container-rule timing exceeds its budget late in whole-unit CI**~~ **Done in Phase 1810** ([phase](docs/phases/1810-suite-906s-window-is-taken-on-a-swept-heap.md), [finding](docs/findings/1810-the-timed-window-pays-the-collector.md)) ([task](docs/tasks/1638-container-rule-timing-exceeds-budget-late-in-unit-ci.md)) | | | |
+| | | | |
+| **A collection costs three microseconds a cell** ([task](docs/tasks/1810-a-collection-costs-three-microseconds-a-cell.md)) | | [phase 1810](docs/phases/1810-suite-906s-window-is-taken-on-a-swept-heap.md) | |
 | | | | |
 | **`font-variant`'s other components are dropped** ([task](docs/tasks/1349-small-caps-a-font-does-not-have.md)) | | [phase 1349](docs/phases/1349-font-variant-caps-asks-the-font-for-its-caps.md), [phase 1395](docs/phases/1395-small-caps-a-font-does-not-have-are-synthesized.md), [phase 1487](docs/phases/1487-font-feature-settings-asks-the-font-for-its-caps.md) (the raw tags), [phase 1506](docs/phases/1506-canvas-synthesised-caps-paint-at-the-size-they-measure.md) | found by 1349 |
 | | | | |
 | **The objects a tree hands out, by three implementations** ([task](docs/tasks/913-the-objects-a-tree-hands-out.md)) | | | |
 | | | | |
 | **Duplicate declarations keep their first collection index** ([task](docs/tasks/1256-duplicate-declarations-keep-their-first-index.md)) | | | |
-| | | | |
-| ~~**A dispatch, its three phases and its listeners, by three implementations**~~ **Done in Phase 925** ([phase](docs/phases/925-a-dispatch-its-phases-and-its-listeners.md)) ([task](docs/tasks/925-a-dispatch-its-phases-and-its-listeners.md)) | | | |
 | | | | |
 | **An offset within a closed tree is measured from the viewport** ([phase](docs/phases/1766-a-related-target-crosses-a-shadow-boundary-raw.md), [finding](docs/findings/1766-the-related-target-was-never-retargeted.md)) ([task](docs/tasks/1766-an-offset-within-a-closed-tree-is-measured-from-the-viewport.md)) | | | |
 | | | | |
@@ -742,7 +747,7 @@ was when the last watch ended.
 | | | | |
 | **A computed-style differential: the same declarations, read back by three implementations** ([task](docs/tasks/806-a-computed-style-differential.md)) | | | |
 | | | | |
-| **The `background` read after a later `background-color` shows only the colour** ([task](docs/tasks/910-a-background-read-after-a-later-colour-shows-only-the-colour.md)) | `src/js/DomStyleBindings.cpp` | [phase 1000](docs/phases/1000-a-computed-background-composes-every-longhand.md), [finding 1000](docs/findings/1000-the-six-answers-a-computed-background-gave-short.md) | |
+| **The `background` read after a later `background-color` shows only the colour** ([task](docs/tasks/910-a-background-read-after-a-later-colour-shows-only-the-colour.md)) | `src/js/DomStyleBindings.cpp` | [phase 1000](docs/phases/1000-a-computed-background-composes-every-longhand.md), [finding 1000](docs/findings/1000-the-six-answers-a-computed-background-gave-short.md), [phase 1779](docs/phases/1779-a-computed-mask-url-is-made-absolute.md), [finding 1779](docs/findings/1779-a-computed-mask-url-was-echoed-as-written.md) | |
 | | | | |
 | **`all: revert` and `all: unset` leave an earlier `font-size`, `color` or `background-color` of the same rule drawn** ([task](docs/tasks/861-all-revert-and-all-unset-leave-an-earlier-declaration-drawn.md)) | | | |
 | | | | |
@@ -785,13 +790,9 @@ was when the last watch ended.
 | **What a function is, in small** ([task](docs/tasks/what-a-function-is-in-small.md)) | | | |
 | | | | |
 | | | | |
-| **A local Date wall clock the zone skips or repeats takes the offset from before the transition since Phase 615** ([task](docs/tasks/a-local-date-wall-clock-the-zone-skips-or-repeats-takes-the.md)) | | | |
+| ~~**A local Date wall clock the zone skips or repeats takes the offset from before the transition since Phase 615**~~ **Done in Phases 615 and 1377** ([phase](docs/phases/615-local-wall-clock-disambiguation.md), [phase](docs/phases/1377-date-tostring-prints-the-long-zone-name.md)) ([task](docs/tasks/a-local-date-wall-clock-the-zone-skips-or-repeats-takes-the.md)) | | | |
 | | | | |
 | ~~**A `JSON.parse` reviver is told the text it read, since Phase 405**~~ **Done in Phase 405** ([phase](docs/phases/405-the-reviver-was-never-told-what-it-read.md)) ([task](docs/tasks/a-json-parse-reviver-is-told-the-text-it-read-since-phase-2.md)) | | | |
-| | | | |
-| ~~**The other well-known symbols are still keyed by their names**~~ **Done in Phase 1776** ([phase](docs/phases/1776-the-other-well-known-symbols-keep-keys-of-their-own.md), [finding](docs/findings/1776-thirteen-keys-that-were-still-strings.md)) ([task](docs/tasks/1726-the-other-well-known-symbol-keys-still-spell-their-names.md)) | | | |
-| | | | |
-| ~~**Three text properties keep whatever value they are handed: `text-decoration-style`, `text-underline-position` and `text-overflow` had no grammar**~~ **Done in Phase 1423** ([phase](docs/phases/1423-three-text-properties-keep-what-they-are-given.md)) ([task](docs/tasks/three-text-properties-keep-whatever-value-they-are-handed.md)) | | | |
 | | | | |
 | **All three `text-decoration` lines are painted since Phase 217** ([task](docs/tasks/all-three-text-decoration-lines-are-painted-since-phase-217.md)) | | | |
 | | | | |
@@ -815,7 +816,9 @@ was when the last watch ended.
 | | | | |
 | ~~**A generated box is always an inline run: `display: block`, a height, a vertical margin and `clear` do nothing on `::before` and `::after`, and a clearfix does not contain its floats — laid out as its rule says since Phase 1305, its floated box measured from its text since Phase 1575**~~ **Done in Phases 1263, 1305 and 1575** ([phase](docs/phases/1263-a-line-boxs-baseline-is-a-whole-pixel.md), [phase](docs/phases/1305-a-generated-box-is-laid-out-as-what-its-rule-says.md), [phase](docs/phases/1575-a-generated-box-is-measured-in-the-face-it-is-laid-out-in.md)) ([task](docs/tasks/972-a-generated-box-is-always-an-inline-run.md)) | | | |
 | | | | |
-| **The computed `content` of an element is its text as written: a list of strings is not one string, `attr()` is not the attribute's text, `none` is not `normal`; and a `content` that is none is kept** ([task](docs/tasks/972-the-computed-content-of-an-element-is-its-text-as-written.md)) | | | |
+| **The computed `content` of an element is its text as written: a list of strings is not one string, `attr()` is not the attribute's text, `none` is not `normal`; and a `content` that is none is kept; a `url()` in it decodes its escapes and, when absolute, is serialized percent-encoded since Phase 1760 ([phase](docs/phases/1760-content-url-escaping.md), [finding](docs/findings/1760-the-content-url-was-serialized-as-text.md))** ([task](docs/tasks/972-the-computed-content-of-an-element-is-its-text-as-written.md)) | | | |
+| **The declaration door refuses a `url()` token that holds a CSS escape: `style.setProperty('content','url(https://a.test/a\ b.png)')` is dropped where Chromium 158 keeps it and computes `url("https://a.test/a%20b.png")`; the `style` attribute keeps it here, so only that door is wrong, and a quoted url-token's escapes are not this defect** ([task](docs/tasks/1760-the-declaration-door-refuses-an-escaped-url-token.md)) | | | |
+| | | | |
 | | | | |
 | ~~**An inline element that is a flex item has no rectangle: `getBoundingClientRect` is empty, `offsetWidth` is 0 and the computed `display` is `inline`, for a `span` or an `a` in a flex container**~~ **Done in Phase 1276** ([phase](docs/phases/1276-an-inline-element-that-is-a-flex-item-has-a-rectangle.md)) ([task](docs/tasks/980-an-inline-element-that-is-a-flex-item-has-no-rectangle.md)) | | | |
 | | | | |
@@ -833,7 +836,7 @@ was when the last watch ended.
 | | | | |
 | ~~**A canvas operation that reads the destination stops at the shape: `copy` leaves what the shape misses, and `source-in`, `source-out`, `destination-in`, `destination-atop` do the same**~~ **Done in Phases 1380, 1550, 1583, 1629 and 1654** ([phase](docs/phases/1380-a-destination-reading-operation-covers-the-clip.md), [phase](docs/phases/1550-shadow-composites-cover-the-clip.md), [phase](docs/phases/1583-opacity-filtered-shadows-cover-the-clip.md), [phase](docs/phases/1629-color-filtered-shadows-cover-the-clip.md), [phase](docs/phases/1654-chained-color-filtered-shadows-cover-the-clip.md)) ([task](docs/tasks/a-canvas-operation-that-reads-the-destination-stops-at-the.md)) | | | |
 | | | | |
-| **Offscreen restore leaves stale colour, width and composite mirrors** — an invalid drawing-state assignment is ignored since Phase 1246 ([phase](docs/phases/1246-an-invalid-canvas-assignment-is-ignored.md), [finding](docs/findings/1246-an-invalid-assignment-corrupted-the-drawing-state.md)), so the state a `save()` copies is one the browser could have had; the width-conversion, `currentColor` and prototype pieces stay open ([task](docs/tasks/1043-offscreen-colour-mirrors-remain-stale.md)) | | | |
+| ~~**Offscreen restore leaves stale colour, width and composite mirrors**~~ **Done in Phases 1043 and 1209** ([phase](docs/phases/1043-offscreen-restores-its-paint.md), [phase](docs/phases/1209-offscreen-state-mirrors.md)) — an invalid drawing-state assignment is ignored since Phase 1246 ([phase](docs/phases/1246-an-invalid-canvas-assignment-is-ignored.md), [finding](docs/findings/1246-an-invalid-assignment-corrupted-the-drawing-state.md)), so the state a `save()` copies is one the browser could have had; the width-conversion, `currentColor` and prototype pieces stay open ([task](docs/tasks/1043-offscreen-colour-mirrors-remain-stale.md)) | | | |
 | | | | |
 | **A float that comes after text on its line stands a line down and the text after it wraps, and since Phase 940 that reaches a floated `span`, link or inline-block too; an absolutely positioned element with no offsets stands at the start of its line** ([task](docs/tasks/957-a-float-after-text-on-its-line-stands-a-line-down.md)) | | | |
 | | | | |
@@ -847,7 +850,7 @@ was when the last watch ended.
 | | | | |
 | ~~**Canvas shadows exist since Phase 391; since Phase 677 the capture keeps off-canvas pixels and the blur buffer is the capture's bounding box plus the blur's reach; since Phase 693 the filter reads the same off-canvas sources over a plane covering canvas and every source band.**~~ **Done in Phases 391, 557, 677 and 700** ([phase](docs/phases/391-canvas-shadows.md), [phase](docs/phases/557-canvas-shadow-blur-gaussian.md), [phase](docs/phases/677-canvas-shadow-off-canvas-sources-and-bounding-box-blur.md), [phase](docs/phases/700-canvas-filter-reads-offcanvas-sources.md)) ([task](docs/tasks/canvas-shadows-exist-since-phase-391.md)) | | | |
 | | | | |
-| **Audio/Video (`HTMLMediaElement`, MSE, Web Audio), WebCodecs, WebGL — 229; MP4/Ogg 1464, WebM 1505, MP3 1537, TS 1566, PS 1591, graded 1624/1699, layers I/II 1567/1704, layer III 1728/1767, wiring 1711** ([task](docs/tasks/audio-video-htmlmediaelement-mediasource-web-audio.md)) | `src/render/Mp4Container.cpp`, `src/render/OggContainer.cpp`, `src/render/WebmContainer.cpp`, `src/render/Mp3Container.cpp`, `src/render/MpegTsContainer.cpp`, `src/render/MpegPsContainer.cpp`, `src/render/MediaAudioCodecs.cpp`, `src/js/DomHtmlBindings.cpp` | [phase 1464](docs/phases/1464-media-container-demux.md) | PCM matches ffmpeg; MPEG audio in s16 step; TS/PS 3-way graded; refused by name; element loads |
+| **Audio/Video (`HTMLMediaElement`, MSE, Web Audio), WebCodecs, WebGL — 229; MP4/Ogg 1464, WebM 1505, MP3 1537, TS 1566, PS 1591, graded 1624/1699, layers I/II 1567/1704, layer III 1728/1767, wiring 1711/1806** ([task](docs/tasks/audio-video-htmlmediaelement-mediasource-web-audio.md)) | `src/render/Mp4Container.cpp`, `src/render/OggContainer.cpp`, `src/render/WebmContainer.cpp`, `src/render/Mp3Container.cpp`, `src/render/MpegTsContainer.cpp`, `src/render/MpegPsContainer.cpp`, `src/render/MediaAudioCodecs.cpp`, `src/js/DomHtmlBindings.cpp` | [phase 1464](docs/phases/1464-media-container-demux.md) | PCM matches ffmpeg; MPEG audio in s16 step; TS/PS 3-way graded; element loads |
 | | | | |
 | **WebRTC does not exist** ([task](docs/tasks/1368-webrtc-does-not-exist.md)) | | | |
 | | | | |
@@ -915,11 +918,9 @@ was when the last watch ended.
 | | | | |
 | **An `inline-flex` box is aligned by its last item's baseline, not its first's** ([task](docs/tasks/1546-an-inline-flex-box-is-aligned-by-its-first-items-baseline.md)) | | | |
 | | | | |
-| **A flex container lays its items out in document order: `order` is read, and never places an item** ([task](docs/tasks/1667-a-flex-container-places-its-items-in-document-order.md)) | | | |
+| ~~**A flex container lays its items out in document order: `order` is read, and never places an item**~~ **Done in Phases 1667, 1696 and 1791** ([phase](docs/phases/1667-a-flex-container-places-its-items-in-document-order.md), [phase](docs/phases/1696-a-flex-container-paints-its-items-in-order.md), [phase](docs/phases/1791-a-flex-containers-items-take-their-order-in-every-direction.md), [finding](docs/findings/1791-task-1667-was-done-twice-and-stayed-open.md)) ([task](docs/tasks/1667-a-flex-container-places-its-items-in-document-order.md)) | | | |
 | | | | |
 | **A flex container paints its items in document order: `order` moves their place, not their paint** ([task](docs/tasks/1696-a-flex-container-paints-its-items-in-order.md)) | | | |
-| | | | |
-| ~~**A layered `background`'s computed position is out of order, and a one-layer `background` drops a later longhand's list**~~ **Done in Phase 1556** ([phase](docs/phases/1556-a-background-position-keeps-its-four-values.md)) ([task](docs/tasks/1155-a-layered-backgrounds-computed-position-is-out-of-order.md)) | | | |
 | | | | |
 | **A `calc()` in an `<integer>` slot is refused where the browser keeps it: `z-index: calc(1 + 2)`, `order: calc(2 + 3)` and `column-count: calc(1 + 1)` are no declaration here, and their computed value is the integer the calculation makes, rounded half up and clamped to the property's range** ([task](docs/tasks/1237-a-calc-that-makes-an-integer.md)) | | | |
 | | | | |
@@ -936,8 +937,12 @@ was when the last watch ended.
 | | | | |
 | **An error a built-in throws belongs to the built-in's realm, and a call gives the caller's realm back** ([task](docs/tasks/1530-an-error-a-built-in-throws-belongs-to-the-built-ins-realm.md)) | src/js/JsValue.cpp, include/litebird/js/JsOps.hpp | [phase 1530](docs/phases/1530-a-call-runs-in-the-realm-of-the-function-it-calls.md), [finding 1530](docs/findings/1530-the-realm-a-call-ran-in-was-whichever-ran-last.md) | 4 test262 tests in the graded set gained (15,639 → 15,643), 0 lost: a built-in never made its own realm current, and a script function's was never given back |
 | | | | |
+| ~~**A proper tail call does not grow the stack**~~ **Done in Phase 1708** ([phase](docs/phases/1708-a-proper-tail-call-does-not-grow-the-stack.md), [finding](docs/findings/1708-every-call-level-was-a-native-activation.md)) ([task](docs/tasks/1708-a-proper-tail-call-does-not-grow-the-stack.md)) | | | `f(1,000,000)` completes where the cap was 20,000; the graded set 15,669 → 15,671, 2 gained, 0 lost |
+| | | | |
 | **A native called from another realm runs in the caller's realm** ([task](docs/tasks/1530-a-native-called-from-another-realm-runs-in-the-callers.md)) | src/js/JsValue.cpp | | the page's `JSON.parse` and `Object.assign` throw the frame's error when a frame calls them, found and not fixed by Phase 1530; the other direction is fixed and measured |
 | | | | |
 | **Decorators did not parse at all** ([task](docs/tasks/1571-decorators-did-not-parse.md)) | src/js/JsParser.cpp, src/js/JsLexer.cpp, include/litebird/js/JsParser.hpp, include/litebird/js/JsLexer.hpp | [phase 1571](docs/phases/1571-decorator-syntax-parses.md), [finding 1571](docs/findings/1571-every-at-sign-was-an-invalid-token.md) | 20 test262 decorator syntax tests gained (15,645 → 15,665); the DecoratorList grammar parses and is retained on class/member nodes — evaluating the decorators is the class evaluator's follow-up |
 | | | | |
 | ~~**A call as assignment target was a SyntaxError**~~ **Done in Phase 1765** — sloppy call targets desugar to `call, throw new ReferenceError(...)`; strict keeps SyntaxError ([phase](docs/phases/1765-a-call-as-assignment-target-is-a-runtime-reference-error.md), [finding](docs/findings/1765-the-throw-is-after-the-call-so-the-parser-can-carry-it.md)) ([task](docs/tasks/1765-call-targets-were-syntax-errors.md)) | src/js/JsParser.cpp | [phase 1765](docs/phases/1765-a-call-as-assignment-target-is-a-runtime-reference-error.md), [finding 1765](docs/findings/1765-the-throw-is-after-the-call-so-the-parser-can-carry-it.md) | 7 annexB tests gained (10 → 3 fails); graded unchanged |
+| | | | |
+| ~~**Four tests were skipped by the kernel's argv limit**~~ **Done in Phase 1777** — runner spawns `--run-script` from a temp file; NUL/oversize tests run instead of skipping ([phase](docs/phases/1777-test262-scripts-run-from-files.md), [finding](docs/findings/1777-a-skip-is-a-scoreboard-lie.md)) ([task](docs/tasks/1777-four-tests-were-skipped-by-argv.md)) | tools/conformance/run_test262.py | [phase 1777](docs/phases/1777-test262-scripts-run-from-files.md), [finding 1777](docs/findings/1777-a-skip-is-a-scoreboard-lie.md) | 4 tests un-skipped and passing; graded unchanged (15,669/15,686) |

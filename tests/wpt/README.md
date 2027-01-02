@@ -164,29 +164,29 @@ for slow builds, and calls nothing when that is 1. No test here uses
 
 **Two floors.** `make wpt` must reach `WPT_FLOOR` and `make asan-wpt` must reach
 `WPT_ASAN_FLOOR`, and the two are not the same number, the way `JS_ASAN_FLOOR`
-is not the JS corpus's floor. Under a sanitizer the same copy reports 12,486
-subtests where Release reports 12,630 — the 600-second file limit lets a page
-whose first `promise_test` never settles retire its neighbours as `NOTRUN`
-instead of naming them — and it passes about 47 fewer than Release passes, on
-the timing-sensitive tests a build with sanitizers was already losing on a busy
-machine. CI measured both halves of that on 27 December 2026: 12,036 and 12,035
-against floors set at the plain counts (runs 52070171230, 52079506477). So the
-plain floor stays at what `make wpt` reaches here, and the sanitizer floor sits
-35 subtests under what the sanitizer lane reaches there. Since Phase 1493 that
-lane also bounds what its clock cannot name — `WPT_ASAN_ABSENT`, passed as the
-runner's `--max-absent-listing` — and the paragraph below, "The sanitizer lane is
-a second clock", says what the bound is and how to re-measure it. What cannot be
+(now 1,202 against a 1,203-case corpus) is not the JS corpus's floor. Under a
+sanitizer the same copy reports 20,712 subtests where Release reports 20,856 —
+the 600-second file limit lets a page whose first `promise_test` never settles
+retire its neighbours as `NOTRUN` instead of naming them — and it passes 47
+fewer than Release passes (20,281 against 20,328), on the timing-sensitive
+tests a build with sanitizers was already losing on a busy machine. CI measured
+both halves of that on 1 January 2027: 20,281 of 20,712 (run 53077084922, on
+main 01681e5b8 with the floors raised past any count so the failure's
+annotations carried the summary line). So the plain floor stays at what
+`make wpt` reaches here, and the sanitizer floor sits 35 subtests under what
+the sanitizer lane reaches there: 20,246. Since Phase 1493 that lane also
+bounds what its clock cannot name — `WPT_ASAN_ABSENT`, passed as the runner's
+`--max-absent-listing` — and the paragraph below, "The sanitizer lane is a
+second clock", says what the bound is and how to re-measure it. What cannot be
 measured here is the sanitizer itself: `make asan` is CI's, and running it here
 has cost two sandboxes and their work (AGENTS.md, "What done means"). The score,
-it turns out, is not the sanitizer's at all but the 600-second clock's, and a
-Release binary reaches the same 12,035 of 12,486 here. Both figures are twelve thousand
-because they were taken before `url/` landed: the same clock on a Release binary at
-Phase 1525 reads **18,983 of 19,993**, and it still leaves exactly **91** listing lines
-unnamed, all of them `dom/events`, so `WPT_ASAN_ABSENT`'s 120 still has room.
-`WPT_ASAN_FLOOR`'s 12,000 no longer does — it is seven thousand under the copy now and would
-let that lane fall silently — but it is a person's figure, written by `make asan`, which a
-sandbox does not run (AGENTS.md, "What done means"), so Phase 1525 records the number and
-changes nothing. Whoever runs the lane next should set it from the lane.
+it turns out, is not the sanitizer's at all but the 600-second clock's. The
+same clock on a Release binary at Phase 1525 read **18,983 of 19,993** and left
+exactly **91** listing lines unnamed, all of them `dom/events`; CI's sanitizer
+lane in run 53077084922 left the same 91, so `WPT_ASAN_ABSENT`'s 120 still has
+its 29 lines of room. `WPT_ASAN_FLOOR` held 12,000 — December's figure, left
+seven thousand under the copy it gated — until that same run set it from the
+lane it gates: 20,246.
 
 A run that fails names the first ten failures that are not listed, also
 with `--quiet`.
@@ -324,19 +324,21 @@ could catch is a failing one and no passing subtest of the file matches it, and 
 
 **The sanitizer lane is a second clock, and has a bound on what it cannot see.**
 `make asan-wpt` runs the same listing at `--timeout 600`, where the same pages
-name 12,486 subtests rather than 12,630 and leave lines of this family unreported:
-**59** in the CI lot of 27 December (run 52094253278 — 36 across the four
-`webkit-*-event.html` files, 17 across seven files of `dom/events/scrolling/`,
-`handler-count.html` (2), `Event-dispatch-on-disabled-elements.html`'s three
-`glob:`, `focus-event-document-move.html`), and **91** on this checkout nine hours
-later, across 23 files, with the totals of that run matched to the subtest (12,035
-of 12,486, 451 listed). The second figure is the one to learn from:
-`python3 tools/conformance/run_wpt.py --timeout 600 --max-absent-listing 0` on an
-ordinary Release binary prints those 91 by name in nine minutes, so what moves the
-set is the *clock* and not the sanitizer — which means a sandbox can measure the
-number even though it cannot build `build-asan/litebird`. So the lane runs with
-`--max-absent-listing $(WPT_ASAN_ABSENT)`, 120, above both figures with room for a
-runner slower than either, and the count is printed whatever it comes to. It is not
+name 20,712 subtests rather than 20,856 and leave lines of this family
+unreported: **91** listing lines in CI run 53077084922 (1 January 2027, on main
+01681e5b8; the run's annotations name them — the `webkit-*-event.html` files,
+`handler-count.html`, `focus-event-document-move.html`,
+`Event-dispatch-on-disabled-elements.html`'s `glob:` lines and the
+`dom/events/scrolling/` files among them), with the lane's totals matched to
+the subtest (20,281 of 20,712, 431 listed subtests named). The figure to learn
+from is that Phase 1525's Release binary at this clock left the same 91
+unnamed: `python3 tools/conformance/run_wpt.py --timeout 600
+--max-absent-listing 0` on an ordinary Release binary prints those by name in
+nine minutes, so what moves the set is the *clock* and not the sanitizer —
+which means a sandbox can measure the number even though it cannot build
+`build-asan/litebird`. So the lane runs with `--max-absent-listing
+$(WPT_ASAN_ABSENT)`, 120, above the figure with room for a runner slower than
+either, and the count is printed whatever it comes to. It is not
 a looser listing: a listed subtest that *passes* there is still an error, a failure
 that is not listed still one, and a line over the bound fails the job with its
 files named by count — which is the thing that would otherwise be said only by
@@ -358,7 +360,7 @@ subtests that are left:
 | `no-user-input-channel` | 61 | The subtest asks for real input. `testdriver.js`'s `action_sequence()` — a `pointerMove`/`pointerDown`/`pointerUp`, a click the page sends itself — has no channel in the headless runner, which answers `Error: action_sequence() is not implemented by the implementation`; the rest of the file then does not run |
 | `no-animation-timeline` | 51 | The engine never fires a real `animationend` or `transitionend`. `grep animationend\|transitionend src/` finds the name in the event-class table and in no dispatch site, so the four `webkit-*-event.html` files and `EventListener-invoke-legacy.html` wait at `waitForEventThenAnimationFrame` for a tick that does not exist |
 | `form-activation-on-dispatched-click` | 28 | A dispatched `click` does not run a control's activation behaviour: `Event-dispatch-click.html` wants the checkbox it dispatches on to end up checked, `Event-dispatch-single-activation-behavior.html` counts the activation steps of one click over a shadow tree, and both read a list of lengths that differ |
-| `not-fully-active-listeners` | 12 | DOM skips the listeners of a target whose relevant global object is not fully active. The engine has one realm per document and dispatches to a detached frame's listeners anyway, so `event-listener-not-fully-active-target.html` counts `2` where it expected `1` — and the same for a document an iframe has navigated away from and a node adopted into such a document |
+| `not-fully-active-listeners` | 4 | DOM skips the listeners of a target whose relevant global object is not fully active. Phase 1803 took eight of the twelve: a target of a removed iframe's realm — a plain `EventTarget`, an `AbortSignal` — takes a dispatch and runs no listener, whichever realm the listener was made in, as Chromium 158 answers. What is left wants the rule *inside* a dispatch already running: a node adopted into a removed iframe's document mid-dispatch, a document its iframe has navigated away from, and the two files that remove the iframe during the capture phase or from within a listener |
 | `window-event-semantics` | 6 | `window.event` is the Window's own property that follows the dispatch, not a property of each event interface: `event-global.html` wants it `undefined` inside a shadow tree and inside `window.onerror`, and writable from a script |
 | `cross-realm-handle-event` | 5 | An object from another realm whose `handleEvent` is looked up by the ordinary rule is not recognized as a listener here: the internal slots do not cross realms, so the test reads `undefined` where it wanted `"object"` |
 | `incumbent-global-across-frames` | 4 | `EventListener-incumbent-global-1/2.sub.html` ask which global a listener is called with across a `postMessage`, and the answer needs the incumbent global of the call — which frame's settings object is on the stack — held across the boundary |

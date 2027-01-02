@@ -176,11 +176,24 @@ TEST(service_workers_register_install_and_activate) {
         assert(out.find("ctor=function/function") != std::string::npos);
         assert(out.find("illegal=TypeError") != std::string::npos);
         assert(out.find("scope=" + origin + "/") != std::string::npos);
-        // At register-resolution the worker is installing, activating, or
-        // (on its own thread, racing this page) already activated; it is
-        // never redundant and never waiting here.
+        // At register-resolution the worker is on its own thread, racing
+        // this page, and the three slot reads and the state read above
+        // are separate JS reads, each truthful at its instant: under
+        // load they can tear across the activation publish, so the
+        // installing worker's state may already read "activated" while
+        // the active slot still reads empty, or the active slot may
+        // fill while the installing read still holds the worker. What
+        // must hold regardless: waiting is never set here, the active
+        // slot is empty or holds the activated worker (never a worker
+        // still installing/activating, never redundant), and the
+        // installing slot is empty only once the active slot holds the
+        // worker. states1 below, after `ready`, is the strict check.
         assert(out.find("states0=installing/null/null") != std::string::npos ||
                out.find("states0=activating/null/null") != std::string::npos ||
+               out.find("states0=activated/null/null") != std::string::npos ||
+               out.find("states0=installing/activated/null") != std::string::npos ||
+               out.find("states0=activating/activated/null") != std::string::npos ||
+               out.find("states0=activated/activated/null") != std::string::npos ||
                out.find("states0=null/activated/null") != std::string::npos);
         assert(out.find("readySame=true") != std::string::npos);
         assert(out.find("states1=null/activated/null") != std::string::npos);

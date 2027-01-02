@@ -693,6 +693,8 @@ was when the last watch ended.
 | | | | |
 | **An absolutely positioned box among text: an inline one is never painted, a block one breaks its line** ([task](docs/tasks/873-an-absolutely-positioned-box-among-text.md)) | | | |
 | | | | |
+| **A block-level absolutely positioned box among text in a vertical writing mode is placed on the wrong axis** ([task](docs/tasks/pending-vertical-block-static-edge.md)) | | | |
+| | | | |
 | ~~**A float that overflows its block does not band the following sibling's line**~~ **Done in Phase 1787** ([phase](docs/phases/1787-a-float-that-overflows-its-block-bands-the-following-sibling.md), [finding](docs/findings/1787-a-float-that-overflows-its-block-bands-the-following-sibling.md)) | | | |
 | | | | |
 | **A declaration list, parsed and serialised by three implementations** ([task](docs/tasks/847-a-declaration-list-parsed-and-serialised.md)) | | | |

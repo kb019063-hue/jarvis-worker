@@ -686,7 +686,7 @@ was when the last watch ended.
 | | | | |
 | **The WPT listing is measured at one wall clock and read at two** ([task](docs/tasks/1493-the-wpt-listing-is-measured-at-one-wall-clock-and-read-at-two.md)) | | | |
 | | | | |
-| **The sanitizer lane's floor quotes a corpus that no longer exists** ([task](docs/tasks/1671-the-sanitizer-lane-s-floor-quotes-a-corpus-that-no-longer-exists.md)) | | | |
+| ~~**The sanitizer lane's floor quotes a corpus that no longer exists**~~ **Done in #1794** ([pull request](https://github.com/kb019063-hue/jarvis-worker/pull/1794), no phase: the sanitizer floors measured in CI run 53077084922 and set from the lane) ([task](docs/tasks/1671-the-sanitizer-lane-s-floor-quotes-a-corpus-that-no-longer-exists.md)) | | | |
 | | | | |
 | **The `hr-time` family lists three gaps now that it is vendored** ([task](docs/tasks/1715-what-the-hr-time-family-reveals.md)) | | | |
 | | | | |

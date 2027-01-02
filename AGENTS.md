@@ -671,6 +671,9 @@ was when the last watch ended.
 | ~~**Four rows of "Open tasks" are done: a dispatch, a form, a refusal and an inline background**~~ **Done in #1743** ([task](docs/tasks/1743-four-rows-of-open-tasks-are-done-dispatch-forms-refusals-inline.md)) | | | |
 | ~~**Five rows of "Open tasks" are done: backgrounds, text properties, a rectangle, generated boxes, canvas ops**~~ **Done in #1783** ([task](docs/tasks/1783-five-rows-of-open-tasks-are-done-backgrounds-properties-rectangle-pseudo-canvas.md)) | | | |
 | ~~**Three rows of "Open tasks" are done: a selection, a wall clock and an offscreen canvas**~~ **Done in #1807** ([task](docs/tasks/1807-three-rows-of-open-tasks-are-done-selection-wall-clock-offscreen.md)) | | | |
+| | | | |
+| ~~**Four rows of "Open tasks" are done: a flex paint order, a `calc()` in an integer slot, a no-grammar integer property, an inline-flex baseline**~~ **Done in #1815** ([task](docs/tasks/1815-four-rows-of-open-tasks-are-done-a-flex-paint-order-a-calc-in-an-integer-slot-a-no-grammar-integer-property-and-an-inline-flex-baseline.md)) | | | |
+| | | | |
 | ~~**`ARCHITECTURE.md`'s Known gaps contradicts the tree in four clauses**~~ **Done in #1479** ([task](docs/tasks/1443-the-frozen-known-gaps-list-contradicts-the-tree.md)) | | | |
 | | | | |
 | **Two of three defects left; one was taken in Phase 1572** ([task](docs/tasks/1492-what-the-newer-tests-reveal.md)) | | | |
@@ -914,15 +917,15 @@ was when the last watch ended.
 | | | | |
 | **A float, a box with `overflow` other than `visible` and an inline-block grow to their lowest float although they have a height of their own** ([task](docs/tasks/1156-a-box-with-a-height-of-its-own-grows-to-its-lowest-float.md)) | | | |
 | | | | |
-| **An `inline-flex` box is aligned by its last item's baseline, not its first's** ([task](docs/tasks/1546-an-inline-flex-box-is-aligned-by-its-first-items-baseline.md)) | | | |
+| ~~**An `inline-flex` box is aligned by its last item's baseline, not its first's**~~ **Done in Phase 1546** ([phase](docs/phases/1546-an-inline-flex-box-is-aligned-by-its-first-items-baseline.md)) ([task](docs/tasks/1546-an-inline-flex-box-is-aligned-by-its-first-items-baseline.md)) | | | |
 | | | | |
 | ~~**A flex container lays its items out in document order: `order` is read, and never places an item**~~ **Done in Phases 1667, 1696 and 1791** ([phase](docs/phases/1667-a-flex-container-places-its-items-in-document-order.md), [phase](docs/phases/1696-a-flex-container-paints-its-items-in-order.md), [phase](docs/phases/1791-a-flex-containers-items-take-their-order-in-every-direction.md), [finding](docs/findings/1791-task-1667-was-done-twice-and-stayed-open.md)) ([task](docs/tasks/1667-a-flex-container-places-its-items-in-document-order.md)) | | | |
 | | | | |
-| **A flex container paints its items in document order: `order` moves their place, not their paint** ([task](docs/tasks/1696-a-flex-container-paints-its-items-in-order.md)) | | | |
+| ~~**A flex container paints its items in document order: `order` moves their place, not their paint**~~ **Done in Phase 1696** ([phase](docs/phases/1696-a-flex-container-paints-its-items-in-order.md)) ([task](docs/tasks/1696-a-flex-container-paints-its-items-in-order.md)) | | | |
 | | | | |
-| **A `calc()` in an `<integer>` slot is refused where the browser keeps it: `z-index: calc(1 + 2)`, `order: calc(2 + 3)` and `column-count: calc(1 + 1)` are no declaration here, and their computed value is the integer the calculation makes, rounded half up and clamped to the property's range** ([task](docs/tasks/1237-a-calc-that-makes-an-integer.md)) | | | |
+| ~~**A `calc()` in an `<integer>` slot is refused where the browser keeps it: `z-index: calc(1 + 2)`, `order: calc(2 + 3)` and `column-count: calc(1 + 1)` are no declaration here, and their computed value is the integer the calculation makes, rounded half up and clamped to the property's range**~~ **Done in Phase 1237** ([phase](docs/phases/1237-a-calc-that-makes-an-integer.md)) ([task](docs/tasks/1237-a-calc-that-makes-an-integer.md)) | | | |
 | | | | |
-| **A property with an initial value and no grammar takes any text: `orphans`, `widows` and `tab-size` since Phase 1248, `zoom` since 1259, and the calculator's quotient — a length divided by a length is a number — in Phase 1475** ([phase](docs/phases/1475-a-length-divided-by-a-length-is-a-number.md), [finding](docs/findings/1475-the-calculator-had-no-quotient.md)) ([task](docs/tasks/1248-orphans-and-widows-are-integers-with-a-floor.md)) | | | |
+| ~~**A property with an initial value and no grammar takes any text: `orphans`, `widows` and `tab-size` since Phase 1248, `zoom` since 1259, and the calculator's quotient — a length divided by a length is a number — in Phase 1475**~~ **Done in Phases 1248, 1259 and 1475** ([phase](docs/phases/1248-orphans-widows-and-tab-size-get-their-grammars.md), [phase](docs/phases/1259-a-zoom-is-a-number-or-a-percentage.md)) ([phase](docs/phases/1475-a-length-divided-by-a-length-is-a-number.md), [finding](docs/findings/1475-the-calculator-had-no-quotient.md)) ([task](docs/tasks/1248-orphans-and-widows-are-integers-with-a-floor.md)) | | | |
 | | | | |
 | **`aspect-ratio` had no grammar: `red`, `-1`, `16/` and `50%` were declarations, `16/9` was never `16 / 9`, and `CSS.supports` said true to `red`** ([task](docs/tasks/1267-aspect-ratio-is-a-ratio-with-spaces.md)) | | | |
 | | | | |

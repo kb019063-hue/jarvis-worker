@@ -8166,6 +8166,17 @@ static FillRule parse_fill_rule_arg(const std::vector<JsValue>& args, size_t idx
     return FillRule::NonZero;
 }
 
+// isPointInPath's optional CanvasFillRule is a Web IDL enum. Conversion and
+// validation must happen even when its document was discarded or a coordinate
+// is non-finite; author callbacks and their exceptions are observable.
+static FillRule hit_test_fill_rule(const std::vector<JsValue>& args, size_t idx) {
+    if (args.size() <= idx || args[idx].is_undefined()) return FillRule::NonZero;
+    const std::string rule = js_to_string(args[idx]);
+    if (rule == "nonzero") return FillRule::NonZero;
+    if (rule == "evenodd") return FillRule::EvenOdd;
+    js_throw_type_error("Invalid canvas fill rule");
+}
+
 // The `ch` of a font: the advance of its `0` glyph at the size, in px.
 float canvas_font_ch_px(float size, int weight, const std::string& family, bool italic) {
     if (size <= 0.0f) return 0.0f;
@@ -8796,18 +8807,17 @@ JsValue CanvasRenderingContext2D::to_js_value(std::shared_ptr<CanvasRenderingCon
                 // valueOf may discard the canvas's frame or throw.
                 const float x = static_cast<float>(js_to_number(args[1]));
                 const float y = static_cast<float>(js_to_number(args[2]));
+                const FillRule rule = hit_test_fill_rule(args, 3);
                 if (get_ctx()->html_document_discarded()) return JsValue::make_boolean(false);
-                return JsValue::make_boolean(get_ctx()->is_point_in_path_object(
-                    x, y, *path, parse_fill_rule_arg(args, 3)));
+                return JsValue::make_boolean(get_ctx()->is_point_in_path_object(x, y, *path, rule));
             }
             return JsValue::make_boolean(false);
         }
         if (args.size() >= 2) {
-            return JsValue::make_boolean(get_ctx()->is_point_in_path(
-                static_cast<float>(args[0].to_number()),
-                static_cast<float>(args[1].to_number()),
-                parse_fill_rule_arg(args, 2)
-            ));
+            const float x = static_cast<float>(js_to_number(args[0]));
+            const float y = static_cast<float>(js_to_number(args[1]));
+            const FillRule rule = hit_test_fill_rule(args, 2);
+            return JsValue::make_boolean(get_ctx()->is_point_in_path(x, y, rule));
         }
         return JsValue::make_boolean(false);
     }));

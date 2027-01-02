@@ -645,6 +645,7 @@ int main(int argc, char** argv) {
                 std::cout << "track" << t << "_sample0_offset=" << track.samples[0].offset << "\n";
                 std::cout << "track" << t << "_sample0_pes_size=" << track.samples[0].pes_size << "\n";
                 std::cout << "track" << t << "_sample0_payload_size=" << track.samples[0].payload_size << "\n";
+                std::cout << "track" << t << "_sample0_unbounded=" << (track.samples[0].unbounded ? 1 : 0) << "\n";
                 std::cout << "track" << t << "_sample0_has_pts="
                           << (track.samples[0].has_pts ? 1 : 0) << "\n";
                 if (track.samples[0].has_pts)

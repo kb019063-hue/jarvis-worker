@@ -30,7 +30,8 @@ static const char kPsHand[] =
 static const char kPsMarker[] =
     "000001ba400016fc8401061a83f8";
 
-// refused_unbounded.ps: a video PES packet whose length is 0.
+// kPsUnbounded: a video PES packet whose length is 0 (Phase 1814
+// reads it as one unbounded sample running to the file's end).
 static const char kPsUnbounded[] =
     "000001ba440016fc8401061a83f8000001e00000800000";
 
@@ -103,11 +104,16 @@ TEST(the_mpeg_program_stream_answers_the_oracle_s_facts_and_refuses_damaged_ones
     assert(marker_file.status == MpegPsContainer::Status::Malformed);
     assert(marker_file.error.find("marker bit") != std::string::npos);
 
-    // An unbounded PES packet is refused Unsupported with its reason.
+    // An unbounded PES packet is one sample to the file's end
+    // (Phase 1814): the header alone, no coded bytes after it.
     const auto unbounded = unhex_ps_oracle(kPsUnbounded);
     const auto unbounded_file = MpegPsContainer::parse(unbounded.data(), unbounded.size());
-    assert(unbounded_file.status == MpegPsContainer::Status::Unsupported);
-    assert(unbounded_file.error.find("unbounded") != std::string::npos);
+    assert(unbounded_file.status == MpegPsContainer::Status::Ok);
+    assert(unbounded_file.tracks.size() == 1);
+    assert(unbounded_file.tracks[0].samples.size() == 1);
+    const auto& sample = unbounded_file.tracks[0].samples[0];
+    assert(sample.unbounded && sample.offset == 14);
+    assert(sample.pes_size == 9 && sample.payload_size == 0);
 
     // Bytes no PS opens with are NotMpegPs.
     const uint8_t not_ps[] = {'n', 'o', ' ', 'p', 's', ' ', 'h', 'e', 'r', 'e'};

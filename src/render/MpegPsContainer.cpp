@@ -56,6 +56,15 @@ std::string hex2(uint8_t value) {
     return out;
 }
 
+/// A start code that opens a top-level item of the multiplex (a PES
+/// packet, a system header, the program stream map, padding, private
+/// stream 2, or the program end code), as opposed to a pack header or
+/// a start code inside coded payload.
+bool is_top_level_start_code(uint8_t code) {
+    return code == 0xB9 || code == 0xBB || code == 0xBC || code == 0xBD || code == 0xBE ||
+           code == 0xBF || code == 0xFD || (code >= 0xC0 && code <= 0xEF);
+}
+
 /// The name and kind a PSM stream_type carries. Nullptr for a type the
 /// table does not name here, whose number is kept in the track name.
 const char* codec_name_for(uint8_t stream_type, MpegPsContainer::TrackKind& kind) {
@@ -136,6 +145,79 @@ MpegPsContainer::File MpegPsContainer::parse(const uint8_t* data, std::size_t si
         return track != nullptr ? track : add_track(stream_id);
     };
 
+    // Parses one pack header at `at`, records it in the census and
+    // returns its total size including stuffing. Shared by the main
+    // loop and by an unbounded PES packet, whose payload continues
+    // across the pack headers inside its span.
+    std::string pack_error;
+    auto read_pack_header = [&](std::size_t at, std::size_t& header_size) -> bool {
+        pack_error.clear();
+        auto pack_fail = [&](const std::string& message) {
+            pack_error = message;
+            return false;
+        };
+        if (size - at < 5) {
+            return pack_fail("a pack header at offset " + std::to_string(at) + " is truncated");
+        }
+        const uint8_t discriminator = data[at + 4];
+        const bool is_mpeg2 = (discriminator & 0xC0) == 0x40;
+        if (!is_mpeg2 && (discriminator & 0xF0) != 0x20) {
+            return pack_fail("the pack header at offset " + std::to_string(at) +
+                             " opens with neither an MPEG-2 nor an MPEG-1 identifier");
+        }
+        const std::size_t fixed_size = is_mpeg2 ? 14 : 12;
+        if (size - at < fixed_size) {
+            return pack_fail("a pack header at offset " + std::to_string(at) + " is truncated");
+        }
+        BitReader bits{data + at + 4, fixed_size - 4, 0};
+        uint32_t field = 0;
+        uint32_t scr_top = 0, scr_mid = 0, scr_low = 0, mux_rate = 0;
+        auto bad_marker = [&]() {
+            return pack_fail("a pack header marker bit is not set at offset " + std::to_string(at));
+        };
+        if (is_mpeg2) {
+            if (!bits.read(2, field) || !bits.read(3, scr_top) || !bits.marker() ||
+                !bits.read(15, scr_mid) || !bits.marker() || !bits.read(15, scr_low) ||
+                !bits.marker() || !bits.read(9, field) || !bits.marker() ||
+                !bits.read(22, mux_rate) || !bits.marker() || !bits.marker() ||
+                !bits.read(5, field)) {
+                return bad_marker();
+            }
+        } else {
+            if (!bits.read(4, field) || !bits.read(3, scr_top) || !bits.marker() ||
+                !bits.read(15, scr_mid) || !bits.marker() || !bits.read(15, scr_low) ||
+                !bits.marker() || !bits.marker() || !bits.read(22, mux_rate) ||
+                !bits.marker()) {
+                return bad_marker();
+            }
+        }
+        header_size = fixed_size;
+        if (is_mpeg2) {
+            uint32_t stuffing = 0;
+            if (!bits.read(3, stuffing)) return bad_marker();
+            header_size += stuffing;
+            if (at + header_size > size) {
+                return pack_fail("a pack header and its stuffing at offset " + std::to_string(at) +
+                                 " run past the file");
+            }
+        }
+        const uint64_t scr = (static_cast<uint64_t>(scr_top) << 30) |
+                             (static_cast<uint64_t>(scr_mid) << 15) | scr_low;
+        if (file.pack_count == 0) {
+            file.has_first_scr = true;
+            file.first_scr = scr;
+            file.mux_rate = mux_rate;
+        }
+        file.last_scr = scr;
+        ++file.pack_count;
+        if (is_mpeg2) {
+            ++file.pack_count_mpeg2;
+        } else {
+            ++file.pack_count_mpeg1;
+        }
+        return true;
+    };
+
     std::size_t pos = 0;
     while (pos < size) {
         if (size - pos < 4) {
@@ -149,69 +231,9 @@ MpegPsContainer::File MpegPsContainer::parse(const uint8_t* data, std::size_t si
         const uint8_t code = data[pos + 3];
 
         if (code == 0xBA) {
-            if (size - pos < 5) {
-                return fail(Status::Malformed,
-                            "a pack header at offset " + std::to_string(pos) + " is truncated");
-            }
-            const uint8_t discriminator = data[pos + 4];
-            const bool is_mpeg2 = (discriminator & 0xC0) == 0x40;
-            if (!is_mpeg2 && (discriminator & 0xF0) != 0x20) {
-                return fail(Status::Malformed,
-                            "the pack header at offset " + std::to_string(pos) +
-                                " opens with neither an MPEG-2 nor an MPEG-1 identifier");
-            }
-            const std::size_t fixed_size = is_mpeg2 ? 14 : 12;
-            if (size - pos < fixed_size) {
-                return fail(Status::Malformed,
-                            "a pack header at offset " + std::to_string(pos) + " is truncated");
-            }
-            BitReader bits{data + pos + 4, fixed_size - 4, 0};
-            uint32_t field = 0;
-            uint32_t scr_top = 0, scr_mid = 0, scr_low = 0, mux_rate = 0;
-            auto bad_marker = [&]() {
-                return fail(Status::Malformed,
-                            "a pack header marker bit is not set at offset " + std::to_string(pos));
-            };
-            if (is_mpeg2) {
-                if (!bits.read(2, field) || !bits.read(3, scr_top) || !bits.marker() ||
-                    !bits.read(15, scr_mid) || !bits.marker() || !bits.read(15, scr_low) ||
-                    !bits.marker() || !bits.read(9, field) || !bits.marker() ||
-                    !bits.read(22, mux_rate) || !bits.marker() || !bits.marker() ||
-                    !bits.read(5, field)) {
-                    return bad_marker();
-                }
-            } else {
-                if (!bits.read(4, field) || !bits.read(3, scr_top) || !bits.marker() ||
-                    !bits.read(15, scr_mid) || !bits.marker() || !bits.read(15, scr_low) ||
-                    !bits.marker() || !bits.marker() || !bits.read(22, mux_rate) ||
-                    !bits.marker()) {
-                    return bad_marker();
-                }
-            }
-            std::size_t header_size = fixed_size;
-            if (is_mpeg2) {
-                uint32_t stuffing = 0;
-                if (!bits.read(3, stuffing)) return bad_marker();
-                header_size += stuffing;
-                if (pos + header_size > size) {
-                    return fail(Status::Malformed,
-                                "a pack header and its stuffing at offset " + std::to_string(pos) +
-                                    " run past the file");
-                }
-            }
-            const uint64_t scr = (static_cast<uint64_t>(scr_top) << 30) |
-                                 (static_cast<uint64_t>(scr_mid) << 15) | scr_low;
-            if (file.pack_count == 0) {
-                file.has_first_scr = true;
-                file.first_scr = scr;
-                file.mux_rate = mux_rate;
-            }
-            file.last_scr = scr;
-            ++file.pack_count;
-            if (is_mpeg2) {
-                ++file.pack_count_mpeg2;
-            } else {
-                ++file.pack_count_mpeg1;
+            std::size_t header_size = 0;
+            if (!read_pack_header(pos, header_size)) {
+                return fail(Status::Malformed, pack_error);
             }
             pos += header_size;
             continue;
@@ -382,19 +404,17 @@ MpegPsContainer::File MpegPsContainer::parse(const uint8_t* data, std::size_t si
                         "a PES packet at offset " + std::to_string(pos) + " is truncated");
         }
         const std::size_t pes_length = be16(data + pos + 4);
-        if (pes_length == 0) {
-            return fail(Status::Unsupported,
-                        "a PES packet on stream 0x" + hex2(code) + " at offset " +
-                            std::to_string(pos) +
-                            " has an unbounded length (0), which this parser does not read");
+        const bool unbounded = pes_length == 0;
+        std::size_t end = size;
+        if (!unbounded) {
+            const std::size_t total = 6 + pes_length;
+            if (pos + total > size) {
+                return fail(Status::Malformed,
+                            "a PES packet on stream 0x" + hex2(code) + " at offset " +
+                                std::to_string(pos) + " runs past the file");
+            }
+            end = pos + total;
         }
-        const std::size_t total = 6 + pes_length;
-        if (pos + total > size) {
-            return fail(Status::Malformed,
-                        "a PES packet on stream 0x" + hex2(code) + " at offset " +
-                            std::to_string(pos) + " runs past the file");
-        }
-        const std::size_t end = pos + total;
         std::size_t p = pos + 6;
         while (p < end && data[p] == 0xFF) ++p; // MPEG-1 PES stuffing bytes
         if (p >= end) {
@@ -404,9 +424,9 @@ MpegPsContainer::File MpegPsContainer::parse(const uint8_t* data, std::size_t si
         }
         Sample sample;
         sample.offset = pos;
-        sample.pes_size = static_cast<uint32_t>(total);
         sample.stream_id = code;
         uint8_t header_byte = data[p];
+        std::size_t payload_begin = end;
         if ((header_byte & 0xC0) == 0x80) {
             // The MPEG-2 PES header.
             if (end - p < 3) {
@@ -447,7 +467,7 @@ MpegPsContainer::File MpegPsContainer::parse(const uint8_t* data, std::size_t si
                     sample.has_dts = true;
                 }
             }
-            sample.payload_size = static_cast<uint32_t>(end - header_end);
+            payload_begin = header_end;
         } else {
             // The MPEG-1 PES header: an optional buffer field, then a
             // PTS/DTS stamp or the 0x0F terminator byte.
@@ -497,10 +517,69 @@ MpegPsContainer::File MpegPsContainer::parse(const uint8_t* data, std::size_t si
                             "a PES header on stream 0x" + hex2(code) + " at offset " +
                                 std::to_string(pos) + " does not open with a recognised header byte");
             }
-            sample.payload_size = static_cast<uint32_t>(end - p);
+            payload_begin = p;
         }
-        track_for(code)->samples.push_back(sample);
-        pos = end;
+        if (!unbounded) {
+            sample.pes_size = static_cast<uint32_t>(end - pos);
+            sample.payload_size = static_cast<uint32_t>(end - payload_begin);
+            track_for(code)->samples.push_back(sample);
+            pos = end;
+        } else {
+            // The payload continues across pack headers: each segment
+            // runs to the next pack header whose identifier byte opens
+            // a pack, and after that pack header the payload goes on
+            // unless a new top-level item opens there, which ends
+            // this PES packet at that pack header.
+            std::size_t payload_total = 0;
+            std::size_t cursor = payload_begin;
+            std::size_t pes_end = size;
+            for (;;) {
+                std::size_t pack_at = size;
+                for (std::size_t i = cursor; i + 4 <= size; ++i) {
+                    if (data[i] == 0x00 && data[i + 1] == 0x00 && data[i + 2] == 0x01 &&
+                        data[i + 3] == 0xBA) {
+                        if (i + 4 >= size) {
+                            pack_at = i;
+                            break;
+                        }
+                        const uint8_t next = data[i + 4];
+                        if ((next & 0xC0) == 0x40 || (next & 0xF0) == 0x20) {
+                            pack_at = i;
+                            break;
+                        }
+                    }
+                }
+                if (pack_at == size) {
+                    payload_total += size - cursor;
+                    pes_end = size;
+                    cursor = size;
+                    break;
+                }
+                payload_total += pack_at - cursor;
+                std::size_t pack_size = 0;
+                if (!read_pack_header(pack_at, pack_size)) {
+                    return fail(Status::Malformed, pack_error);
+                }
+                const std::size_t after = pack_at + pack_size;
+                if (after >= size) {
+                    pes_end = pack_at;
+                    cursor = after;
+                    break;
+                }
+                if (after + 3 < size && data[after] == 0x00 && data[after + 1] == 0x00 &&
+                    data[after + 2] == 0x01 && is_top_level_start_code(data[after + 3])) {
+                    pes_end = pack_at;
+                    cursor = after;
+                    break;
+                }
+                cursor = after;
+            }
+            sample.unbounded = true;
+            sample.pes_size = static_cast<uint32_t>(pes_end - pos);
+            sample.payload_size = static_cast<uint32_t>(payload_total);
+            track_for(code)->samples.push_back(sample);
+            pos = cursor;
+        }
     }
 
     file.status = Status::Ok;

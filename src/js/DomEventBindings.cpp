@@ -1507,8 +1507,37 @@ void call_listener(Realm& realm, EventState& state, const JsValue& event, const 
 // Runs the listeners of one object on the path. `capture_pass` says which of
 // the two walks this is; an object the event is targeted at hears both kinds
 // of listener, each in its walk.
+// Whether `target` belongs to a realm whose document has left the window's
+// tree. A node answers with its own document; the window of such a realm is
+// that realm's; any other object -- a plain `EventTarget`, an `AbortSignal`, a
+// `MessagePort` -- is known by its prototype chain, the realm's own
+// `EventTarget.prototype` being one of its links (Phase 1803).
+bool target_is_detached(const JsValue& target) {
+    if (Node* at = node_ptr(target)) {
+        std::shared_ptr<Document> owner = at->is_document() ? nullptr : at->owner_document();
+        const Document* doc = at->is_document() ? static_cast<const Document*>(at) : owner.get();
+        return doc && document_is_detached_frame(*doc);
+    }
+    if (!target.is_object() || !target.object_val) return false;
+    for (Realm* owner : live_realms()) {
+        if (!owner->window.is_object() || !owner->document) continue;
+        if (!document_is_detached_frame(*owner->document)) continue;
+        if (owner->window.object_val.get() == target.object_val.get()) return true;
+        if (!owner->has_proto("EventTarget")) continue;
+        JsObject* event_target_proto = owner->proto("EventTarget");
+        for (JsObject* at = target.object_val->prototype; at; at = at->prototype) {
+            if (at == event_target_proto) return true;
+        }
+    }
+    return false;
+}
+
 void invoke_listeners(Realm& realm, EventState& state, const JsValue& event, const PathEntry& entry,
                       bool capture_pass, std::shared_ptr<Event>& native) {
+    // A dispatch is re-judged as it is walked: a listener that removes the
+    // frame makes every target left on the path a detached realm's, and the
+    // objects still to come hear nothing (Chromium 158, measured; Phase 1805).
+    if (target_is_detached(entry.object)) return;
     if (state.stop_propagation) return;
     state.current_target = entry.object;
     state.target = entry.target;
@@ -1565,6 +1594,9 @@ void invoke_listeners(Realm& realm, EventState& state, const JsValue& event, con
     for (const auto& listener : snapshot) {
         if (listener->removed || listener->type != state.type) continue;
         if (listener->capture != capture_pass) continue;
+        // The listener before this one may have removed the frame; this one
+        // is then skipped too (Chromium 158, measured; Phase 1805).
+        if (target_is_detached(entry.object)) return;
         if (listener->once) {
             // The store may have been replaced by nothing, never by another.
             if (ListenerStore* current = listeners_of(realm, entry.object, false)) remove_listener(*current, listener);
@@ -1688,38 +1720,10 @@ bool dispatch(Realm& realm, const JsValue& target, const JsValue& event, bool tr
     // unmeasured (finding 1498). A windowless document
     // (DOMParser's, an XML tree) is no detached frame and keeps its
     // listeners: `document_is_detached_frame` asks for the realm itself.
-    bool detached_target = false;
-    if (Node* at = node_ptr(target)) {
-        std::shared_ptr<Document> owner = at->is_document() ? nullptr : at->owner_document();
-        const Document* doc = at->is_document() ? static_cast<const Document*>(at) : owner.get();
-        detached_target = doc && document_is_detached_frame(*doc);
-    } else if (target.is_object() && target.object_val) {
-        for (Realm* owner : live_realms()) {
-            if (!owner->window.is_object() || !owner->document) continue;
-            if (!document_is_detached_frame(*owner->document)) continue;
-            if (owner->window.object_val.get() == target.object_val.get()) {
-                detached_target = true;
-                break;
-            }
-            // Any other object that realm made -- a plain `EventTarget`, an
-            // `AbortSignal`, a `MessagePort` -- is a target of the same
-            // detached realm, and Chromium 158 runs no listener of one either:
-            // measured, `target.dispatchEvent(new Event('ping'))` from the page
-            // fires nothing, and neither does `signal.abort()`, whichever realm
-            // the listener function itself was made in. The object is known by
-            // its realm from its prototype chain, the realm's own
-            // `EventTarget.prototype` being one of its links (Phase 1803).
-            if (!owner->has_proto("EventTarget")) continue;
-            JsObject* event_target_proto = owner->proto("EventTarget");
-            for (JsObject* at = target.object_val->prototype; at; at = at->prototype) {
-                if (at == event_target_proto) {
-                    detached_target = true;
-                    break;
-                }
-            }
-            if (detached_target) break;
-        }
-    }
+    // Phase 1803 widened it to every target of that realm; Phase 1805 asks
+    // the question again at each listener, because a listener can make the
+    // answer change while the dispatch runs.
+    const bool detached_target = target_is_detached(target);
 
     // What a click does: a checkbox changes before its listeners run.
     Activation activation;

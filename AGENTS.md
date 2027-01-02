@@ -730,8 +730,6 @@ was when the last watch ended.
 | | | | |
 | **Duplicate declarations keep their first collection index** ([task](docs/tasks/1256-duplicate-declarations-keep-their-first-index.md)) | | | |
 | | | | |
-| ~~**A dispatch, its three phases and its listeners, by three implementations**~~ **Done in Phase 925** ([phase](docs/phases/925-a-dispatch-its-phases-and-its-listeners.md)) ([task](docs/tasks/925-a-dispatch-its-phases-and-its-listeners.md)) | | | |
-| | | | |
 | **An offset within a closed tree is measured from the viewport** ([phase](docs/phases/1766-a-related-target-crosses-a-shadow-boundary-raw.md), [finding](docs/findings/1766-the-related-target-was-never-retargeted.md)) ([task](docs/tasks/1766-an-offset-within-a-closed-tree-is-measured-from-the-viewport.md)) | | | |
 | | | | |
 | ~~**A form's state, its validity and its data, by three implementations**~~ **Done in Phases 945, 992, 1020, 1336, 1436 and 1478** ([phase](docs/phases/945-a-forms-state-its-validity-and-its-data.md), [phase](docs/phases/992-the-value-sanitisers-are-asked.md), [phase](docs/phases/1020-a-datalist-has-its-options-and-an-inputs-list-is-its-datalist.md), [phase](docs/phases/1336-a-forms-file-input-formdata-and-validation-are-asked.md), [phase](docs/phases/1436-validationmessage-answers-the-sentence-chromium-writes.md), [phase](docs/phases/1478-form-validity-flags-are-judged-in-decimal.md)) ([task](docs/tasks/945-a-forms-state-its-validity-and-its-data.md)) | | | |
@@ -793,10 +791,6 @@ was when the last watch ended.
 | ~~**A local Date wall clock the zone skips or repeats takes the offset from before the transition since Phase 615**~~ **Done in Phases 615 and 1377** ([phase](docs/phases/615-local-wall-clock-disambiguation.md), [phase](docs/phases/1377-date-tostring-prints-the-long-zone-name.md)) ([task](docs/tasks/a-local-date-wall-clock-the-zone-skips-or-repeats-takes-the.md)) | | | |
 | | | | |
 | ~~**A `JSON.parse` reviver is told the text it read, since Phase 405**~~ **Done in Phase 405** ([phase](docs/phases/405-the-reviver-was-never-told-what-it-read.md)) ([task](docs/tasks/a-json-parse-reviver-is-told-the-text-it-read-since-phase-2.md)) | | | |
-| | | | |
-| ~~**The other well-known symbols are still keyed by their names**~~ **Done in Phase 1776** ([phase](docs/phases/1776-the-other-well-known-symbols-keep-keys-of-their-own.md), [finding](docs/findings/1776-thirteen-keys-that-were-still-strings.md)) ([task](docs/tasks/1726-the-other-well-known-symbol-keys-still-spell-their-names.md)) | | | |
-| | | | |
-| ~~**Three text properties keep whatever value they are handed: `text-decoration-style`, `text-underline-position` and `text-overflow` had no grammar**~~ **Done in Phase 1423** ([phase](docs/phases/1423-three-text-properties-keep-what-they-are-given.md)) ([task](docs/tasks/three-text-properties-keep-whatever-value-they-are-handed.md)) | | | |
 | | | | |
 | **All three `text-decoration` lines are painted since Phase 217** ([task](docs/tasks/all-three-text-decoration-lines-are-painted-since-phase-217.md)) | | | |
 | | | | |
@@ -925,8 +919,6 @@ was when the last watch ended.
 | ~~**A flex container lays its items out in document order: `order` is read, and never places an item**~~ **Done in Phases 1667, 1696 and 1791** ([phase](docs/phases/1667-a-flex-container-places-its-items-in-document-order.md), [phase](docs/phases/1696-a-flex-container-paints-its-items-in-order.md), [phase](docs/phases/1791-a-flex-containers-items-take-their-order-in-every-direction.md), [finding](docs/findings/1791-task-1667-was-done-twice-and-stayed-open.md)) ([task](docs/tasks/1667-a-flex-container-places-its-items-in-document-order.md)) | | | |
 | | | | |
 | **A flex container paints its items in document order: `order` moves their place, not their paint** ([task](docs/tasks/1696-a-flex-container-paints-its-items-in-order.md)) | | | |
-| | | | |
-| ~~**A layered `background`'s computed position is out of order, and a one-layer `background` drops a later longhand's list**~~ **Done in Phase 1556** ([phase](docs/phases/1556-a-background-position-keeps-its-four-values.md)) ([task](docs/tasks/1155-a-layered-backgrounds-computed-position-is-out-of-order.md)) | | | |
 | | | | |
 | **A `calc()` in an `<integer>` slot is refused where the browser keeps it: `z-index: calc(1 + 2)`, `order: calc(2 + 3)` and `column-count: calc(1 + 1)` are no declaration here, and their computed value is the integer the calculation makes, rounded half up and clamped to the property's range** ([task](docs/tasks/1237-a-calc-that-makes-an-integer.md)) | | | |
 | | | | |

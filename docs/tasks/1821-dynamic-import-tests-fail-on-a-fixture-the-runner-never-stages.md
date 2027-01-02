@@ -23,10 +23,20 @@ test directory's `*_FIXTURE.js` files in one temporary directory
 per test that has fixtures, so `./x_FIXTURE.js` resolves where
 test262-harness resolves it.
 
+**Done in Phase 1821** ([phase](../phases/1821-the-test262-runner-stages-a-tests-fixtures-beside-it.md),
+[finding](../findings/1821-a-fetch-failure-is-also-a-scoreboard-lie.md)):
+`run_one` stages script, blank page and the test directory's
+`*_FIXTURE.js` copies in one temporary directory
+(`fixtures_beside`). Measured: the directory 530 → 761 of 967,
+`language` +231 with none lost (one false pass unmasked, net
++230), `built-ins` identical.
+
 **Still open:** the `import.defer` and `import source` proposal
 tests (their SyntaxErrors stay until the proposals land, another
-task); whatever engine failures the staging unmasks in the
-directory, measured after the fix and rowed separately if real.
+task); the engine shapes the staging unmasked —
+instantiation-error rejections, the namespace exotic after
+`await`/`then`, import attributes — rowed in
+[1821-dynamic-import-shapes-the-staging-unmasked.md](1821-dynamic-import-shapes-the-staging-unmasked.md).
 
 ## Files
 

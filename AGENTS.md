@@ -781,6 +781,8 @@ was when the last watch ended.
 | | | | |
 | **Dynamic-import test262 tests fail on a fixture the runner never stages** ([task](docs/tasks/1821-dynamic-import-tests-fail-on-a-fixture-the-runner-never-stages.md)) | | | |
 | | | | |
+| **Dynamic-import shapes the fixture staging unmasked** ([task](docs/tasks/1821-dynamic-import-shapes-the-staging-unmasked.md)) | | | |
+| | | | |
 | **An array method no longer copies its receiver, since Phase 129** ([task](docs/tasks/an-array-method-no-longer-copies-its-receiver-since-phase.md)) | | | |
 | | | | |
 | **An array's places are not counted by the collector's threshold** ([task](docs/tasks/1051-an-array-s-places-are-not-counted-by-the-collector.md)) | | | |

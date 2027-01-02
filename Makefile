@@ -527,21 +527,20 @@ test: $(TEST_TARGET) $(CROSS_ORIGIN_TARGET)
 ## cut: a name here must be a suite of tests/test_suite.cpp's own list, in
 ## the order of that list, or every stretch fails.
 ##
-## The five names make six stretches. The second and the fourth cut out the
-## deep suites (stretches 2 and 3, the late ones); the first and the last
-## halve what stands before and after them, at the suites a run named as
-## the middle of each ("half of it over when ... began", run 45471158220):
-## four stretches side by side on the four cores of CI's machines, then the
-## two deep ones. In the sanitizer build that was 117 seconds (run
-## 45473629683): 61, 56, 64 and 55 for the four, then 53 beside 35. As four
-## stretches, two and then two, it had been 140: 77 beside 85, then 55
-## beside 36. Twice the processes were not twice as fast: the four took 236
-## seconds between them for what the two had done in 162, so a seventh
-## stretch would buy little, and the deep ones are now the larger part.
-## The machine counts for as much as the cuts: in the next run (45475379777)
-## the same six took 89, 79, 69 and 75, then 87 beside 63, and one of the
-## four failed a bound of five seconds beside the others and passed when it
-## was run again by itself (run_stretches.py does that): 245 seconds.
+## The five names make six stretches. The third and the fourth cut out the
+## deep suites (stretches 3 and 4, the late ones); the first two divide what
+## stands before them into stretches 0, 1 and 2 at about its thirds, and the
+## last heads the stretch after the deep ones: four stretches side by side
+## on the four cores of CI's machines, then the two deep ones. Until
+## 1 January 2027 the first name was `inner_html_of_an_xml_document_is_xml`
+## and stretch 0 was everything before it: 1,214 suites in one process
+## (2,863 s and 14,947 MB at most, run 52955625158 on 31 December 2026, on a
+## machine of 15,983 MB), beside stretches of 38, 70 and 155 suites. Two
+## lots that night were killed in that stretch (exit 143, at 43m54s and
+## 45m32s into the suites step, runs 53085278408 and 53094061468) with no
+## sanitizer's report read, and main's own run of the job was cancelled at
+## its 60 minutes. Dividing stretch 0 three ways is the cut change of that
+## day; the job's timeout is 90 minutes since then.
 ##
 ## UNIT_SUITE_ONLY=early runs the stretches that are not late, and
 ## UNIT_SUITE_ONLY=late the late ones and nothing else: two calls for two
@@ -553,8 +552,8 @@ test: $(TEST_TARGET) $(CROSS_ORIGIN_TARGET)
 ## while the first does. The cross-origin test binary is the first call's.
 ## Without UNIT_SUITE_ONLY everything is run, as before.
 STRETCHES ?= 3
-UNIT_SUITE_CUTS ?= inner_html_of_an_xml_document_is_xml,deep_nesting_never_exhausts_the_native_stack,dom_trees_of_any_depth_can_be_walked_and_released,html_parser_void_element_with_a_slash_closes_nothing_else,svg_real_world_paths_arcs_gradients_use_clip_and_guards
-UNIT_SUITE_LATE ?= 2,3
+UNIT_SUITE_CUTS ?= object_position_is_read_back_as_a_position,web_idl_iterators_have_distinct_prototypes_and_brands,deep_nesting_never_exhausts_the_native_stack,dom_trees_of_any_depth_can_be_walked_and_released,html_parser_void_element_with_a_slash_closes_nothing_else
+UNIT_SUITE_LATE ?= 3,4
 UNIT_SUITE_ONLY ?=
 ifneq ($(filter-out early late,$(UNIT_SUITE_ONLY)),)
 $(error UNIT_SUITE_ONLY is "$(UNIT_SUITE_ONLY)": it is early, late, or nothing)

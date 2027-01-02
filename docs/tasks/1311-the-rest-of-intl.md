@@ -50,9 +50,11 @@ the component options — `weekday`, `era`, `year`, `month`, `day`, `hour`,
   its own `literal` and a compact percent sign typed `unit` because both
   references type it so; it had existed on `DateTimeFormat` since phase 1321.
 - **Notation** (`scientific`, `engineering`, `compact`), **significant
-  digits**, **`unit`** and **`currencySign`**, and
-  **`roundingIncrement`/`roundingPriority`/`trailingZeroDisplay`**. Every one
-  is an option Phase 1311 reads and ignores. **`signDisplay` is implemented
+  digits**, **`unit`** and **`currencySign`**, and the four 2023 rounding
+  options **`roundingMode`/`roundingIncrement`/`roundingPriority`/
+  `trailingZeroDisplay`** — the last four are done in
+  [phase 1802](../phases/1802-the-four-rounding-options-round.md); `unit` and
+  `currencySign` are still options Phase 1311 reads and ignores. **`signDisplay` is implemented
   in Phase 1360**, including negative zero after rounding and non-finite values.
   **`scientific` and `engineering` notation and the two significant-digit
   options are implemented in [phase 1678](../phases/1678-the-notation-a-number-names.md)**
@@ -68,9 +70,11 @@ the component options — `weekday`, `era`, `year`, `month`, `day`, `hour`,
   `compactDisplay` and both rounding pairs in `resolvedOptions()`, and
   `useGrouping` in its four values. That phase also mended a crash Phase 1678
   left in `precision_split` (`{maximumSignificantDigits: 2}.format(9.99)`).
-  What is left here: the four 2023 rounding options are still refused by name,
-  and no compact pattern is carried above 10^14 (the last one is reused, as the
-  browser reuses it). One measured
+  What is left here: no compact pattern is carried above 10^14 (the last one is
+  reused, as the browser reuses it). The four 2023 rounding options that phase
+  left refused by name land in
+  [phase 1802](../phases/1802-the-four-rounding-options-round.md), which also
+  gives the compact form its `stripIfInteger`. One measured
   disagreement is written down there: Chromium 158 drops a currency's own
   fraction digits under an exponential notation (`€1.235E4`) where Node
   v22.22.3 keeps them (`€1.23E4`), and the engine follows the browser.

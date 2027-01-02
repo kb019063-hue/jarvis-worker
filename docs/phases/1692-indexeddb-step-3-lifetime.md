@@ -101,9 +101,13 @@ builds and a 2 GB test binary against 3.9 GB of memory, swap at 6%).
 ## What is still open
 
 Step 4 (indexes, cursors, `getAll`, `getAllKeys`) and step 5 (the disk, one file
-per origin, and a limit that answers `QuotaExceededError`). Within step 3:
-`versionchange` and `blocked`, and a `close()` that refuses the requests still
-pending — and the ordering is per database *connection* only in the sense the
-engine has, since a transaction belongs to the `IDBDatabase` that made it and
-the live list is keyed by the database's origin and name, so two connections to
-one database in one realm do wait for each other.
+per origin, and a limit that answers `QuotaExceededError`) — both in since
+[Phase 1772](1772-indexeddb-step-4-cursors.md) and
+[Phase 1785](1785-indexeddb-step-5-the-disk.md). Within step 3: `versionchange`
+and `blocked`, and a `close()` that refuses the requests still pending — in
+since [Phase 1801](1801-indexeddb-close-versionchange-and-blocked.md), which
+also made a connection belong to the page that opened it. The ordering is per
+database *connection* only in the sense the engine has, since a transaction
+belongs to the `IDBDatabase` that made it and the live list is keyed by the
+database's origin and name, so two connections to one database in one realm do
+wait for each other.

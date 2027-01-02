@@ -64,10 +64,19 @@ TEST(indexeddb_step_1_store_and_requests) {
                     after.onsuccess = function () { note('count2:' + after.result); };
                     clearTx.oncomplete = function () {
                         note('clear-complete');
+                        // A higher version asks the connections that are open
+                        // to close first (Phase 1801: `versionchange`, then
+                        // `blocked` on this request), which a page does by
+                        // closing them — so this one does, as a browser's must.
+                        db.close();
                         var second = indexedDB.open('shop', 1);
                         second.onupgradeneeded = function () { note('unexpected-upgrade'); };
-                        second.onsuccess = function () { note('again:v' + second.result.version); };
+                        second.onsuccess = function () {
+                            note('again:v' + second.result.version);
+                            second.result.close();
+                        };
                         var lower = indexedDB.open('shop', 1);
+                        lower.onsuccess = function () { lower.result.close(); };
                         var old = indexedDB.open('shop', 3);
                         old.onupgradeneeded = function () { note('raise'); };
                         old.onsuccess = function () {

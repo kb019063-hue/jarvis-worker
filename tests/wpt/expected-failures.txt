@@ -304,16 +304,8 @@ dom/events/event-global.html	window.event is undefined if the target is in a sha
 dom/events/event-global.html	window.event is undefined inside window.onerror if the target is in a shadow tree (ErrorEvent dispatched inside shadow tree)	window-event-semantics
 dom/events/event-listener-not-fully-active-adopted-node.html	Adopting the target into a removed iframe's document during dispatch	not-fully-active-listeners
 dom/events/event-listener-not-fully-active-navigated.html	Targets in a document that its iframe has navigated away from	not-fully-active-listeners
-dom/events/event-listener-not-fully-active-navigated.html	Targets in a nested iframe whose parent document is no longer fully active	not-fully-active-listeners
-dom/events/event-listener-not-fully-active-navigated.html	Targets in a nested iframe whose parent iframe was removed	not-fully-active-listeners
-dom/events/event-listener-not-fully-active-target.html	Abort listeners on an AbortSignal from a removed iframe do not run	not-fully-active-listeners
-dom/events/event-listener-not-fully-active-target.html	Dispatch still happens for an EventTarget in a removed iframe, only the listeners are skipped	not-fully-active-listeners
-dom/events/event-listener-not-fully-active-target.html	EventTarget created in a removed iframe	not-fully-active-listeners
-dom/events/event-listener-not-fully-active-target.html	EventTarget created in a removed iframe, with a listener added after removal	not-fully-active-listeners
-dom/events/event-listener-not-fully-active-target.html	EventTarget created in a removed iframe, with an event from that iframe	not-fully-active-listeners
 dom/events/event-listener-not-fully-active-target.html	Removing the iframe during the capture phase skips the remaining objects in the event path	not-fully-active-listeners
 dom/events/event-listener-not-fully-active-target.html	Removing the iframe from within a listener skips the remaining listeners on the same target	not-fully-active-listeners
-dom/events/event-listener-not-fully-active-target.html	handleEvent is not looked up for an EventTarget in a removed iframe	not-fully-active-listeners
 dom/events/focus-event-document-move.html	(harness)	no-user-input-channel
 dom/events/focus-event-document-move.html	Moving a node during mousedown should not crash	no-user-input-channel
 dom/events/mouse-event-retarget.html	offsetX is correctly adjusted	no-user-input-channel

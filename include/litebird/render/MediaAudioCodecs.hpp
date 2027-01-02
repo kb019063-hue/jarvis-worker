@@ -114,18 +114,18 @@ struct MpegAudioPcm {
     std::string error;                 ///< empty when status is Ok
     uint32_t sample_rate = 0;
     uint16_t num_channels = 0;
-    unsigned layer = 0;                ///< 1 or 2 (3 is refused: its own piece)
+    unsigned layer = 0;                ///< 1, 2 or 3
     std::size_t num_frames = 0;        ///< PCM frames per channel
     unsigned mpeg_frames = 0;          ///< MPEG frames decoded
     /// Planar float samples in [-1.0, 1.0]: channels[ch][frame].
     std::vector<std::vector<float>> channels;
 };
 
-/// Decodes an MPEG audio stream's Layers I and II to planar float PCM,
-/// the subband synthesis the layers share (Annex B's matrix, ring and
-/// window), in MPEG-1 and in the low-sampling-frequency extension
-/// (MPEG-2 and MPEG-2.5: Phase 1704). Layer III stays refused with its
-/// recorded reason — its own piece.
+/// Decodes an MPEG audio stream's Layers I, II and III to planar float
+/// PCM, the subband synthesis the layers share (Annex B's matrix, ring
+/// and window), in MPEG-1 and in the low-sampling-frequency extension
+/// (MPEG-2 and MPEG-2.5: Phases 1567, 1704, 1728, 1767). The name is the
+/// one Phase 1567 gave the shared entry point.
 bool decode_mpeg_audio_layers_1_2(const uint8_t* data, std::size_t size,
                                   MpegAudioPcm& out, std::string& error);
 

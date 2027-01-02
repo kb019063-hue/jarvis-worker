@@ -489,21 +489,12 @@ url/idlharness.any.js	(harness)	no-idlharness
 url/url-constructor.any.js	(harness)	variant-not-run
 url/url-setters.any.js	(harness)	variant-not-run
 url/urlsearchparams-constructor.any.js	URLSearchParams constructor, DOMException as argument	anchor-reflection-url-data
-css/css-flexbox/parsing/flex-invalid.html	e.style['flex'] = "-2" should not set the property value	flex-negative-number-accepted
-css/css-flexbox/parsing/flex-invalid.html	e.style['flex'] = "1 -1" should not set the property value	flex-negative-number-accepted
-css/css-flexbox/parsing/flex-invalid.html	e.style['flex'] = "-1 5" should not set the property value	flex-negative-number-accepted
-css/css-flexbox/parsing/flex-invalid.html	e.style['flex'] = "-1 -1" should not set the property value	flex-negative-number-accepted
-css/css-flexbox/parsing/flex-invalid.html	e.style['flex'] = "1 3px 2" should not set the property value	flex-component-after-length-accepted
-css/css-flexbox/parsing/flex-invalid.html	e.style['flex'] = "1 auto 1" should not set the property value	flex-component-after-length-accepted
-css/css-flexbox/parsing/flex-invalid.html	e.style['flex'] = "1 -2 3px" should not set the property value	flex-negative-number-accepted
-css/css-flexbox/parsing/flex-invalid.html	e.style['flex'] = "0 0px 0" should not set the property value	flex-component-after-length-accepted
 css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridMinContentAndMaxContentFixed' grid-template-columns value computes to '60px 30px'	grid-resolved-tracks
 css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridMaxContentFixedAndAuto' grid-template-columns value computes to '15px 75px'	grid-resolved-tracks
 css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridFixedMinContentAndMaxContentUnsortedConstrained' grid-template-columns value computes to '30px 50px'	grid-resolved-tracks
 css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridAutoMaxContentUnsortedConstrained' grid-template-columns value computes to '40px 50px'	grid-resolved-tracks
 css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridFixedMinContentAndMaxContentUnsorted' grid-template-columns value computes to '30px 50px'	grid-resolved-tracks
 css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridAutoMaxContentUnsorted' grid-template-columns value computes to '40px 50px'	grid-resolved-tracks
-dom/nodes/Node-normalize.html	normalize() merges text inside an element before merging its following text siblings	normalize-descendants-after-siblings
 hr-time/idlharness.any.js	(harness)	no-idlharness
 hr-time/performance-tojson.html	Test performance.toJSON()	no-performance-timing
 hr-time/test_cross_frame_start.html	Child and parent time bases are correct	no-performance-timing

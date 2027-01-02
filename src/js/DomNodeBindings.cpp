@@ -199,37 +199,43 @@ bool nodes_equal(const Node& a, const Node& b) {
     return true;
 }
 
-void normalize_subtree(Node& root) {
-    // Parents whose children hold text, listed first: merging changes child lists.
-    std::vector<std::shared_ptr<Node>> parents{root.shared_from_this()};
-    for_each_descendant(root, [&](Node& node) {
-        if (!node.children().empty()) parents.push_back(node.shared_from_this());
-        return true;
-    });
-    for (const auto& parent : parents) {
-        const NodeVector children = parent->children();
-        std::shared_ptr<Node> run;         // the text node the following ones are merged into
-        for (const auto& child : children) {
-            // A CDATA section stays what it is: only plain text is merged.
-            if (!child->is_text() || child->is_cdata_section()) {
-                run.reset();
-                continue;
-            }
-            const std::string& data = character_data(*child);
-            if (data.empty()) {
-                parent->remove_child(child);
-                continue;
-            }
-            if (!run) {
-                run = child;
-                continue;
-            }
-            // Boundaries in the node that goes move into the one that stays.
-            live_note_text_merged(*child, run, utf16_length(character_data(*run)));
-            store_character_data(*run, character_data(*run) + data);
-            parent->remove_child(child);
+// The DOM standard's normalize(), run over one node's children: each child
+// is merged (when it is an exclusive Text node) and recursed into (when it
+// holds children) as the walk reaches it, in child order. The walk is one
+// depth-first pass, not a list of parents each merged at its own level: the
+// latter queued an outer run's mutation records before an inner element's,
+// and the order a MutationObserver sees is the difference the newer
+// `normalize-descendants-after-siblings` test reads (Phase 1492).
+static void normalize_children(Node& node) {
+    const NodeVector children = node.children();
+    std::shared_ptr<Node> run;         // the text node the following ones are merged into
+    for (const auto& child : children) {
+        if (!child->is_text() || child->is_cdata_section()) {
+            // Not an exclusive Text node: it breaks the run, and a container
+            // is recursed into here, before the walk reaches its following
+            // text siblings.
+            run.reset();
+            if (!child->children().empty()) normalize_children(*child);
+            continue;
         }
+        const std::string& data = character_data(*child);
+        if (data.empty()) {
+            node.remove_child(child);
+            continue;
+        }
+        if (!run) {
+            run = child;
+            continue;
+        }
+        // Boundaries in the node that goes move into the one that stays.
+        live_note_text_merged(*child, run, utf16_length(character_data(*run)));
+        store_character_data(*run, character_data(*run) + data);
+        node.remove_child(child);
     }
+}
+
+void normalize_subtree(Node& root) {
+    normalize_children(root);
 }
 
 // The text a string argument of append() and friends turns into.

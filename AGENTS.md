@@ -728,7 +728,9 @@ was when the last watch ended.
 | | | | |
 | **The objects a tree hands out, by three implementations** ([task](docs/tasks/913-the-objects-a-tree-hands-out.md)) | | | |
 | | | | |
-| **Duplicate declarations keep their first collection index** ([task](docs/tasks/1256-duplicate-declarations-keep-their-first-index.md)) | | | |
+| ~~**Duplicate declarations keep their first collection index**~~ **Done in Phases 1278, 1445 and 1819** ([phase](docs/phases/1819-a-pending-shorthand-lists-its-covered-longhands.md), [finding](docs/findings/1819-only-one-pending-shorthand-was-listed.md)) ([task](docs/tasks/1256-duplicate-declarations-keep-their-first-index.md)) | | | |
+| | | | |
+| **A longhand written after a pending shorthand leaves an empty declaration block** ([task](docs/tasks/1819-a-longhand-written-after-a-pending-shorthand.md)) | | | |
 | | | | |
 | **An offset within a closed tree is measured from the viewport** ([phase](docs/phases/1766-a-related-target-crosses-a-shadow-boundary-raw.md), [finding](docs/findings/1766-the-related-target-was-never-retargeted.md)) ([task](docs/tasks/1766-an-offset-within-a-closed-tree-is-measured-from-the-viewport.md)) | | | |
 | | | | |

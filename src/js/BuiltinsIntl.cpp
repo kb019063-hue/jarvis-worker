@@ -998,7 +998,15 @@ CompactBuilt compact_build(const NumberFormatState& state, const std::string& fi
 
     int magnitude = raw.exp - 1;
     bool plain = magnitude < 3;
-    CompactEntry entry = plain ? CompactEntry{""} : compact_entry(state.locale, state.compact_display, magnitude);
+    // CLDR's compact currency patterns come only in the short width: Node
+    // v22.22.3 answers `$1.2M` for `{notation: "compact",
+    // compactDisplay: "long", style: "currency", currency: "USD"}` (measured
+    // so across twelve locales, from `£1.2k` to `1,2 Mio. €` and `₹12L`),
+    // while `resolvedOptions().compactDisplay` still reads back `long`. The
+    // long words belong to the decimal alone (`1.2 million`).
+    const CompactDisplay display =
+        state.style == NumberStyle::Currency ? CompactDisplay::Short : state.compact_display;
+    CompactEntry entry = plain ? CompactEntry{""} : compact_entry(state.locale, display, magnitude);
     CompactPattern pattern = compact_pattern(entry.other);
     // A pattern with no digits is CLDR saying there is no compact form here.
     plain = plain || pattern.digits == 0;
@@ -1061,9 +1069,18 @@ CompactBuilt compact_build(const NumberFormatState& state, const std::string& fi
 /// pattern writes as a `literal`, and the word it writes as the `compact` part.
 /// A pattern that is one word (`mille`) is a single `compact` part.
 std::vector<NumberText> compact_parts(const NumberFormatState& state, const LocaleData& locale,
-                                      const std::string& fixed) {
+                                      const std::string& fixed, bool* rounded_zero = nullptr) {
     const Grouping grouping = state.grouping == Grouping::Auto ? Grouping::Min2 : state.grouping;
     const CompactBuilt built = compact_build(state, fixed);
+    // The digits the pattern kept decide the sign under `exceptZero` and
+    // `negative`: a number rounded to a bare zero has no minus there, though
+    // it came in negative (Node v22.22.3 answers `0` for `-0.4` under
+    // `{notation: "compact", maximumFractionDigits: 0}` with either).
+    if (rounded_zero) {
+        *rounded_zero =
+            (built.split.integer.empty() || built.split.integer.find_first_not_of('0') == std::string::npos) &&
+            (built.split.fraction.empty() || built.split.fraction.find_first_not_of('0') == std::string::npos);
+    }
     if (built.exact_one) return {NumberText{"compact", built.exact}};
     std::vector<NumberText> out = split_parts(built.split, state.min_integer, locale, grouping);
     if (built.plain) return out;
@@ -1194,9 +1211,15 @@ std::vector<NumberText> number_parts(const NumberFormatState& state, const JsVal
         // The digits, rounded where the options say, and written either as a
         // plain number or as a mantissa and an exponent (ECMA-402 1.5).
         if (state.notation == Notation::Compact) {
-            zero = value == 0.0;
-            return apply_number_affixes(state, locale, compact_parts(state, locale, shortest_decimal(value)), negative,
-                                        zero, nan);
+            // The sign reads off the digits after the compaction rounds them:
+            // `-0.4` under `{notation: "compact", maximumFractionDigits: 0}`
+            // has rounded to a bare zero, so `signDisplay: "negative"` and
+            // `"exceptZero"` give it none (`0`) where `"auto"` and `"always"`
+            // keep theirs (Node v22.22.3: `-0`).
+            bool rounded_zero = false;
+            std::vector<NumberText> parts =
+                compact_parts(state, locale, shortest_decimal(value), &rounded_zero);
+            return apply_number_affixes(state, locale, std::move(parts), negative, rounded_zero, nan);
         }
         if (state.notation == Notation::Standard && !state.sig_digits) {
             // The plain path keeps the rounding it had: a fixed-point text
@@ -1309,6 +1332,15 @@ void apply_options(const JsValue& options_in, NumberFormatState& state) {
     if (notation_text == "scientific") state.notation = Notation::Scientific;
     else if (notation_text == "engineering") state.notation = Notation::Engineering;
     else if (notation_text == "compact") state.notation = Notation::Compact;
+    // The per-style defaults ECMA-402 1.5's SetNumberFormatDigitOptions falls
+    // back to when a script names one digit option of a pair: a decimal keeps
+    // none and three fraction digits, a currency its minor unit's digits on
+    // both sides, a percent none on both. The compact notation overwrites the
+    // slots themselves with none and two significant digits below, but these
+    // style defaults survive it, because the standard hands them to the digit
+    // options unchanged.
+    int style_min_fd_default = 0;
+    int style_max_fd_default = 3;
     if (state.notation == Notation::Compact) {
         // §SetNumberFormatDigitOptions for the compact notation: no fraction
         // digits and two significant digits, and while the script names no
@@ -1342,6 +1374,12 @@ void apply_options(const JsValue& options_in, NumberFormatState& state) {
         // currency's own two: `€1.235E4` where Node v22.22.3 writes `€1.23E4`.
         // The browser is the reference this engine is held to (Phase 1678).
         const int minor = currency_fraction_digits(state.currency);
+        // The minor unit's digits are the currency's digit-option defaults in
+        // every notation: Node v22.22.3 answers `{style: "currency",
+        // notation: "scientific", minimumFractionDigits: 2}` with
+        // `resolvedOptions().maximumFractionDigits` of 2, not three.
+        style_min_fd_default = minor;
+        style_max_fd_default = minor;
         if (state.notation == Notation::Standard) {
             state.min_fraction = minor;
             state.max_fraction = minor;
@@ -1351,6 +1389,7 @@ void apply_options(const JsValue& options_in, NumberFormatState& state) {
         // the script asks, where a decimal has three at most.
         state.min_fraction = 0;
         state.max_fraction = 0;
+        style_max_fd_default = 0;
     }
 
     state.min_integer = read_int_option(options, "minimumIntegerDigits", state.min_integer, 1, 21);
@@ -1358,29 +1397,51 @@ void apply_options(const JsValue& options_in, NumberFormatState& state) {
     // named one decides the rounding type the compact notation reports.
     const JsValue min_fraction_value = options.get_property("minimumFractionDigits");
     const JsValue max_fraction_value = options.get_property("maximumFractionDigits");
-    state.min_fraction = read_int_option_value(min_fraction_value, "minimumFractionDigits", state.min_fraction, 0, 100);
-    state.max_fraction = read_int_option_value(max_fraction_value, "maximumFractionDigits", state.max_fraction, 0, 100);
-    const bool fraction_named = !min_fraction_value.is_undefined() || !max_fraction_value.is_undefined();
-    // The compact notation's own maximum is none at all, so a script that names
-    // only a minimum takes ECMA-402 1.5's `max(mnfd, 3)` as the maximum:
-    // Chromium 158 answers `1.234K` for `{notation: "compact",
-    // minimumFractionDigits: 2}`.
-    if (state.notation == Notation::Compact && !min_fraction_value.is_undefined() &&
-        max_fraction_value.is_undefined()) {
-        state.max_fraction = std::max(state.min_fraction, 3);
-    }
-    if (state.min_fraction > state.max_fraction) {
-        js_throw_range_error(
-            "Value minimumFractionDigits is greater than maximumFractionDigits");
+    const bool min_fraction_named = !min_fraction_value.is_undefined();
+    const bool max_fraction_named = !max_fraction_value.is_undefined();
+    const bool fraction_named = min_fraction_named || max_fraction_named;
+    // Whether either significant-digit option is named. When one is, ECMA-402
+    // 1.5 never touches the fraction options at all: no read, no range check,
+    // and no cross-check. Node v22.22.3 accepts `{maximumFractionDigits: 5000,
+    // maximumSignificantDigits: 2}` (and `{minimumFractionDigits: "abc",
+    // maximumSignificantDigits: 2}`) and answers `1.2K`.
+    const JsValue min_sig_value = options.get_property("minimumSignificantDigits");
+    const JsValue max_sig_value = options.get_property("maximumSignificantDigits");
+    const bool sig_named = !min_sig_value.is_undefined() || !max_sig_value.is_undefined();
+    if (!sig_named) {
+        state.min_fraction =
+            read_int_option_value(min_fraction_value, "minimumFractionDigits", state.min_fraction, 0, 100);
+        state.max_fraction =
+            read_int_option_value(max_fraction_value, "maximumFractionDigits", state.max_fraction, 0, 100);
+        // One digit option named without its pair defaults the other against
+        // the STYLE's own defaults (ECMA-402 1.5, SetNumberFormatDigitOptions):
+        // the maximum from the larger of the named minimum and the style's
+        // default maximum — `{style: "percent", minimumFractionDigits: 2}`
+        // answers `12.34%` where the pair `{2, 1}` is still a RangeError — and
+        // the minimum from the smaller of the named maximum and the style's
+        // default minimum — `{style: "currency", currency: "EUR",
+        // maximumFractionDigits: 0}` answers `€1,234`. The compact notation
+        // defaults against the style's numbers too, not against its own
+        // none-and-two: Node v22.22.3 answers `1.234K` for
+        // `{notation: "compact", minimumFractionDigits: 2}` (a decimal's
+        // default maximum is three) and `$1.23K` for the same option under
+        // `style: "currency"` (whose default is the minor unit's two digits).
+        if (min_fraction_named && !max_fraction_named) {
+            state.max_fraction = std::max(style_max_fd_default, state.min_fraction);
+        } else if (max_fraction_named && !min_fraction_named) {
+            state.min_fraction = std::min(style_min_fd_default, state.max_fraction);
+        }
+        if (state.min_fraction > state.max_fraction) {
+            js_throw_range_error(
+                "Value minimumFractionDigits is greater than maximumFractionDigits");
+        }
     }
 
     // The significant-digit options take the rounding over from the fraction
     // digits when either is given (ECMA-402 1.5, SetNumberFormatDigitOptions);
     // the fraction digits above still format when they are not. Chromium 158's
     // two messages are the ones written here.
-    const JsValue min_sig_value = options.get_property("minimumSignificantDigits");
-    const JsValue max_sig_value = options.get_property("maximumSignificantDigits");
-    if (!min_sig_value.is_undefined() || !max_sig_value.is_undefined()) {
+    if (sig_named) {
         state.sig_digits = true;
         // The compact notation's two significant digits are a default, not a
         // cap: a script that names a minimum significant digits alone keeps

@@ -1238,6 +1238,12 @@ public:
     /// Draws anti-aliased UTF-8 text whose line-box top is `(top_x, top_y)`.
     /// Calls `emit_pixel(px, py, coverage)` for every covered pixel (`coverage` in 1..255).
     ///
+    /// `runs_down` is a run of a vertical writing mode (Phase 1761): the pen
+    /// advances down the page from `top_y`, each glyph is drawn a quarter turn
+    /// clockwise — its ascent facing right, its advance down — and `top_x` is
+    /// the line's *ascent edge*, the side the baseline is measured back from,
+    /// so the baseline stands at `top_x - baseline_offset`.
+    ///
     /// The pen advances by the advance of the face the glyph came from, not by
     /// the primary face's: those are the numbers layout measured with, and a
     /// run of monospace text drawn at proportional advances overlaps itself.
@@ -1263,7 +1269,8 @@ public:
         float letter_spacing = 0.0f,
         float word_spacing = 0.0f,
         uint8_t caps_flags = TrueTypeFont::kCapsNone,
-        std::string_view language = {}
+        std::string_view language = {},
+        bool runs_down = false
     );
 
     /// The rasterized glyph, cached by (family, size, weight, width class,

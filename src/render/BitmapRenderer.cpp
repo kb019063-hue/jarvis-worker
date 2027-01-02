@@ -634,7 +634,10 @@ void BitmapRenderer::execute_command(const PaintCommand& cmd) {
                             run.letter_spacing,
                             run.word_spacing,
                             run.font_caps,
-                            run.language
+                            run.language,
+                            // The mask is the same run the fill paints, so it
+                            // takes the same turn down the page.
+                            run.runs_down
                         );
                     }
                     std::vector<Color> group = std::move(m_pixels);
@@ -1416,7 +1419,8 @@ void BitmapRenderer::execute_command(const PaintCommand& cmd) {
                 arg.letter_spacing,
                 arg.word_spacing,
                 arg.font_caps,
-                arg.language
+                arg.language,
+                arg.runs_down
             );
         } else if constexpr (std::is_same_v<T, DrawImageCommand>) {
             if (arg.image && arg.image->is_valid()) {

@@ -461,7 +461,7 @@ std::string format_number(double value) {
 
 bool is_length_unit(const std::string& unit) {
     static const char* const kUnits[] = {"px", "em", "rem", "%", "vh", "vw", "vmin", "vmax", "pt", "pc", "in", "cm",
-                                         "mm", "ex", "ch", "q", "fr", "dvh", "dvw", "svh", "svw", "lvh", "lvw"};
+                                         "mm", "ex", "ch", "lh", "q", "fr", "dvh", "dvw", "svh", "svw", "lvh", "lvw"};
     for (const char* known : kUnits) {
         if (unit == known) return true;
     }
@@ -539,6 +539,62 @@ std::size_t raw_declaration_colon(const std::string& text) {
         }
     }
     return std::string::npos;
+}
+
+// CSS Syntax 3 §4.3.7: EOF consumes a function token's block and closes it.
+// A declaration's value is an input of its own, so `var(--y` at its end is
+// `var(--y)` to the readers that parse it, and `calc(var(--y` is
+// `calc(var(--y))`. The declaration the CSSOM keeps is the text that was
+// written (Chromium 158's `var(--y`; jsdom 31.0.0 writes `var(--y)` and the
+// row records that split), so these frames are closed for the grammar and for
+// substitution only, never for the store. Only `(` frames are recovered: a
+// sheet's `}`, `;` and unclosed string are not the end of a CSSOM value.
+bool close_eof_parens(std::string_view text, std::string& out, std::size_t& last_open) {
+    int depth = 0;
+    char quote = 0;
+    last_open = std::string_view::npos;
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        const char c = text[i];
+        if (quote) {
+            if (c == '\\' && i + 1 < text.size()) ++i;
+            else if (c == quote) quote = 0;
+            continue;
+        }
+        if (c == '/' && i + 1 < text.size() && text[i + 1] == '*') {
+            const std::size_t end = text.find("*/", i + 2);
+            if (end == std::string_view::npos) return false;
+            i = end + 1;
+            continue;
+        }
+        if (c == '\'' || c == '"') { quote = c; continue; }
+        if (c == '\\' && i + 1 < text.size()) { ++i; continue; }
+        if (c == '(') { ++depth; last_open = i; }
+        else if (c == ')') { if (--depth < 0) return false; }
+        else if (c == '[' || c == ']' || c == '{' || c == '}') return false;
+    }
+    if (depth <= 0 || quote) return false;
+    out = std::string(text);
+    out.append(static_cast<std::size_t>(depth), ')');
+    return true;
+}
+
+// The narrow form: the innermost frame EOF closes must itself be a `var(`
+// call, and the closed text must still be a declaration value with a name to
+// substitute. So `var(--y` and `calc(var(--y` are recovered, while `var()`,
+// `var(--y, 1px; 2px)` and an escaped delimiter (Phases 865 and 1204) are
+// not, and `calc(var(--u) !important` — whose innermost open frame is the
+// `calc(` of Phase 998's deferred case — stays where #997 left it.
+bool eof_var_recovery(std::string_view text, std::string& out) {
+    std::size_t last_open = std::string_view::npos;
+    if (!close_eof_parens(text, out, last_open)) return false;
+    std::size_t named = 0, open = 0, from = 0;
+    while (css_variable_call_at(text, from, named, open)) {
+        if (open == last_open && !css_paren_closes(text, open))
+            return out.find('\\') == std::string::npos &&
+                   !variable_call_invalid(out) && css_is_declaration_value(out);
+        from = open + 1;
+    }
+    return false;
 }
 
 bool eof_length_math_property(const std::string& property) {
@@ -3345,10 +3401,71 @@ bool normalize_count_list(const std::string& text, std::string& out);
 bool normalize_keyword_list(const std::string& text, std::string& out,
                             std::initializer_list<const char*> options);
 
+// Declared further down, beside the CSS escape reader and the declaration-list
+// parser; the `content` grammar below is where they are first used.
+void append_utf8(std::string& out, unsigned code);
+std::string css_quote_string(const std::string& text);
+
+// The contents of a CSS string or `url()` token with its escapes decoded
+// (CSS Syntax 3 §4.3.6): `\ ` is a space, `\HHHHHH` a code point, and a
+// backslash before a newline is a line continuation. A trailing backslash is
+// not an escape, and the value keeps its former answer.
+bool decode_css_escapes(const std::string& text, std::string& out) {
+    out.clear();
+    const auto is_hex = [](char h) {
+        return (h >= '0' && h <= '9') || (h >= 'a' && h <= 'f') || (h >= 'A' && h <= 'F');
+    };
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        const char c = text[i];
+        if (c != '\\') { out += c; continue; }
+        if (i + 1 == text.size()) return false;
+        const char next = text[i + 1];
+        if (next == '\n' || next == '\f') { ++i; continue; }
+        if (next == '\r') { ++i; if (i + 1 < text.size() && text[i + 1] == '\n') ++i; continue; }
+        if (!is_hex(next)) { out += next; ++i; continue; }
+        unsigned code = 0;
+        std::size_t digits = 0;
+        for (std::size_t k = i + 1; k < text.size() && digits < 6 && is_hex(text[k]); ++k, ++digits) {
+            const char h = text[k];
+            code = code * 16 + static_cast<unsigned>(h <= '9' ? h - '0' : (h <= 'F' ? h - 'A' + 10 : h - 'a' + 10));
+        }
+        i += digits;
+        if (i + 1 < text.size() && is_ascii_space(text[i + 1])) {
+            ++i;
+            if (text[i] == '\r' && i + 1 < text.size() && text[i + 1] == '\n') ++i;
+        }
+        if (code == 0 || code > 0x10FFFF || (code >= 0xD800 && code <= 0xDFFF)) code = 0xFFFD;
+        append_utf8(out, code);
+    }
+    return true;
+}
+
+// The address a `url()` computes to, as Chromium 158 writes it: the URL
+// parser's own serialization with the bytes a URL may not carry
+// percent-encoded — a space, `"`, `<`, `>`, backtick, `{`, `}` and every byte
+// of a non-ASCII sequence. An existing `%XX` is left alone, and the other
+// characters a URL may hold (a parenthesis, say) are kept as they are.
+std::string encode_url_unsafe(const std::string& href) {
+    static const char kHex[] = "0123456789ABCDEF";
+    std::string out;
+    for (const unsigned char c : href) {
+        if (!(c == ' ' || c == '"' || c == '<' || c == '>' || c == '`' || c == '{' || c == '}' || c >= 0x80)) {
+            out += static_cast<char>(c);
+            continue;
+        }
+        out += '%';
+        out += kHex[c >> 4];
+        out += kHex[c & 0x0F];
+    }
+    return out;
+}
+
 // Resolve adjacent string/attr runs around counters, quotes and plain URLs.
 // Relative URLs are not resolved against the current document base: that base
 // may have changed since the declaration was parsed. Slash alternatives,
-// unknown tokens, escaped URLs and unsupported attr() retain their old value.
+// unknown tokens and unsupported attr() retain their old value; a `url()`'s
+// escapes are decoded and an absolute address is written with the bytes a URL
+// may not carry percent-encoded, as Chromium does (Phase 1760).
 bool computed_content_mixed(const Element& element, const std::string& value, std::string& out) {
     std::string result, strings;
     bool separator = false;
@@ -3378,7 +3495,12 @@ bool computed_content_mixed(const Element& element, const std::string& value, st
             else if (c == ')') {
                 if (!depth) return false;
                 if (--depth == 0) { end = i + 1; return true; }
-            } else if (c == '\\') return false; // escaped identifiers are not this grammar
+            } else if (c == '\\') {
+                // An escaped character belongs to the token and is neither a
+                // delimiter nor the end of the function (`url(a\ b.png)`).
+                if (i + 1 >= value.size()) return false;
+                ++i;
+            }
         }
         return false;
     };
@@ -3412,18 +3534,41 @@ bool computed_content_mixed(const Element& element, const std::string& value, st
                                         (argument.front() == '\'' || argument.front() == '"') &&
                                         argument.back() == argument.front();
                     const std::string inner = quoted ? argument.substr(1, argument.size() - 2) : argument;
-                    // Escaped/non-ASCII/whitespace-bearing URL syntax needs a
-                    // CSS URL-token parser, not the document URL parser.
-                    for (unsigned char c : inner) {
-                        if (c <= 0x20 || c >= 0x7f || c == '\\' || c == '\'' || c == '"' ||
-                            (!quoted && (c == '(' || c == ')'))) return false;
+                    // A url-token that is not quoted cannot hold a space, a quote
+                    // or a parenthesis *unless it is escaped* (CSS Syntax 3
+                    // §4.3.6): `url(a\ b.png)` is a URL with a space in it.
+                    if (!quoted) {
+                        for (std::size_t i = 0; i < inner.size(); ++i) {
+                            const unsigned char c = static_cast<unsigned char>(inner[i]);
+                            if (c == '\\') {
+                                ++i;
+                                const auto is_hex = [](char h) {
+                                    return (h >= '0' && h <= '9') || (h >= 'a' && h <= 'f') || (h >= 'A' && h <= 'F');
+                                };
+                                if (i < inner.size() && is_hex(inner[i])) {
+                                    std::size_t digits = 0;
+                                    while (i < inner.size() && digits < 6 && is_hex(inner[i])) { ++i; ++digits; }
+                                    if (i < inner.size() && is_ascii_space(inner[i])) {
+                                        if (inner[i] == '\r' && i + 1 < inner.size() && inner[i + 1] == '\n') ++i;
+                                    } else {
+                                        --i;
+                                    }
+                                }
+                                continue;
+                            }
+                            if (c <= 0x20 || c == '"' || c == '\'' || c == '(' || c == ')') return false;
+                        }
                     }
-                    // Absolute addresses can be normalized without knowing a
-                    // declaration's original base; a relative address cannot.
+                    std::string text;
+                    if (!decode_css_escapes(inner, text)) return false;
+                    // An absolute address is the URL parser's, which is where the
+                    // percent-encoding comes from; a relative one has no base to
+                    // resolve against and stays its own text (task 972).
                     Url absolute;
-                    if (!inner.empty() && inner.front() != '#' && Url::parse(inner, nullptr, absolute))
-                        url_value = absolute.href();
-                    else url_value = inner;
+                    if (!text.empty() && text.front() != '#' && Url::parse(text, nullptr, absolute))
+                        url_value = encode_url_unsafe(absolute.href());
+                    else
+                        url_value = text;
                 }
             } else {
                 while (at < value.size() && ((value[at] >= 'a' && value[at] <= 'z') || value[at] == '-')) ++at;
@@ -3432,7 +3577,7 @@ bool computed_content_mixed(const Element& element, const std::string& value, st
             }
             if (!flush()) return false;
             const std::string token = value.substr(start, at - start);
-            append(url ? "url(\"" + url_value + "\")" : token);
+            append(url ? "url(" + css_quote_string(url_value) + ")" : token);
             separator = true;
             continue;
         }
@@ -3565,6 +3710,18 @@ std::string content_with_spaced_slash(const std::string& value) {
 class Block;
 std::string px_text(double value);
 bool length_px(Realm& realm, const Element& from, const std::string& lower, double& px, const Block* own);
+double font_size_px(Realm& realm, const Element& element, const Block* own);
+double font_weight_of(Realm& realm, const Element& element, const Block* own);
+std::string computed_value(Realm& realm, const Element& element, const Block& block,
+                           const std::string& name, int depth);
+struct PositionFontMetrics {
+    double ch{0.0}, ex{0.0}, lh{0.0};
+};
+PositionFontMetrics position_font_metrics(Realm& realm, const Element& from, const Block& block);
+void compute_block(Realm& realm, const Element& element, Block& block, const Node* root,
+                   std::string_view pseudo_element, const Element* tree_host, bool tree_host_known);
+const Element* parent_element_of(const Element& element, std::shared_ptr<Node>& keep);
+std::string user_agent_value(const Element& element, const std::string& name);
 
 // Phase 1552. `object-position` is one `<position>` (CSS Images 3 §4.3) and it
 // was read back as the text that was written: `center` where Chromium 158
@@ -3756,6 +3913,18 @@ bool normalize_value(const std::string& property, const std::string& text, std::
         return true;
     }
     if (value.empty()) return false;
+    // An unclosed `var(` at the declaration's EOF is closed by the tokenizer
+    // (§4.3.7), so the grammars see `var(--y)` and `calc(var(--y))`. The
+    // declaration keeps the text that was written, as Chromium 158's CSSOM
+    // does; the substitution below is what reads the closed form. A bare
+    // unclosed `calc(` is the older recovery at this function's end.
+    if (at_declaration_eof) {
+        std::string recovered;
+        if (eof_var_recovery(value, recovered)) {
+            out = value;
+            return true;
+        }
+    }
     // CSS Variables 1 §3.1: a declaration whose value carries a `var()` is
     // valid when it is parsed -- the grammar is the one after substitution.
     // Chromium 158 keeps `color: url("x") var(--x)`, and a theme's token may
@@ -4567,6 +4736,22 @@ std::string position_resolved(const std::string& text, Realm& realm, const Eleme
         else return false;
         return true;
     };
+    // Font-relative units need the face and the used line height, not just
+    // the font size. The helper is defined after Block so it can read the
+    // cascade's origin as well as its computed values.
+    bool metrics_ready = false;
+    PositionFontMetrics metrics{};
+    const auto font_metric_px = [&](const std::string& unit, double& px) -> bool {
+        if (unit != "ch" && unit != "ex" && unit != "lh") return false;
+        if (!metrics_ready) {
+            metrics_ready = true;
+            metrics = position_font_metrics(realm, from, block);
+        }
+        if (unit == "ch") px = metrics.ch;
+        else if (unit == "ex") px = metrics.ex;
+        else px = metrics.lh;
+        return px >= 0.0 && std::isfinite(px);
+    };
     bool math = false;
     for (const char* fn : {"calc", "min", "max", "clamp", "abs", "sign"}) {
         if (is_function_value(lower, fn)) { math = true; break; }
@@ -4581,7 +4766,7 @@ std::string position_resolved(const std::string& text, Realm& realm, const Eleme
         const auto replace = [&](auto& self, litebird::CalcNode& node) -> void {
             if (node.kind == litebird::CalcNode::Dimension) {
                 double factor = 0.0;
-                if (viewport_unit_px(node.unit, factor)) {
+                if (viewport_unit_px(node.unit, factor) || font_metric_px(node.unit, factor)) {
                     node.number *= factor;
                     node.unit = "px";
                 }
@@ -4601,7 +4786,8 @@ std::string position_resolved(const std::string& text, Realm& realm, const Eleme
     if (!lower.empty() && lower.back() == '%') return text;
     std::size_t at = 0;
     double number = 0.0, factor = 0.0, px = 0.0;
-    if (parse_css_number(lower, at, number) && viewport_unit_px(lower.substr(at), factor))
+    if (parse_css_number(lower, at, number) &&
+        (viewport_unit_px(lower.substr(at), factor) || font_metric_px(lower.substr(at), factor)))
         return px_text(number * factor);
     if (length_px(realm, from, lower, px, &block)) return px_text(px);
     return text;
@@ -8896,6 +9082,57 @@ private:
     }
 };
 
+PositionFontMetrics position_font_metrics(Realm& realm, const Element& from, const Block& block) {
+    PositionFontMetrics out;
+    const double size = font_size_px(realm, from, &block);
+    const int weight = static_cast<int>(std::lround(font_weight_of(realm, from, &block)));
+    // An unstyled element uses the renderer's default face, not the generic
+    // `serif` keyword that the script cascade reports as its initial family.
+    // An author declaration (including one inherited from an ancestor) wins;
+    // otherwise a UA family such as monospace on `pre`/`code` is retained.
+    bool author_family = false;
+    std::string ua_family;
+    std::shared_ptr<Node> keep;
+    for (const Element* at = &from; at; at = parent_element_of(*at, keep)) {
+        Block above;
+        compute_block(realm, *at, above, nullptr, {}, nullptr, false);
+        for (const auto& entry : above.entries) {
+            if (entry.name == "font-family" || entry.name == "font") author_family = true;
+        }
+        if (ua_family.empty()) ua_family = user_agent_value(*at, "font-family");
+    }
+    std::string family;
+    if (author_family) family = computed_value(realm, from, block, "font-family", 1);
+    else if (!ua_family.empty()) family = ua_family;
+    const std::string style = computed_value(realm, from, block, "font-style", 1);
+    const bool italic = style.find("italic") != std::string::npos ||
+                        style.find("oblique") != std::string::npos;
+    auto& fonts = FontRenderer::instance();
+    out.ch = fonts.glyph_advance_px('0', static_cast<float>(size), weight, family, italic);
+    if (!italic && size >= 6.0 && size <= 160.0 && fonts.font_family_resolves(family)) {
+        out.ex = fonts.decoration_lines(static_cast<float>(size), weight, family, italic).first;
+    } else {
+        out.ex = fonts.glyph_ink_top_px('x', static_cast<float>(size), weight, family, italic);
+    }
+    const std::string line = computed_value(realm, from, block, "line-height", 1);
+    const std::string line_lower = ascii_lower(line);
+    if (line.empty() || line_lower == "normal") {
+        out.lh = fonts.normal_line_height(static_cast<float>(size), weight, family, italic);
+    } else {
+        std::size_t at = 0;
+        double number = 0.0;
+        if (parse_css_number(line_lower, at, number) && at == line_lower.size()) {
+            out.lh = number * size;
+        } else if (line_lower.back() == '%' &&
+                   parse_css_number(line_lower, at, number) && at + 1 == line_lower.size()) {
+            out.lh = number / 100.0 * size;
+        } else if (!length_px(realm, from, line_lower, out.lh, &block)) {
+            out.lh = -1.0;
+        }
+    }
+    return out;
+}
+
 // The composition of a computed `background`; defined below, after
 // `computed_longhand` and the helpers it reads.
 std::string computed_background(Realm& realm, const Element& element, const Block& block, int depth);
@@ -10539,33 +10776,111 @@ void parse_keyframe_blocks(const std::string& css, std::size_t& at, std::vector<
         }
         if (!opened) return;
         std::string body;
-        // The frame's block ends by the same rule as a style rule's: a
-        // `}` under an open `(` or `[` is a token of a declaration, not
-        // the frame's end.
+        // The frame's block is cut by the same reader a style rule's is, and for the
+        // same reasons: the text of the block is handed to `parse_declarations` whole,
+        // so every delimiter in it stays where it was written. CSS Syntax 3 §4.3.1
+        // gives a `{`, a `(` and a `[` to whoever reads the tokens, §4.3.4 keeps them
+        // as text inside a string, and §4.3.3 makes a comment no delimiter at all.
+        // Dropping the openers here is what made `--x: url(a b)` come back `urla b`
+        // and `--x: {a; top: 7px}` come back as two declarations; counting a `(`
+        // inside an unquoted `url(` as a frame of the value's own is what made the
+        // frame after it disappear, when §4.3.6 makes that `(` the first character of
+        // a bad url token and §4.3.7 lets its remnant end at the `)` the url never
+        // closed — the same `)` that then closes the frame's own block.
+        const std::size_t body_start = at;
         std::vector<char> open(1, '{');
+        bool closed = false;
+        bool stray_brace = false;
+        char quote = 0;
+        int url_depth = 0;
+        bool url_bad = false;
+        const auto frame_ends_with_url = [&body] { return css_ends_in_url_function(body); };
         while (at < css.size()) {
             const char c = css[at++];
-            if (c == '{') open.push_back('{');
-            else if (c == '(') open.push_back('(');
-            else if (c == '[') open.push_back('[');
-            else if (c == ')') {
+            if (quote) {
+                body += c;
+                if (c == '\\' && at < css.size()) body += css[at++];
+                else if (c == quote) quote = 0;
+            } else if (c == '/' && at < css.size() && css[at] == '*') {
+                const auto end = css.find("*/", at + 1);
+                if (url_depth > 0) {
+                    // A comment inside an unquoted url( token is the token's own text:
+                    // `url(a/*q*/b)` is the url `a/*q*/b`, as Chromium 158 reads it.
+                    if (end == std::string::npos) {
+                        body.append(css, at - 1, css.size() - (at - 1));
+                        at = css.size();
+                        break;
+                    }
+                    body.append(css, at - 1, end + 2 - (at - 1));
+                    at = end + 2;
+                } else {
+                    body += ' ';
+                    if (end == std::string::npos) { at = css.size(); break; }
+                    at = end + 2;
+                }
+            } else if (c == '"' || c == '\'') {
+                quote = c;
+                body += c;
+            } else if (c == '\\' && at < css.size()) {
+                // An escape is one character of the token it stands in (§4.3.8), and it
+                // is no delimiter of the frame's.
+                body += c;
+                body += css[at++];
+            } else if (c == '{') {
+                if (url_depth == 0) open.push_back('{');
+                body += c;
+            } else if (c == '(') {
+                if (url_depth > 0) {
+                    url_bad = true;   // the address holds a `(`: it opens no frame
+                } else {
+                    open.push_back('(');
+                    if (frame_ends_with_url()) ++url_depth;
+                }
+                body += c;
+            } else if (c == '[') {
+                if (url_depth == 0) open.push_back('[');
+                body += c;
+            } else if (c == ')') {
+                const bool closes_url = url_depth > 0;
                 if (!open.empty() && open.back() == '(') open.pop_back();
+                if (closes_url) --url_depth;
+                if (closes_url && url_bad) {
+                    // The remnant's `)` is reconsumed, so it closes the frame the url
+                    // stood in as well.
+                    url_bad = false;
+                    if (!open.empty() && open.back() == '(') open.pop_back();
+                }
                 body += c;
             } else if (c == ']') {
                 if (!open.empty() && open.back() == '[') open.pop_back();
                 body += c;
             } else if (c == '}') {
+                if (url_depth > 0) {
+                    // A brace inside an unquoted url( token is its text.
+                    body += c;
+                    continue;
+                }
+                // Only a `{` on top may close the frame; a `}` under an open `(` or
+                // `[` is a token of what is being read.
                 if (!open.empty() && open.back() == '{') {
                     open.pop_back();
-                    if (open.empty()) break;
+                    if (open.empty()) {
+                        closed = true;
+                        break;
+                    }
+                } else {
+                    stray_brace = true;
                 }
                 body += c;
             } else body += c;
         }
+        // A frame whose block never closed holds the rest of the sheet as its source,
+        // token boundaries and all — the same thing the rule reader keeps (#1007).
+        if (!closed) body = css.substr(body_start, at - body_start);
         auto frame = std::make_shared<SheetRule>();
         frame->kind = SheetRule::Kind::Keyframe;
         frame->key_text = canonical_keyframe_selector(trim(prelude));
-        frame->declarations = parse_declarations(body, false, false, block_shield);
+        frame->declarations = parse_declarations(body, stray_brace, !closed, block_shield);
         filter_invalid_keyword_declarations(frame->declarations);
         if (!frame->key_text.empty()) out.push_back(std::move(frame));
     }
@@ -13831,6 +14146,15 @@ constexpr std::size_t kSubstitutionLimit = (std::size_t{1} << 21) - 1;
 /// is written back as it stands.
 bool substitute_vars(Realm& realm, const Element& subject, const Block& block,
                      const std::string& text, int depth, std::string& out, bool parsed, bool in_custom) {
+    // CSS Syntax 3 §4.3.7 closes every `(` frame a value left open at its
+    // EOF, so a `var(` whose `)` is the end of the input is still a reference:
+    // `--x: var(--y` and `margin-top: calc(var(--y` compute `5px` when `--y`
+    // is 5px in Chromium 158. Ask the narrow recovery of `close_eof_parens`
+    // and substitute the token stream the tokenizer made, not the authored
+    // text. The recursive call sees no open frame, so it cannot loop.
+    std::string recovered;
+    if (text.find("var(") != std::string::npos && eof_var_recovery(text, recovered))
+        return substitute_vars(realm, subject, block, recovered, depth, out, parsed, in_custom);
     out.clear();
     std::size_t at = 0;
     // Every piece of the answer goes through `app`, substitution or not, so a
@@ -14568,12 +14892,26 @@ std::string computed_value(Realm& realm, const Element& element, const Block& bl
 // as the absolute address it resolves to against the document's base, in
 // double quotes (CSSOM; jsdom 31.0.0 and Chromium 158.0 agree, Phase 963).
 bool takes_url_value(const std::string& name) {
-    static const char* const kNames[] = {"background", "background-image", "border-image", "border-image-source",
-                                         "cursor", "list-style", "list-style-image"};
-    for (const char* known : kNames) {
-        if (name == known) return true;
+    // Asked of every computed longhand read, so the names are told apart by
+    // length first: most properties a page asks about share no length with
+    // any of these and cost one comparison. A linear scan over the table was
+    // measurable against suite 906's scaling bound on container-rule reads.
+    switch (name.size()) {
+        case 4:
+            return name == "mask";
+        case 6:
+            return name == "cursor";
+        case 10:
+            return name == "background" || name == "list-style" || name == "mask-image";
+        case 12:
+            return name == "border-image";
+        case 16:
+            return name == "background-image" || name == "list-style-image";
+        case 19:
+            return name == "border-image-source";
+        default:
+            return false;
     }
-    return false;
 }
 
 // Every `url(...)` in a computed value, rewritten to `url("<absolute>")`. A url
@@ -18649,7 +18987,13 @@ struct StyleState : JsExotic {
             declarations->clear();
             const std::string stored = font_face() || !block.has_integer_precision()
                 ? source : block.text(true, /*exact_integers=*/true);
-            for (const auto& declaration : parse_declarations(stored)) {
+            // The text being read back is a block a page wrote, not the sheet's
+            // own text: `setProperty('--x', '{a; top: 7px}')` on a rule's style
+            // writes a `;` that is inside the value's own `{` block, and CSS
+            // Syntax 3 §5.4.2 counts that nest wherever a declaration list is
+            // consumed. Read at the sheet's level the value came back `{a`, and
+            // the rule's own `cssText` wrote `{a; }` instead of `{a; top: 7px};`.
+            for (const auto& declaration : parse_inline_declaration_list(stored)) {
                 if (!font_face() && !is_css_property(declaration.name)) continue;
                 declarations->push_back(declaration);
             }

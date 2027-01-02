@@ -108,7 +108,8 @@ In `src/js/BuiltinsIntl.cpp`, and there only:
 - **test262, `intl402`, before and after** — the same tree with `main`'s
   `BuiltinsIntl.cpp` built to `/tmp/litebird-main`, then this branch's build.
   `python3 tools/conformance/run_test262.py --binary before=… --binary
-  now=build/litebird intl402`: **3,394 tests, 643 pass before, 673 after — 30
+  now=build/litebird intl402`, measured again after `main` was merged in
+  (itself 665 of the 3,394): **3,394 tests, 665 pass before, 695 after — 30
   pass in now and not in before, 0 pass in before and not in now.** The thirty
   are the rounding files, by name: the two `constructor-roundingIncrement` files,
   `constructor-trailingZeroDisplay`, the fifteen
@@ -116,7 +117,7 @@ In `src/js/BuiltinsIntl.cpp`, and there only:
   `format-rounding-mode-*` files, the two `format-rounding-priority-*` files,
   `prototype/resolvedOptions/roundingMode.js` and the two
   `test-option-roundingPriority*` files.
-- The 22 suites this engine carries for `Intl` and the number notation —
+- The 23 suites this engine carries for `Intl` and the number notation —
   including 1668 (the option read order), 1678 (notation and significant
   digits) and 1750 (the compact forms) — pass, each alone
   (`tools/ci/one_suite.py`).

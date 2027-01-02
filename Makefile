@@ -181,30 +181,35 @@ XML_FLOOR ?= 1718
 # Subtests of the web-platform-tests in tests/wpt that must pass. Each of the
 # others is listed with its reason in tests/wpt/expected-failures.txt; the
 # runner also fails on one that fails and is not listed.
-WPT_FLOOR ?= 20328
+WPT_FLOOR ?= 20336
 # The same corpus in the sanitizer build is a second measurement, the way
 # JS_ASAN_FLOOR is a second floor beside the JS one: under ASan the runner
-# reports 12,486 subtests rather than 12,630 — a page whose first `promise_test`
+# reports 20,712 subtests rather than 20,856 — a page whose first `promise_test`
 # never settles names fewer of its neighbours at the sanitizer lane's 600 s wall
-# clock — and it passes 12,035 of them where Release passes 12,082, the
+# clock — and it passes 20,281 of them where Release passes 20,328, the
 # difference being the timing-sensitive tests a slower build was already
-# losing. Both figures are CI's, from the lots of 27 December 2026 (runs
-# 52070171230 and 52079506477, which read 12,036 and 12,035 against a floor of
-# 12,083 and 12,082); a sandbox is not run for `make asan-wpt`, as `make asan`
-# is not (AGENTS.md, "What done means"). Leave 35 subtests of runner headroom.
-WPT_ASAN_FLOOR ?= 12000
+# losing. The figure is CI's, from run 53077084922 (1 January 2027, on main
+# 01681e5b8 with the floors raised past any count so the failure's annotations
+# carried the summary line, the job log being on a host a sandbox cannot
+# reach): it read 20,281, and the floor below is 35 under it. A sandbox is not
+# run for `make asan-wpt`, as `make asan` is not (AGENTS.md, "What done
+# means"). Leave 35 subtests of runner headroom.
+WPT_ASAN_FLOOR ?= 20246
 # How many lines of `expected-failures.txt` the sanitizer lane may not name.
 # A listed line the run never reports is a stale line and `make wpt` fails on it,
 # because that is the run the listing is written from; the sanitizer lane reads
 # the same file at a 600 s file limit, and a page whose first `promise_test`
 # never settles spends that whole limit inside the one test, so it never reaches
-# the neighbours the sixty-second run names. Two states were measured at that
-# clock: CI's sanitizer lane lost 59 lines of `dom/events` (run 52094253278) and
-# a Release binary here lost 91 of them, across 23 files, with the very same
-# totals the lane reports (12,035 of 12,486, 451 listed) — it is the clock that
-# moves the set, not the sanitizer, and the score is measurable here in nine
-# minutes while the memory errors are not. The bound is above both figures with
-# room for a slower runner: it is a ceiling on a listing that rots, not a target,
+# the neighbours the sixty-second run names. The state measured for this bound
+# is CI's sanitizer lane on 1 January 2027 (run 53077084922): 91 listed lines
+# unnamed at that clock, all of them `dom/events`, with the lane's own totals
+# (20,281 of 20,712, 431 listed subtests named) — it is the clock that moves
+# the set, not the sanitizer, and the score is measurable here in nine minutes
+# while the memory errors are not. Phase 1525 measured the same 91 lines on a
+# Release binary at this clock, on the then-copy. The bound is above the
+# figure with room for a slower runner — 120 is 29 lines over 91, the room
+# this bound has always kept over the larger of its two figures: it is a
+# ceiling on a listing that rots, not a target,
 # and `make wpt` is still where a stale line is actually caught. Raise it only
 # with the two files beside it said: `python3 tools/conformance/run_wpt.py
 # --timeout 600 --max-absent-listing 0` prints them by name.
@@ -239,7 +244,12 @@ URL_FLOOR ?= 1188
 # Phase 81 made `delete a[1]` leave a hole, which is what arrays.dat's *delete
 # leaves a hole* had always expected: 1 more, so leave one case of headroom
 # under 1129 (one deep-recursion case passes in Release and not under ASan).
-JS_ASAN_FLOOR ?= 1122
+# The corpus has since grown to 1,203 cases in 30 files, and the deep-recursion
+# case passes under ASan too: CI run 53077084922 (1 January 2027) read 1,203
+# of 1,203 in the sanitizer build, as Release reads here, so the floor is one
+# case under today's count — measured against today's corpus, not December's
+# 1,149.
+JS_ASAN_FLOOR ?= 1202
 # The DOM corpus must pass whole in the sanitizer build: none of its cases
 # is about depth.
 DOM_ASAN_FLOOR ?= 678
@@ -517,21 +527,20 @@ test: $(TEST_TARGET) $(CROSS_ORIGIN_TARGET)
 ## cut: a name here must be a suite of tests/test_suite.cpp's own list, in
 ## the order of that list, or every stretch fails.
 ##
-## The five names make six stretches. The second and the fourth cut out the
-## deep suites (stretches 2 and 3, the late ones); the first and the last
-## halve what stands before and after them, at the suites a run named as
-## the middle of each ("half of it over when ... began", run 45471158220):
-## four stretches side by side on the four cores of CI's machines, then the
-## two deep ones. In the sanitizer build that was 117 seconds (run
-## 45473629683): 61, 56, 64 and 55 for the four, then 53 beside 35. As four
-## stretches, two and then two, it had been 140: 77 beside 85, then 55
-## beside 36. Twice the processes were not twice as fast: the four took 236
-## seconds between them for what the two had done in 162, so a seventh
-## stretch would buy little, and the deep ones are now the larger part.
-## The machine counts for as much as the cuts: in the next run (45475379777)
-## the same six took 89, 79, 69 and 75, then 87 beside 63, and one of the
-## four failed a bound of five seconds beside the others and passed when it
-## was run again by itself (run_stretches.py does that): 245 seconds.
+## The five names make six stretches. The third and the fourth cut out the
+## deep suites (stretches 3 and 4, the late ones); the first two divide what
+## stands before them into stretches 0, 1 and 2 at about its thirds, and the
+## last heads the stretch after the deep ones: four stretches side by side
+## on the four cores of CI's machines, then the two deep ones. Until
+## 1 January 2027 the first name was `inner_html_of_an_xml_document_is_xml`
+## and stretch 0 was everything before it: 1,214 suites in one process
+## (2,863 s and 14,947 MB at most, run 52955625158 on 31 December 2026, on a
+## machine of 15,983 MB), beside stretches of 38, 70 and 155 suites. Two
+## lots that night were killed in that stretch (exit 143, at 43m54s and
+## 45m32s into the suites step, runs 53085278408 and 53094061468) with no
+## sanitizer's report read, and main's own run of the job was cancelled at
+## its 60 minutes. Dividing stretch 0 three ways is the cut change of that
+## day; the job's timeout is 90 minutes since then.
 ##
 ## UNIT_SUITE_ONLY=early runs the stretches that are not late, and
 ## UNIT_SUITE_ONLY=late the late ones and nothing else: two calls for two
@@ -543,8 +552,8 @@ test: $(TEST_TARGET) $(CROSS_ORIGIN_TARGET)
 ## while the first does. The cross-origin test binary is the first call's.
 ## Without UNIT_SUITE_ONLY everything is run, as before.
 STRETCHES ?= 3
-UNIT_SUITE_CUTS ?= inner_html_of_an_xml_document_is_xml,deep_nesting_never_exhausts_the_native_stack,dom_trees_of_any_depth_can_be_walked_and_released,html_parser_void_element_with_a_slash_closes_nothing_else,svg_real_world_paths_arcs_gradients_use_clip_and_guards
-UNIT_SUITE_LATE ?= 2,3
+UNIT_SUITE_CUTS ?= object_position_is_read_back_as_a_position,web_idl_iterators_have_distinct_prototypes_and_brands,deep_nesting_never_exhausts_the_native_stack,dom_trees_of_any_depth_can_be_walked_and_released,html_parser_void_element_with_a_slash_closes_nothing_else
+UNIT_SUITE_LATE ?= 3,4
 UNIT_SUITE_ONLY ?=
 ifneq ($(filter-out early late,$(UNIT_SUITE_ONLY)),)
 $(error UNIT_SUITE_ONLY is "$(UNIT_SUITE_ONLY)": it is early, late, or nothing)

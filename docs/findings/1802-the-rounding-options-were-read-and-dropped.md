@@ -51,8 +51,9 @@ and then ignored, so `{roundingIncrement: 25}` formatted exactly as
 `{roundingIncrement: 1}`. `resolvedOptions()` reported the four constants for
 every format, which is a plain lie about a format that asked for `halfEven`.
 
-test262's `intl402` puts the size of it at 30 tests: on the base 3,394 tests,
-643 pass, and 30 of the failures name these four options.
+test262's `intl402` puts the size of it at 30 tests: on `main` as it stands
+after the merge, 3,394 tests with 665 passing, and 30 of the failures name these
+four options.
 
 ## What changed
 
@@ -71,9 +72,10 @@ standard's order and in Node's sentences; and `resolvedOptions()` reports them.
   Node v22.22.3's own output, over the nine modes, the ten increments, the four
   refusals, the two priorities and their ties, the strip under three notations,
   and the resolved values. Green.
-- **test262 `intl402`, before and after** — 3,394 tests: **643 pass on the base,
-  673 on this branch, 30 pass in now and not in before, 0 lost.**
-- The 22 `Intl` and notation suites of `tests/suites`, each alone, green.
+- **test262 `intl402`, before and after** — 3,394 tests: **665 pass on the base
+  as it stands after the merge of `main`, 695 on this branch, 30 pass in now and
+  not in before, 0 lost.**
+- The 23 `Intl` and notation suites of `tests/suites`, each alone, green.
 
 ## What is still open
 

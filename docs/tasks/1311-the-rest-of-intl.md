@@ -41,8 +41,14 @@ the component options — `weekday`, `era`, `year`, `month`, `day`, `hour`,
   with the component options in
   [phase 1364](../phases/1364-the-component-options-answer-their-own-patterns.md);
   no `dateStyle` pattern carries it.
-- **`formatRange` and `formatRangeToParts`**; `formatToParts` exists on
-  `DateTimeFormat` since phase 1321 and on `NumberFormat` not yet.
+- **`formatRange` and `formatRangeToParts`** — the last two names the
+  prototype lacks. `formatToParts` landed in
+  [phase 1795](../phases/1795-the-parts-a-number-is-written-in.md)
+  ([finding 1795](../findings/1795-the-parts-were-all-there-and-the-list-was-not.md)):
+  every part of a number the engine prints, named as ECMA-402 names it, over the
+  four locales and all three notations, with the compact pattern's separator as
+  its own `literal` and a compact percent sign typed `unit` because both
+  references type it so; it had existed on `DateTimeFormat` since phase 1321.
 - **Notation** (`scientific`, `engineering`, `compact`), **significant
   digits**, **`unit`** and **`currencySign`**, and the four 2023 rounding
   options **`roundingMode`/`roundingIncrement`/`roundingPriority`/
@@ -120,6 +126,27 @@ the component options — `weekday`, `era`, `year`, `month`, `day`, `hour`,
   a French `compactDisplay: "long"` form above 10^14 shows as `billions` against
   `billion` ([phase 1750](../phases/1750-the-compact-form-of-a-number.md),
   [finding 1750](../findings/1750-compact-was-standard-under-another-name.md)).
+- **One digit option named without its pair is refused**, found by phase 1795's
+  fuzz and outside its code path: `{style: "percent", minimumFractionDigits: 2}`
+  of `0.1234` is a `RangeError` here (`Value minimumFractionDigits is greater
+  than maximumFractionDigits`) where Chromium 158 and Node v22.22.3 both accept
+  it and answer `12,34 %`; so is `{style: "currency", maximumFractionDigits: 0}`
+  of `1234` (`€1,234` in both) and `{minimumFractionDigits: 5}` of `1.5`
+  (`1.50000` in both). ECMA-402 1.5's SetNumberFormatDigitOptions takes
+  `max(mnfd, default maximum)` and `min(mxfd, default minimum)` when only one is
+  named, and this engine compares the given one against the other's default.
+- **A compact form under `style: "currency"` writes the long word** where both
+  references write the short one: `{notation: "compact", compactDisplay: "long",
+  style: "currency", currency: "EUR"}` of `1234` is `1,2 Tausend €` here and
+  `1234 €` in Chromium 158 and Node v22.22.3 (`$1.2K` for `en-US`, where the
+  engine writes `$1.2 thousand`). ICU builds its currency compact pattern from
+  the short forms whatever `compactDisplay` says. 189 lines of phase 1795's fuzz
+  are this one.
+- **A compact value that rounds to zero keeps its minus under
+  `signDisplay: "negative"`**: `{notation: "compact", maximumFractionDigits: 0}`
+  of `-0.4` is `-0` here and `0` in both references, which read the sign off the
+  rounded value. The standard notation already reads it that way; only the
+  compact path decides it from the value before the rounding.
 - **`Number.prototype.toLocaleString`, `BigInt.prototype.toLocaleString`,
   `Date.prototype.toLocale{,Date,Time}String`, and `Array` / `%TypedArray%`
   `toLocaleString` 2-arg forwarding** — done in

@@ -143,14 +143,14 @@ containers — the wiring named open since #1464: the element's load
 path sniffs every container the row's demuxers parse and answers what
 the engine can honestly answer. Files whose audio decodes (WAV PCM,
 an MP4's PCM tracks, MPEG audio's layers I and II and MPEG-1
-layer III (the decoder #1728 landed), a TS or PS audio track whose PES payload is
-layer 1/2) load metadata —
+layer III (the decoder #1728 landed) and the extension's layer III
+(decoded since #1767, wired by #1806), a TS or PS audio track whose PES payload is
+layer 1/2/3) load metadata —
 `HAVE_ENOUGH_DATA`, the container's own duration (the MP4 track's
 `mdhd` arithmetic, the MP3 demuxer's frames-times-samples, the
 TS/PS PES PTS span over the 90 kHz clock), `buffered` and
 `currentSrc` set; files whose codecs stay refused (vorbis, opus,
-flac, the extension's
-layer III, AAC, avc1, every WebM codec) answer the
+flac, AAC, avc1, every WebM codec) answer the
 resource-selection failure the specification answers —
 `MEDIA_ERR_SRC_NOT_SUPPORTED` with the codec's recorded refusal
 reason, `HAVE_NOTHING`, NaN duration, `currentSrc` empty — so
@@ -172,6 +172,16 @@ and the extension's power-of-two intensity ratios
 [finding 1767](docs/findings/1767-twenty-seven-pairs-in-region-zero.md));
 the mp3 family gains six LSF fixtures, every rate covered, and
 the demux half stands at 760/760.
+**#1806** (1 January 2027) wires the extension's Layer III into the
+element — the identity #1767's decoder answered but #1711's load path
+still refused by name at three sites: MPEG-2 and MPEG-2.5 Layer III
+streams load metadata in the element (bare, ID3-tagged, and as TS/PS
+PES payloads) with the containers' own duration arithmetic, suite
+1711's refusal subcase and the corpus's refused case flip to loads,
+and the stale "layer III stays refused" comments go
+([`docs/phases/1806-the-extensions-layer-iii-loads-in-the-element.md`](docs/phases/1806-the-extensions-layer-iii-loads-in-the-element.md),
+[finding 1806](docs/findings/1806-the-element-kept-the-decoders-refusal.md)).
+The compressed codecs themselves stay open.
 
 ## Files
 

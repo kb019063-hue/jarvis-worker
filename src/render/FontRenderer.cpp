@@ -9316,7 +9316,8 @@ void FontRenderer::draw_text(
     float letter_spacing,
     float word_spacing,
     uint8_t caps_flags,
-    std::string_view language
+    std::string_view language,
+    bool runs_down
 ) {
     if (utf8_text.empty() || font_size <= 0.0f) return;
     const int family_id = css_family.empty() ? kDefaultFamily : text_family_id_for(css_family);
@@ -9350,6 +9351,13 @@ void FontRenderer::draw_text(
 
     float pen_x = top_x;
     const int baseline_y = static_cast<int>(std::lround(top_y + baseline_offset));
+    // A run that goes down the page is drawn a quarter turn clockwise about its
+    // baseline (CSS Writing Modes 3 §5.1): the pen runs from `top_y` downward
+    // by the same advances, `top_x` is the line's ascent edge, and the baseline
+    // stands one `baseline_offset` back from it. The turn is exact -- every
+    // glyph's coverage mask is the one the horizontal run draws, read at (r, c)
+    // instead of (c, r) -- so nothing is re-rasterized for it.
+    const int apex_x = static_cast<int>(std::lround(top_x - baseline_offset));
 
     // The same list `measure_text` summed, glyph for glyph: painting walks what
     // shaping produced (`GSUB` ligatures and `GPOS`/legacy-`kern` positioning
@@ -9371,13 +9379,38 @@ void FontRenderer::draw_text(
         if (g.width > 0 && g.height > 0) {
             const int gx0 = static_cast<int>(std::lround(pen_x + shaped[i].x_offset)) + g.bearing_x;
             const int gy0 = baseline_y - static_cast<int>(std::lround(shaped[i].y_offset)) - g.bearing_y;
-            for (int r = 0; r < g.height; ++r) {
-                for (int c = 0; c < g.width; ++c) {
-                    const uint8_t cov = g.coverage[static_cast<std::size_t>(r * g.width + c)];
-                    if (cov > 0) {
-                        emit_pixel(gx0 + c, gy0 + r, cov);
-                        if (synthetic_bold) {
-                            emit_pixel(gx0 + c + 1, gy0 + r, cov);
+            if (runs_down) {
+                // The glyph's own box, rotated: its left edge becomes its top,
+                // its width the run down the page, its height the reach across
+                // it. `along0` is where the box starts down the page (the pen
+                // for this glyph, less the walk's own origin) and `across0` how
+                // far it sits above the baseline, which the turn faces right.
+                const int along0 = static_cast<int>(std::lround(top_y + (pen_x - top_x))) +
+                                   (gx0 - static_cast<int>(std::lround(pen_x)));
+                const int across0 = gy0 - baseline_y;
+                for (int r = 0; r < g.height; ++r) {
+                    for (int c = 0; c < g.width; ++c) {
+                        const uint8_t cov = g.coverage[static_cast<std::size_t>(r * g.width + c)];
+                        if (cov > 0) {
+                            emit_pixel(apex_x - (across0 + r), along0 + c, cov);
+                            if (synthetic_bold) {
+                                // Synthetic bold widens the glyph along its
+                                // advance, which is the page's vertical axis
+                                // here.
+                                emit_pixel(apex_x - (across0 + r), along0 + c + 1, cov);
+                            }
+                        }
+                    }
+                }
+            } else {
+                for (int r = 0; r < g.height; ++r) {
+                    for (int c = 0; c < g.width; ++c) {
+                        const uint8_t cov = g.coverage[static_cast<std::size_t>(r * g.width + c)];
+                        if (cov > 0) {
+                            emit_pixel(gx0 + c, gy0 + r, cov);
+                            if (synthetic_bold) {
+                                emit_pixel(gx0 + c + 1, gy0 + r, cov);
+                            }
                         }
                     }
                 }

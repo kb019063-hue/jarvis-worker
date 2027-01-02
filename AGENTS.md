@@ -707,7 +707,7 @@ was when the last watch ended.
 | | | | |
 | **A stylesheet's rule list, inserted, deleted and read by three implementations** ([task](docs/tasks/853-a-stylesheet-s-rule-list-inserted-and-deleted.md)) | | | |
 | | | | |
-| **A group rule is serialised on one line** ([task](docs/tasks/853-a-group-rule-is-serialised-on-one-line.md)) | | | |
+| **A group rule is serialised on one line** ([task](docs/tasks/853-a-group-rule-is-serialised-on-one-line.md)) | | [phase 1817](docs/phases/1817-a-layer-statements-name-list-is-the-one-frozen-array.md), [finding 1817](docs/findings/1817-a-layer-statements-name-list-was-a-fresh-array-every-read.md) | |
 | | | | |
 | **`::part()` styles a shadow tree's parts from the outer document** ([task](docs/tasks/1569-part-styles-a-shadow-tree-from-the-outer-document.md)) | | | |
 | | | | |

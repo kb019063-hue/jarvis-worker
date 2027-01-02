@@ -5187,7 +5187,14 @@ static std::string eval_counters_function(const std::string& inner, const std::u
     std::string style = args.size() >= 3 ? args[2] : std::string();
     auto it = counters->find(lname);
     if (it == counters->end()) it = counters->find(name);
-    if (it == counters->end() || it->second.empty()) return std::string();
+    // No counter of that name in scope: Chromium 158 renders the
+    // nonexistent-counter value, formatted in the style asked, as
+    // `counter()` does -- an inline-block generated box of the list is
+    // one glyph wide there (9.64062px at 16px monospace) where an empty
+    // list measures 0, and the block form takes a 12px line (Phase 1789).
+    // With no scope at all (style resolution) nothing is evaluated, as
+    // before: the layout is what hands a scope down, possibly empty.
+    if (it == counters->end() || it->second.empty()) return format_counter_value(0, style);
     std::string out;
     for (size_t i=0;i<it->second.size();++i) {
         if (i) out += sep;

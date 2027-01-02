@@ -262,7 +262,10 @@ TEST(kept_frames_keep_their_names_and_stack_bounds) {
     js.eval(R"JS(
         check('rec deep', rec(2000), 2000);
         var overflowCaught = false;
-        function inf(n) { return inf(n + 1); }
+        // The chain is not in tail position on purpose (Phase 1708 made a
+        // proper tail call run to completion by design): the bounds this
+        // suite pins are the ordinary recursive evaluation's.
+        function inf(n) { var t = inf(n + 1); return t; }
         try { inf(0); } catch (e) { overflowCaught = e instanceof RangeError; }
         check('overflow caught as RangeError', overflowCaught, true);
         check('post-overflow call works', f2(8, 9), 89);

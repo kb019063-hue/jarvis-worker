@@ -27187,7 +27187,8 @@ class G3 { #m() {} write() { this.#m = 1; } }
 TEST(shared_computed_style_deduplicates_boxes_and_fragments) {
     using namespace litebird;
 
-    static_assert(sizeof(LayoutBox) < 400);
+    // Phase 1787 adds one 24-byte vector (`escaping_bands`): 392 -> 416.
+    static_assert(sizeof(LayoutBox) < 417);
     // The budget grew 128 -> 132 for Phase 1650's danda context plan, the one
     // field the shaping/layout boundary needed to pass paragraph context into
     // word shaping (4 bytes, rounded up by the struct's alignment).

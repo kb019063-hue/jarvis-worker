@@ -77,8 +77,8 @@ TEST(html_root_layout_box_exists_and_offsets_body) {
         const LayoutBox* html = find_box(root, "html");
         assert(html && html->background_propagated);
     }
-    // 6. sizeof(LayoutBox) < 400
+    // 6. sizeof(LayoutBox) < 417 (Phase 1787: 416)
     {
-        static_assert(sizeof(LayoutBox) < 400, "LayoutBox grew past 400 bytes");
+        static_assert(sizeof(LayoutBox) < 417, "LayoutBox grew past 416 bytes");
     }
 }

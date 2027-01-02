@@ -9,9 +9,12 @@ namespace litebird {
 /// The AV1 arithmetic-coded symbol reader used by a tile decoder.
 ///
 /// This is deliberately only the S(n)/L(n) entropy-coding primitive. It does
-/// not parse tile syntax or produce pixels. `finish()` validates the symbol
-/// decoder's trailing marker and zero padding, but even that is not a decoded
-/// AV1 picture.
+/// not parse tile syntax or produce pixels. `finish()` closes the symbol
+/// decoder without refusing the stream over its trailing bits: the strict
+/// §8.2.6 exit check is a compliance mode dav1d performs only under
+/// strict_std_compliance (default off), and enforcing it here — against a
+/// cumulative bit counter rather than dav1d's window count — refuses streams
+/// dav1d and libavif produce and accept.
 class Av1EntropyDecoder {
 public:
     /// Initialize the symbol decoder over one bounded tile-data span.
@@ -30,7 +33,9 @@ public:
     bool read_bit(uint8_t& bit);
     bool read_literal(unsigned bit_count, uint32_t& value);
 
-    /// Validate AV1's symbol-decoder trailing one bit and zero padding.
+    /// Close the symbol decoder. Requires a valid, unfinished decoder and
+    /// marks it finished; it does not refuse the stream over its trailing
+    /// bits (see the class comment).
     bool finish();
 
     /// False before reset(), after an invalid reset(), or after malformed

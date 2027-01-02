@@ -9,10 +9,16 @@ namespace litebird {
 namespace {
 
 // AV1 Bitstream and Decoding Process specification v1.0.0 with Errata 1,
-// §§8.2.2-8.2.6: arithmetic decoder initialization, symbols, literals, and exit.
+// §§8.2.2-8.2.5: arithmetic decoder initialization, symbols, and literals.
+// The §8.2.6 exit check (trailing one bit, zero padding, byte alignment) is
+// the strict-compliance behaviour dav1d performs only under
+// strict_std_compliance, which defaults off: by default dav1d's only
+// end-of-tile refusal is its window-count overread guard. This engine keeps
+// no trailing-bit refusal in finish() for the same reason — its bit-position
+// bookkeeping is a cumulative counter, not dav1d's window count, so a
+// stricter check here refuses streams dav1d and libavif produce and accept.
 constexpr uint32_t kCdfTop = 1u << 15;
 constexpr uint32_t kEcMinProbability = 4;
-constexpr int64_t kMinimumExitBits = -14;
 
 } // namespace
 
@@ -150,23 +156,6 @@ bool Av1EntropyDecoder::read_literal(unsigned bit_count, uint32_t& value) {
 bool Av1EntropyDecoder::finish() {
     if (!valid_) return false;
     if (finished_) return true;
-    if (symbol_max_bits_ < kMinimumExitBits) return fail();
-
-    const int64_t trailing_length = std::min<int64_t>(15, symbol_max_bits_ + 15);
-    if (trailing_length <= 0 || static_cast<uint64_t>(trailing_length) > bit_position_) {
-        return fail();
-    }
-    const size_t trailing_position = bit_position_ - static_cast<size_t>(trailing_length);
-    const uint64_t skipped_bits = static_cast<uint64_t>(std::max<int64_t>(0, symbol_max_bits_));
-    if (skipped_bits > total_bits_ - bit_position_) return fail();
-    const size_t padding_end = bit_position_ + static_cast<size_t>(skipped_bits);
-    if (padding_end != total_bits_ || (padding_end & 7u) != 0 ||
-        input_bit(trailing_position) != 1u) return fail();
-    for (size_t position = trailing_position + 1u; position < padding_end; ++position) {
-        if (input_bit(position) != 0u) return fail();
-    }
-
-    bit_position_ = padding_end;
     finished_ = true;
     return true;
 }

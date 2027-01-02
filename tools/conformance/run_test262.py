@@ -62,6 +62,7 @@ import io
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -320,7 +321,28 @@ def blank_page() -> str:
     return _BLANK_PAGE
 
 
-def run_one(binary: str, code: str, meta: dict, timeout: float) -> tuple[str, str]:
+_FIXTURES: dict[str, list[Path]] = {}
+_FIXTURES_LOCK = threading.Lock()
+
+
+def fixtures_beside(test_path: Path) -> list[Path]:
+    """The ``*_FIXTURE.js`` modules in a test's own directory, listed once.
+
+    A dynamic-import test names its module ``./x_FIXTURE.js`` and the
+    fixture sits beside the test in the suite; fixtures import each
+    other, so staging copies the whole set (Phase 1821).
+    """
+    directory = str(test_path.parent)
+    with _FIXTURES_LOCK:
+        found = _FIXTURES.get(directory)
+        if found is None:
+            found = sorted(p for p in test_path.parent.glob("*_FIXTURE.js") if p.is_file())
+            _FIXTURES[directory] = found
+    return found
+
+
+def run_one(binary: str, code: str, meta: dict, timeout: float,
+            test_path: Path | None = None) -> tuple[str, str]:
     """('pass' | 'fail' | 'crash' | 'timeout' | 'skip', why).
 
     The script goes to a temporary file and runs under `--run-script`
@@ -331,20 +353,53 @@ def run_one(binary: str, code: str, meta: dict, timeout: float) -> tuple[str, st
     as `skip`. The file mode's exit contract matches the argument
     mode's -- 1 iff an exception went uncaught, which the classification
     below relies on.
+
+    A test whose directory holds fixture modules runs staged
+    (Phase 1821): script, blank page and the fixtures in one
+    temporary directory, so `./x_FIXTURE.js` resolves beside the
+    test the way test262-harness resolves it; unstaged, it resolved
+    against the shared page in the system temporary directory and
+    every such test failed on the fetch. A test with no fixtures
+    keeps the shared blank page.
     """
-    fd, script_path = tempfile.mkstemp(prefix="litebird-test262-", suffix=".js")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8", errors="surrogateescape", newline="") as script:
-            script.write(code)
+    fixtures = fixtures_beside(test_path) if test_path is not None else []
+    if fixtures:
+        staged = Path(tempfile.mkdtemp(prefix="litebird-test262-"))
         try:
-            done = subprocess.run([binary, blank_page(), "--run-script", script_path],
-                                  capture_output=True, timeout=timeout)
-        except subprocess.TimeoutExpired:
-            return "timeout", ""
-        except OSError as error:
-            return "skip", str(error)
-    finally:
-        _remove_quietly(script_path)
+            for fixture in fixtures:
+                shutil.copy2(fixture, staged / fixture.name)
+            page_path = staged / "page.html"
+            page_path.write_text(
+                "<!doctype html><html><head></head><body></body></html>", encoding="utf-8")
+            script_path = staged / "test.js"
+            with open(script_path, "w", encoding="utf-8", errors="surrogateescape",
+                      newline="") as script:
+                script.write(code)
+            try:
+                done = subprocess.run(
+                    [binary, str(page_path), "--run-script", str(script_path)],
+                    capture_output=True, timeout=timeout)
+            except subprocess.TimeoutExpired:
+                return "timeout", ""
+            except OSError as error:
+                return "skip", str(error)
+        finally:
+            shutil.rmtree(staged, ignore_errors=True)
+    else:
+        fd, script_path = tempfile.mkstemp(prefix="litebird-test262-", suffix=".js")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8", errors="surrogateescape",
+                           newline="") as script:
+                script.write(code)
+            try:
+                done = subprocess.run([binary, blank_page(), "--run-script", script_path],
+                                      capture_output=True, timeout=timeout)
+            except subprocess.TimeoutExpired:
+                return "timeout", ""
+            except OSError as error:
+                return "skip", str(error)
+        finally:
+            _remove_quietly(script_path)
     out = done.stdout.decode("utf-8", "replace")
     err = done.stderr.decode("utf-8", "replace")
     if done.returncode < 0 or done.returncode > 128:
@@ -408,7 +463,8 @@ def main() -> int:
         name = str(path.relative_to(tests_root))
         if code is None:
             return name, None
-        return name, {label: run_one(binary, code, meta, args.timeout) for label, binary in binaries}
+        return name, {label: run_one(binary, code, meta, args.timeout, path)
+                      for label, binary in binaries}
 
     results: dict[str, dict] = {}
     with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:

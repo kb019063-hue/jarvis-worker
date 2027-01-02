@@ -20464,17 +20464,25 @@ void setup_layer_statement_rule(Iface& I) {
         this_state<RuleState>("CSSLayerStatementRule");
         return num(0); // Chromium 158's number for it, as for the block
     });
-    I.getter("nameList", [](Realm& realm) {
+    I.getter("nameList", [](Realm&) {
         RuleState& state = this_state<RuleState>("CSSLayerStatementRule");
-        std::vector<JsValue> names;
-        if (state.rule) {
-            for (const auto& name : state.rule->layer_names) names.push_back(str(name));
-        }
-        // CSSOM 6.4.13 makes this a frozen ObservableArray. This engine has
-        // no ObservableArray, so it is a plain Array: every element reads the
-        // same, and only freezing and observation differ, which is named in
-        // the phase write-up rather than claimed.
-        return JsValue::make_array(names);
+        // CSSOM 6.4.13 makes this a frozen ObservableArray: one array per
+        // rule, the same object on every read, and frozen. This engine has
+        // no ObservableArray, so it is a plain Array frozen in its place —
+        // the shape `navigator.languages` already takes (`cached` for the
+        // identity, the cell's frozen and extensible bits for the freeze).
+        // What an ObservableArray adds beyond that is observation, which
+        // nothing here can subscribe to either.
+        return cached(JsValue::current_this(), "nameList", [&]() {
+            std::vector<JsValue> names;
+            if (state.rule) {
+                for (const auto& name : state.rule->layer_names) names.push_back(str(name));
+            }
+            JsValue list = JsValue::make_array(names);
+            list.object_val->frozen = true;
+            list.object_val->extensible = false;
+            return list;
+        });
     });
     I.getter("cssText", [](Realm& realm) {
         RuleState& state = this_state<RuleState>("CSSLayerStatementRule");

@@ -44,12 +44,29 @@ through `CSSConditionRule`. Chromium 158 keeps `CSSStyleRule` directly under
 `CSSRule` and gives it its own child-list methods, so it stays separate. The
 non-standard `rules` alias is not installed on `CSSGroupingRule`.
 
-**Still open:** the layer cascade order (`@layer a` before `@layer b` does not
-decide which declaration wins), `@supports`' condition, which is never asked so
-a block always applies, `CSSLayerStatementRule.nameList` as a plain `Array`
-rather than a frozen `ObservableArray`, and a `@keyframes` name that is an
-escaped identifier rather than a string. Other CSSOM serialization and query
-normalization are outside this slice.
+**Still open:** (three of the four bullets below were closed on main before
+Phase 1817 re-measured them; kept here as the record, with the one remainder)
+
+- ~~the layer cascade order (`@layer a` before `@layer b` does not decide
+  which declaration wins)~~ — decided in the computed cascade, pinned by
+  suite 1218; re-verified in Phase 1817 (statement order, block order,
+  unlayered above layered, the important reversal).
+- ~~`@supports`' condition, which is never asked so a block always
+  applies~~ — asked since Phase 1007; re-verified in Phase 1817.
+- ~~`CSSLayerStatementRule.nameList` as a plain `Array` rather than a frozen
+  `ObservableArray`~~ — **Done in Phase 1817**: one frozen array per rule,
+  the same object on every read
+  ([phase](../phases/1817-a-layer-statements-name-list-is-the-one-frozen-array.md),
+  [finding](../findings/1817-a-layer-statements-name-list-was-a-fresh-array-every-read.md)).
+  ObservableArray itself (observation) is not built; only this list takes
+  its shape.
+- **Still open:** a `@keyframes` name that is an escaped identifier rather
+  than a string: `@keyframes \31 23 { … }` reads its `name` back as
+  `\31 23` where the decoded identifier is `123` (measured in Phase 1817;
+  the `cssText` escaping of a digit-led name is a separate question from
+  the decoded `name`).
+
+Other CSSOM serialization and query normalization are outside this slice.
 
 ## Files
 

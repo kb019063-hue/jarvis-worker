@@ -1,6 +1,8 @@
 #include "litebird/js/EventLoop.hpp"
 #include "litebird/js/JsOps.hpp"
 #include "litebird/js/Heap.hpp"
+#include "litebird/dom/Document.hpp"
+#include "litebird/dom/Element.hpp"
 #include <thread>
 
 namespace litebird {
@@ -17,6 +19,39 @@ struct DepthScope {
         --depth;
     }
 };
+
+/// The place of a document in the document tree, as the path of frame-element
+/// indices from the root down to it: the root document's path is empty, its
+/// first iframe's is {0}, that iframe's first iframe's is {0, 0}. Documents
+/// compare lexicographically by path, so a parent document's callbacks run
+/// before its iframes' and the iframes run in the order their frame elements
+/// stand in the tree, as a browser interleaves a frame's rendering steps by
+/// document (finding 1711). A document with no parent -- a document a script
+/// made, or one whose frame element is gone -- has the path its walk found,
+/// which keeps it after the documents above it.
+std::vector<std::size_t> frame_document_path(const Document* doc) {
+    std::vector<std::size_t> up;
+    if (!doc) return up;
+    const Document* cur = doc;
+    while (cur) {
+        auto parent = cur->parent_document();
+        if (!parent) break;
+        std::size_t index = 0;
+        bool found = false;
+        for (const auto& el : parent->live_frame_elements()) {
+            if (el && el->content_document().get() == cur) {
+                found = true;
+                break;
+            }
+            ++index;
+        }
+        if (!found) break;
+        up.push_back(index);
+        cur = parent.get();
+    }
+    std::reverse(up.begin(), up.end());
+    return up;
+}
 
 } // namespace
 
@@ -88,7 +123,8 @@ uint32_t EventLoop::set_timeout(TimerCallback cb, int delay_ms, std::vector<JsRo
     return id;
 }
 
-uint32_t EventLoop::set_animation_frame(TimerCallback cb, int delay_ms, std::vector<JsRootSet> roots) {
+uint32_t EventLoop::set_animation_frame(TimerCallback cb, int delay_ms, std::vector<JsRootSet> roots,
+                                        const Document* doc) {
     std::lock_guard<std::mutex> lock(m_mutex);
     uint32_t id = m_next_id++;
     TimerTask task;
@@ -104,6 +140,7 @@ uint32_t EventLoop::set_animation_frame(TimerCallback cb, int delay_ms, std::vec
     task.is_frame = true;
     task.callback = std::move(cb);
     task.sequence = m_next_sequence++;
+    task.frame_doc = doc;
     task.roots = std::move(roots);
     m_timers.push_back(std::move(task));
     return id;
@@ -140,6 +177,18 @@ bool EventLoop::begin_animation_frame(std::chrono::steady_clock::time_point now,
         taken.push_back(task);
     }
     if (taken.empty()) return false;
+    // A frame runs across the documents of the page: the callbacks of a
+    // parent and of its iframes interleave by document, not in the order
+    // they were asked for. Order this frame's callbacks by the place of
+    // each one's document in the document tree (finding 1711); callbacks of
+    // one document keep the order they were asked for. The documents are
+    // alive while the frame runs -- the callbacks' roots hold them -- so
+    // the walk's purge of dead frame elements is safe.
+    std::stable_sort(taken.begin(), taken.end(), [](const TimerTask& a, const TimerTask& b) {
+        const auto pa = frame_document_path(const_cast<Document*>(a.frame_doc));
+        const auto pb = frame_document_path(const_cast<Document*>(b.frame_doc));
+        return pa < pb;
+    });
     ++m_animation_frames_run;      // the frame, not each callback, is counted
     m_animation_frame_time = now;
     m_animation_frame_cutoff = m_next_sequence;
@@ -458,6 +507,17 @@ size_t EventLoop::turn(std::chrono::steady_clock::time_point now, bool nested) {
     // Without a clock of its own the loop got that for free, so it is spelled
     // out here now that a timer's due time is real (finding 1049).
     std::stable_sort(due_timers.begin(), due_timers.end(), [](const TimerTask& a, const TimerTask& b) {
+        // The frame's callbacks are one frame's, and a frame runs across
+        // the documents of the page: among themselves they are ordered by
+        // the place of each one's document in the document tree, as a
+        // browser interleaves them by document (finding 1711), not by the
+        // time they were asked for. Their place among the other timers is
+        // the frame's own, as before.
+        if (a.is_frame && b.is_frame) {
+            const auto pa = frame_document_path(const_cast<Document*>(a.frame_doc));
+            const auto pb = frame_document_path(const_cast<Document*>(b.frame_doc));
+            if (pa != pb) return pa < pb;
+        }
         if (a.zero_delay != b.zero_delay) return a.zero_delay;
         if (a.trigger_time != b.trigger_time) return a.trigger_time < b.trigger_time;
         return a.sequence < b.sequence;

@@ -3,13 +3,13 @@
 **A page's cost is measured beside Chromium** since Phase 1030
 ([phase](../phases/1030-a-page-s-cost-is-measured-beside-chromium.md),
 [finding](../findings/1030-a-page-that-animates-spends-the-wall-limit.md)):
-`make bench-pages` (`tools/bench/bench_pages.py`) opens six of the real pages
-`tools/real_pages/` freezes — the PEP 8 article, `git-add.html`, Mothereff's
-byte counter and Punycode editor, 2048 and Hextris — and times a fresh engine
-process from the first byte of the file to a painted 800×600 PNG. The same six
-bytes are served to Chromium 158 from a loopback server, timed cold (a fresh
-browser process per run, as the engine is) and warm (one browser, a fresh page
-per run, for context only). Medians of three interleaved runs on
+`make bench-pages` (`tools/bench/bench_pages.py`) opens seven of the real pages
+`tools/real_pages/` freezes — the PEP 8 and PEP 257 articles, `git-add.html`,
+Mothereff's byte counter and Punycode editor, 2048 and Hextris — and times a
+fresh engine process from the first byte of the file to a painted 800×600 PNG.
+The same seven pages are served to Chromium 158 from a loopback server, timed
+cold (a fresh browser process per run, as the engine is) and warm (one browser,
+a fresh page per run, for context only). Medians of three interleaved runs on
 the tree of Phase 1049, which is also where Hextris stopped being a page the
 engine could not time at all: a page is given one counted animation frame, and
 the only thing that stops work always due at once is the pair of 20,000 turns
@@ -28,9 +28,17 @@ a stop for a page that never yields)
 | `hextris` | 11,710 B | 295.3 ms | 1,019.0 ms | 0.29× | 602.1 ms |
 | `punycode` | 992 B | 63.1 ms | 356.4 ms | 0.18× | 131.6 ms |
 
+The table above is the Phase 1030 record. The default set now also includes
+`pep-0257`, another article already named in `tools/real_pages/pages.json`.
+On benchmark commit `7fedec9b8`, three runs gave **140.7 ms** for the
+engine, **526.7 ms** for Chromium cold and **170.5 ms** for Chromium warm;
+the ratio was **0.267×**, with all three Chromium samples complete. Its HTML is
+**28,502 B**. This is an additional diagnostic row, not a replacement for the
+historical measurements above.
+
 The engine's own floor — a one-paragraph page through the same command — is
 **25.5 ms**, so most of a small page's number is the process, not the page.
-Chromium's warm median over the six pages is **160.2 ms**; the
+Chromium's warm median over the six pages in that record is **160.2 ms**; the
 difference between a page's cold and warm numbers is the browser's start-up,
 not the page's work. The ratios are **not** a claim that the frames agree:
 `tools/real_pages/` records 0 exact matches in 19 comparable frames, and this
@@ -83,7 +91,7 @@ mode says whether the engine's Nth frame looks like the reference's, and
 `BENCH_PAGES_MAX_RATIO` exists and `make bench-pages` leaves it empty. When it
 is set the gate fails closed — a missing Chromium sample, a page the wall limit
 stopped, no reference at all, or `--runs 0` is a failure, not a pass — and an ungated run
-that lost samples still reports `chromium_failed_samples` and prints a `*`. Six
+that lost samples still reports `chromium_failed_samples` and prints a `*`. Seven
 pages from five publishers are a diagnostic sample, not an estimate of the
 web; more pages, and a fresh capture of the same five sources, are open. The
 JavaScript lane is still `make bench-js-core`'s: this slice did not change it,
@@ -109,8 +117,9 @@ evaluation would want a hook inside `load_page` and is not here.
 ## Note
 
 `python3 tools/bench/bench_pages.py build/litebird --runs 3` is the run above;
-`--self-test` checks the arithmetic, the page-name-to-file mapping and the
-arguments without an engine. The pages are captured into `build/real-pages`
+`--self-test` checks the arithmetic, the page-name-to-file mapping, the frozen
+manifest entries for the default pages and the arguments without an engine.
+The pages are captured into `build/real-pages`
 from `codeload.github.com` on first use by `tools/real_pages/capture.py`, and
 Chromium is installed into `build/reference` by
 `tools/reference/diff_reference.py`; both are untracked. Nothing is fetched

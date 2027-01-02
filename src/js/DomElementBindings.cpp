@@ -13,6 +13,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <mutex>
+#include <unordered_map>
 
 namespace litebird {
 namespace dom {
@@ -577,10 +579,154 @@ double scroll_view_length(const JsValue& style, const char* name, double basis) 
     return 0;
 }
 
-JsValue scroll_view_result() {
+JsValue scroll_view_result(bool interrupted = false) {
     JsValue result = JsValue::make_object();
-    result.set_property("interrupted", boolean(false));
+    result.set_property("interrupted", boolean(interrupted));
     return result;
+}
+
+// A smooth scroll belongs to its scrolling box, not to the target element.
+// Each scrolling box has its own operation: interrupting the inner box must
+// not cancel an outer box's operation from the same scrollIntoView call.
+struct ScrollViewRequest {
+    Realm* realm{nullptr};
+    std::shared_ptr<PromiseData> data;
+    std::size_t pending{0};
+    bool interrupted{false};
+    bool completed{false};
+};
+
+struct ScrollViewOperation {
+    Realm* realm{nullptr};
+    std::shared_ptr<PromiseData> data;
+    std::shared_ptr<Element> port;
+    double left{0}, top{0};
+    std::shared_ptr<ScrollViewRequest> request;
+    bool changed{false};
+    bool cancelled{false};
+    bool completed{false};
+};
+
+struct ScrollViewMove {
+    std::shared_ptr<Element> element;
+    double left{0}, top{0};
+    bool smooth{false};
+    bool changed{false};
+};
+
+using ScrollViewOperationMap = std::unordered_map<const Element*, std::weak_ptr<ScrollViewOperation>>;
+
+std::mutex& scroll_view_request_mutex() {
+    // The default event loop is intentionally leaked as well; queued callbacks
+    // can outlive static destruction.
+    static auto* mutex = new std::mutex;
+    return *mutex;
+}
+
+ScrollViewOperationMap& scroll_view_requests() {
+    static auto* requests = new ScrollViewOperationMap;
+    return *requests;
+}
+
+void remove_scroll_view_operation(const std::shared_ptr<ScrollViewOperation>& operation) {
+    std::lock_guard<std::mutex> lock(scroll_view_request_mutex());
+    auto& requests = scroll_view_requests();
+    auto it = requests.find(operation->port.get());
+    if (it == requests.end()) return;
+    auto current = it->second.lock();
+    // An older operation's queued callback must not unregister its replacement.
+    if (!current || current == operation) requests.erase(it);
+}
+
+std::shared_ptr<ScrollViewOperation> pending_scroll_view_operation(const Element* port) {
+    std::lock_guard<std::mutex> lock(scroll_view_request_mutex());
+    auto& requests = scroll_view_requests();
+    auto it = requests.find(port);
+    if (it == requests.end()) return nullptr;
+    auto operation = it->second.lock();
+    if (!operation || operation->cancelled || operation->completed) {
+        requests.erase(it);
+        return nullptr;
+    }
+    return operation;
+}
+
+void register_scroll_view_operation(const std::shared_ptr<ScrollViewOperation>& operation) {
+    std::lock_guard<std::mutex> lock(scroll_view_request_mutex());
+    scroll_view_requests()[operation->port.get()] = operation;
+}
+
+void dispatch_scroll_view_event(Realm& realm, Element& element, const char* name) {
+    if (!realm.alive) return;
+    // The root element's accessor and scrollIntoView operate on the page's
+    // viewport, not on an ordinary element scrollport. Chromium targets the
+    // document and bubbles the event through it to the window; in particular,
+    // a window listener still sees document as the target. Keep the event on
+    // that path instead of dispatching a second, unrelated window event.
+    std::shared_ptr<Document> document = element.owner_document();
+    if (document && document == realm.document && document->document_element().get() == &element) {
+        JsValue event = make_event(realm, "Event", name, true, false, {}, true);
+        dispatch(realm, wrap(realm, *document), event, false);
+        return;
+    }
+    JsValue event = make_event(realm, "Event", name, false, false, {}, true);
+    dispatch(realm, wrap(realm, element), event, false);
+}
+
+void settle_scroll_view_operation(const std::shared_ptr<ScrollViewOperation>& operation, bool interrupted) {
+    if (!operation || operation->completed) return;
+    operation->completed = true;
+    Realm* realm = operation->realm;
+    if (realm && realm->alive) Promise::resolve(operation->data, scroll_view_result(interrupted));
+
+    // scrollIntoView waits for every ancestor operation. One interrupted box
+    // makes the aggregate result interrupted, but the other boxes still finish.
+    auto request = operation->request;
+    if (!request || request->completed) return;
+    request->interrupted = request->interrupted || interrupted;
+    if (request->pending > 0) --request->pending;
+    if (request->pending != 0) return;
+    request->completed = true;
+    Realm* request_realm = request->realm;
+    if (request_realm && request_realm->alive)
+        Promise::resolve(request->data, scroll_view_result(request->interrupted));
+}
+
+void cancel_scroll_view_operation(const std::shared_ptr<ScrollViewOperation>& operation) {
+    if (!operation || operation->completed) return;
+    operation->cancelled = true;
+    remove_scroll_view_operation(operation);
+    // Promise reactions remain microtasks; the old queued move will simply
+    // observe cancelled and stop. Other operations on other boxes continue.
+    settle_scroll_view_operation(operation, true);
+}
+
+bool cancel_scroll_view_at(const Element* port) {
+    auto operation = pending_scroll_view_operation(port);
+    if (!operation) return false;
+    cancel_scroll_view_operation(operation);
+    return true;
+}
+
+void finish_scroll_view_operation(const std::shared_ptr<ScrollViewOperation>& operation) {
+    if (!operation || operation->cancelled || operation->completed) return;
+    remove_scroll_view_operation(operation);
+    settle_scroll_view_operation(operation, false);
+    Realm* realm = operation->realm;
+    if (!realm || !realm->alive || !operation->changed) return;
+    // For an element smooth scroll, Chromium 158 resolves the Promise after
+    // its scroll events but before scrollend. Resolve in this task, then queue
+    // scrollend behind it; Promise reactions run between those two tasks.
+    // Viewport-specific completion ordering remains a separate boundary.
+    EventLoop::default_loop().post_task([operation]() {
+        Realm* realm = operation->realm;
+        if (operation->cancelled || !realm || !realm->alive) return;
+        dispatch_scroll_view_event(*realm, *operation->port, "scrollend");
+    });
+}
+
+void queue_scroll_view_completion(const std::shared_ptr<ScrollViewOperation>& operation) {
+    EventLoop::default_loop().post_task([operation]() { finish_scroll_view_operation(operation); });
 }
 
 struct StickyShift {
@@ -1268,37 +1414,50 @@ void setup_element(Iface& I) {
         }
         return new_left != old_left || new_top != old_top;
     };
-    // One `scroll` at the element per change, as a task: Chromium fires it at
-    // the next rendering step, not inside the assignment.
+    // One `scroll` per change, on the element or document viewport path, as a
+    // task: Chromium fires it at the next rendering step, not inside the assignment.
     auto note_scroll = [](Realm& r, Element& el, bool changed) {
         if (!changed) return;
         Realm* realm = &r;
         std::shared_ptr<Element> self = shared(el);
         EventLoop::default_loop().post_task([realm, self]() {
-            if (!realm->alive) return;
-            JsValue event = make_event(*realm, "Event", "scroll", false, false, {}, true);
-            dispatch(*realm, wrap(*realm, *self), event, false);
+            dispatch_scroll_view_event(*realm, *self, "scroll");
+        });
+    };
+    auto note_scroll_end = [](Realm& r, Element& el, bool changed) {
+        if (!changed) return;
+        Realm* realm = &r;
+        std::shared_ptr<Element> self = shared(el);
+        // Queued after note_scroll's task, so the two events retain their order.
+        EventLoop::default_loop().post_task([realm, self]() {
+            dispatch_scroll_view_event(*realm, *self, "scrollend");
         });
     };
     E.accessor("scrollTop",
         [target_of, offset_of](Realm& r, Element& el) {
             return num(std::round(offset_of(el, target_of(r, el), true)));
         },
-        [target_of, offset_of, store, note_scroll, leftward_of](Realm& r, Element& el, const JsValue& value) {
+        [target_of, offset_of, store, note_scroll, note_scroll_end, leftward_of](Realm& r, Element& el, const JsValue& value) {
             const ScrollTarget target = target_of(r, el);
-            const bool changed = store(el, target, offset_of(el, target, false), to_double(value),
+            const double next = to_double(value);
+            cancel_scroll_view_at(&el);
+            const bool changed = store(el, target, offset_of(el, target, false), next,
                                        leftward_of(r, el, target));
             note_scroll(r, el, changed);
+            note_scroll_end(r, el, changed);
         });
     E.accessor("scrollLeft",
         [target_of, offset_of](Realm& r, Element& el) {
             return num(std::round(offset_of(el, target_of(r, el), false)));
         },
-        [target_of, offset_of, store, note_scroll, leftward_of](Realm& r, Element& el, const JsValue& value) {
+        [target_of, offset_of, store, note_scroll, note_scroll_end, leftward_of](Realm& r, Element& el, const JsValue& value) {
             const ScrollTarget target = target_of(r, el);
-            const bool changed = store(el, target, to_double(value), offset_of(el, target, true),
+            const double next = to_double(value);
+            cancel_scroll_view_at(&el);
+            const bool changed = store(el, target, next, offset_of(el, target, true),
                                        leftward_of(r, el, target));
             note_scroll(r, el, changed);
+            note_scroll_end(r, el, changed);
         });
     // `scroll(x, y)` and `scrollTo(x, y)`, or one `{left, top, behavior}`
     // dictionary, whose members move the box only when they are present.
@@ -1307,7 +1466,7 @@ void setup_element(Iface& I) {
     // still answers the old offset to a synchronous read).
     for (const std::string name : {"scroll", "scrollTo", "scrollBy"}) {
         const bool relative = name == "scrollBy";
-        E.method(name.c_str(), 2, [target_of, offset_of, store, note_scroll, leftward_of, relative](
+        E.method(name.c_str(), 2, [target_of, offset_of, store, note_scroll, note_scroll_end, leftward_of, relative](
                                       Realm& r, Element& el, Args args) {
             const ScrollTarget target = target_of(r, el);
             double left = offset_of(el, target, false);
@@ -1336,14 +1495,16 @@ void setup_element(Iface& I) {
             // nothing: WebIDL converts the number to `ScrollOptions`, whose
             // members are then absent, and Chromium keeps both offsets for
             // `scrollTo(5)` and for `scrollTo({left: 7})` alike.
+            cancel_scroll_view_at(&el);
             const bool changed = store(el, target, left, top, leftward_of(r, el, target));
             note_scroll(r, el, changed);
+            note_scroll_end(r, el, changed);
             return undefined();
         });
     }
     // CSSOM View §6/§7: align the target's border box (expanded by its scroll
     // margin) in each ancestor's scrollport, from the innermost outwards.
-    E.method("scrollIntoView", 0, [ensure_element_layout, target_of, offset_of, store, note_scroll, leftward_of](
+    E.method("scrollIntoView", 0, [ensure_element_layout, target_of, offset_of, store, note_scroll, note_scroll_end, leftward_of](
                                           Realm& r, Element& el, Args args) {
         // Promise-returning WebIDL operations reject conversion errors too.
         try {
@@ -1356,8 +1517,9 @@ void setup_element(Iface& I) {
             const double mr = scroll_view_length(target_style, "scroll-margin-right", 0) * target_zoom;
             const double mt = scroll_view_length(target_style, "scroll-margin-top", 0) * target_zoom;
             const double mb = scroll_view_length(target_style, "scroll-margin-bottom", 0) * target_zoom;
-            struct Move { std::shared_ptr<Element> element; double left, top; };
-            std::vector<Move> deferred;
+            std::vector<std::shared_ptr<ScrollViewOperation>> superseded;
+            std::vector<ScrollViewMove> moves;
+            bool has_scroll = false;
             double pending_x = 0, pending_y = 0;
             for (auto at = scroll_view_parent(el); at; at = scroll_view_parent(*at)) {
                 if (!at->is_element()) continue;
@@ -1402,33 +1564,81 @@ void setup_element(Iface& I) {
                                                     options.block), target.limits.height, false);
                 const bool smooth = options.behavior == "smooth" ||
                     (options.behavior == "auto" && to_str(style.get_property("scroll-behavior")) == "smooth");
-                if (smooth && (next_left != old_left || next_top != old_top)) {
-                    // No interpolating animation clock yet. Keep smooth work
-                    // asynchronous and its promise pending until the queued
-                    // move completes; do not change offsets during this call.
-                    deferred.push_back({shared(port), next_left, next_top});
-                    pending_x += (next_left - old_left) * zoom;
-                    pending_y += (next_top - old_top) * zoom;
-                } else {
-                    note_scroll(r, port, store(port, target, next_left, next_top, leftward));
+                auto pending = pending_scroll_view_operation(&port);
+                const bool changed_position = next_left != old_left || next_top != old_top;
+                // An ongoing smooth scroll is itself a reason to perform the
+                // new scroll, even when its requested position is unchanged.
+                if (changed_position || pending) {
+                    if (pending && std::find(superseded.begin(), superseded.end(), pending) == superseded.end())
+                        superseded.push_back(pending);
+                    has_scroll = true;
+                    if (smooth) {
+                        // Interpolation remains a separate follow-up. Keep the
+                        // existing queued jump, but make it cancellable and
+                        // keep its promise pending until that move completes.
+                        moves.push_back({shared(port), next_left, next_top, true, false});
+                        pending_x += (next_left - old_left) * zoom;
+                        pending_y += (next_top - old_top) * zoom;
+                    } else {
+                        ScrollViewMove move{shared(port), next_left, next_top, false, false};
+                        move.changed = store(port, target, next_left, next_top, leftward);
+                        note_scroll(r, port, move.changed);
+                        moves.push_back(std::move(move));
+                    }
                 }
                 if (options.container == "nearest") break;
             }
-            if (deferred.empty()) return Promise::make_resolved(scroll_view_result());
-            auto data = std::make_shared<PromiseData>();
-            JsValue promise = Promise::create_promise_instance(data);
-            Realm* realm = &r;
-            EventLoop::default_loop().post_task([realm, data, deferred = std::move(deferred), target_of, store, note_scroll, leftward_of]() {
-                if (!realm->alive) return;
-                for (const Move& move : deferred) {
-                    if (!move.element->is_connected()) continue;
-                    const ScrollTarget target = target_of(*realm, *move.element);
-                    note_scroll(*realm, *move.element,
-                                store(*move.element, target, move.left, move.top, leftward_of(*realm, *move.element, target)));
-                }
-                Promise::resolve(data, scroll_view_result());
-            });
-            return promise;
+            if (!has_scroll) return Promise::make_resolved(scroll_view_result());
+            // Do not cancel until all ancestor positions have been computed.
+            // Each old operation belongs to one port, so an inner interruption
+            // leaves an outer operation from the same request running.
+            for (const auto& old : superseded) cancel_scroll_view_operation(old);
+            std::size_t smooth_count = 0;
+            for (const auto& move : moves) if (move.smooth) ++smooth_count;
+            // Instant operations have already finished when their Promise is
+            // returned. Queue their scrollend behind the already queued scroll
+            // events; a mixed request still waits for its smooth operations.
+            for (const auto& move : moves) {
+                if (!move.smooth && move.changed) note_scroll_end(r, *move.element, true);
+            }
+            if (smooth_count == 0) {
+                // Chromium runs an element instant scroll's Promise reactions
+                // before the queued scroll and scrollend events.
+                return Promise::make_resolved(scroll_view_result());
+            }
+            auto request = std::make_shared<ScrollViewRequest>();
+            request->realm = &r;
+            request->data = std::make_shared<PromiseData>();
+            request->pending = smooth_count;
+            for (const auto& move : moves) {
+                if (!move.smooth) continue;
+                auto operation = std::make_shared<ScrollViewOperation>();
+                operation->realm = &r;
+                operation->data = std::make_shared<PromiseData>();
+                operation->port = move.element;
+                operation->left = move.left;
+                operation->top = move.top;
+                operation->request = request;
+                register_scroll_view_operation(operation);
+                EventLoop::default_loop().post_task([operation, target_of, store, note_scroll, leftward_of]() {
+                    if (operation->cancelled) return;
+                    Realm* realm = operation->realm;
+                    if (!realm || !realm->alive) {
+                        finish_scroll_view_operation(operation);
+                        return;
+                    }
+                    if (operation->port->is_connected()) {
+                        const ScrollTarget target = target_of(*realm, *operation->port);
+                        operation->changed = store(*operation->port, target, operation->left, operation->top,
+                                                   leftward_of(*realm, *operation->port, target));
+                        note_scroll(*realm, *operation->port, operation->changed);
+                    }
+                    // Queue resolution behind the scroll event. Its completion
+                    // task then queues scrollend behind the Promise reactions.
+                    queue_scroll_view_completion(operation);
+                });
+            }
+            return Promise::create_promise_instance(request->data);
         } catch (const JsThrow& error) {
             return Promise::make_rejected(error.value);
         }

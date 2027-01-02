@@ -23,12 +23,18 @@ land with a lander-written row; this phase need not repair transformed geometry.
   the new operation then scrolls20 instead of zero. Its `LOST1` is an existing
   geometry fault exposed by a newly working operation, explicitly classified
   to land with a lander-written row, not a claim of no regression.
-- **Smooth animation and interruption.** The new operation queues one move
-  and settles its Promise afterward. It has no interpolated frames, no
-  superseding-request cancellation or `{interrupted:true}` accounting, and
-  no scrollend event. Existing `scrollTo`/`scrollBy` still have their earlier
-  synchronous-smooth and return-value limitations. A shared animation clock
-  should connect the APIs rather than adding a separate clock just here.
+- **Smooth animation and interruption — Phase 1774 bounded slice.**
+  [Phase 1774](../phases/1774-scroll-into-view-interruption.md) and
+  [finding 1774](../findings/1774-one-interrupted-ancestor-cancelled-the-whole-scrollintoview.md)
+  add per-scrollport supersession and cancellation, `{interrupted:true}`
+  results, aggregate ancestor completion, and `scrollend`. Viewport events
+  bubble from `document` through `window` with `document` as the target.
+  Smooth movement remains one queued jump: interpolated frames and a shared
+  animation clock are still open. Existing `scrollTo`/`scrollBy` retain their
+  earlier synchronous-smooth and return-value limitations, general same-task
+  scroll-event coalescing remains outside this slice, and coordinated
+  visual-viewport behavior and viewport-specific Promise/event timing remain
+  separate.
 - **Logical/negative ranges.** Alignment currently uses physical x/y for
   horizontal-tb, rightward scrolling. RTL's negative origin and vertical
   writing modes still need the scrolling-area/offset layer to represent their
@@ -45,7 +51,8 @@ scrolling extent remain separate work from this operation.
 ## Files
 
 `src/js/DomElementBindings.cpp`, `src/layout/LayoutTree.cpp`, the scrolling
-area/offset representation and the independent fixture above.
+area/offset representation, the independent fixture above, and the Phase 1774
+focused suites.
 
 ## Reference
 

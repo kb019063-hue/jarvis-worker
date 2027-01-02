@@ -360,43 +360,32 @@ dom/events/scrolling/scroll-cross-origin-iframes.html	(harness)	no-scroll-animat
 dom/events/scrolling/scroll-cross-origin-iframes.html	Verify sibling cross-origin iframes can wheel-scroll.	no-scroll-animation
 dom/events/scrolling/scroll-event-fired-to-iframe.html	scrollX and scrollY should fire scroll event.	no-scroll-animation
 dom/events/scrolling/scroll-event-fired-to-iframe.html	scrollX and scrollY when scrolling above maximum Scroll.	no-scroll-animation
-dom/events/scrolling/scroll-event-not-fired-on-ancestor-style-change.html	(harness)	no-scroll-animation
-dom/events/scrolling/scroll-event-not-fired-on-ancestor-style-change.html	Setting and removing 'overflow' on an ancestor fires no scroll event.	no-scroll-animation
 dom/events/scrolling/scroll-events-fired-once-per-frame-across-display-none.html	Only one scroll event fires when scrolling, toggling display: none, and scrolling again in the same frame	no-scroll-animation
 dom/events/scrolling/scroll-events-fired-once-per-frame-across-display-none.html	Only one scrollend event fires when scrolling, toggling display: none, and scrolling again in the same frame	no-scroll-animation
 dom/events/scrolling/scrollIntoView-in-onscroll-to-sticky.html	scrollIntoView-in-onscroll-to-sticky	no-user-input-channel
-dom/events/scrolling/scrollend-event-fired-after-instant-scroll-in-microtask.html	(harness)	no-scroll-animation
-dom/events/scrolling/scrollend-event-fired-after-instant-scroll-in-microtask.html	scrolling state is false at the end of the test	no-scroll-animation
 dom/events/scrolling/scrollend-event-fired-after-layout-clamping.html	scrollend event fires when layout clamps scroll offset	no-scroll-animation
 dom/events/scrolling/scrollend-event-fired-after-sequence-of-scrolls.tentative.html	Move down, up and down again, receive scrollend event only once	no-scroll-animation
 dom/events/scrolling/scrollend-event-fired-after-sequence-of-scrolls.tentative.html	Move right, left and right again, receive scrollend event only once	no-scroll-animation
 dom/events/scrolling/scrollend-event-fired-after-snap.html	Tests that scrollend is fired after fling snap animation completion.	no-user-input-channel
 dom/events/scrolling/scrollend-event-fired-after-snap.html	Tests that scrollend is fired after scroll snap animation completion.	no-user-input-channel
 dom/events/scrolling/scrollend-event-fired-for-mandatory-snap-point-after-load.html	scrollend event fired after load for mandatory snap point	no-scroll-animation
-dom/events/scrolling/scrollend-event-fired-for-programmatic-scroll.html	(harness)	no-scroll-animation
 dom/events/scrolling/scrollend-event-fired-for-programmatic-scroll.html	Tests scrollend event for calling scrollBy with behavior 'auto' on root.	no-scroll-animation
 dom/events/scrolling/scrollend-event-fired-for-programmatic-scroll.html	Tests scrollend event for calling scrollBy with behavior 'auto' on subframe.	no-scroll-animation
 dom/events/scrolling/scrollend-event-fired-for-programmatic-scroll.html	Tests scrollend event for calling scrollBy with behavior 'smooth' on root.	no-scroll-animation
 dom/events/scrolling/scrollend-event-fired-for-programmatic-scroll.html	Tests scrollend event for calling scrollBy with behavior 'smooth' on subframe.	no-scroll-animation
 dom/events/scrolling/scrollend-event-fired-for-programmatic-scroll.html	Tests scrollend event for calling scrollTo with behavior 'auto' on root.	no-scroll-animation
-dom/events/scrolling/scrollend-event-fired-for-programmatic-scroll.html	Tests scrollend event for calling scrollTo with behavior 'auto' on subframe.	no-scroll-animation
 dom/events/scrolling/scrollend-event-fired-for-programmatic-scroll.html	Tests scrollend event for calling scrollTo with behavior 'smooth' on root.	no-scroll-animation
 dom/events/scrolling/scrollend-event-fired-for-programmatic-scroll.html	Tests scrollend event for calling scrollTo with behavior 'smooth' on subframe.	no-scroll-animation
-dom/events/scrolling/scrollend-event-fired-for-scroll-attr-change.html	(harness)	no-scroll-animation
 dom/events/scrolling/scrollend-event-fired-for-scroll-attr-change.html	Tests scrollend event for [scrollLeft] behavior:'auto' on root.	no-scroll-animation
 dom/events/scrolling/scrollend-event-fired-for-scroll-attr-change.html	Tests scrollend event for [scrollLeft] behavior:'auto' on subframe.	no-scroll-animation
 dom/events/scrolling/scrollend-event-fired-for-scroll-attr-change.html	Tests scrollend event for [scrollLeft] behavior:'smooth' on root.	no-scroll-animation
-dom/events/scrolling/scrollend-event-fired-for-scroll-attr-change.html	Tests scrollend event for [scrollLeft] behavior:'smooth' on subframe.	no-scroll-animation
 dom/events/scrolling/scrollend-event-fired-for-scroll-attr-change.html	Tests scrollend event for [scrollTop] behavior:'auto' on root.	no-scroll-animation
 dom/events/scrolling/scrollend-event-fired-for-scroll-attr-change.html	Tests scrollend event for [scrollTop] behavior:'auto' on subframe.	no-scroll-animation
 dom/events/scrolling/scrollend-event-fired-for-scroll-attr-change.html	Tests scrollend event for [scrollTop] behavior:'smooth' on root.	no-scroll-animation
-dom/events/scrolling/scrollend-event-fired-for-scroll-attr-change.html	Tests scrollend event for [scrollTop] behavior:'smooth' on subframe.	no-scroll-animation
-dom/events/scrolling/scrollend-event-fired-for-scrollIntoView.html	(harness)	no-scroll-animation
 dom/events/scrolling/scrollend-event-fired-to-document.html	(harness)	no-scroll-animation
 dom/events/scrolling/scrollend-event-fired-to-document.html	testing, horizontal	no-scroll-animation
 dom/events/scrolling/scrollend-event-fired-to-document.html	testing, vertical	no-scroll-animation
 dom/events/scrolling/scrollend-event-fired-to-element-with-overscroll-behavior.html	Tests that the scroll is not propagated beyond div with non-auto overscroll-behavior.	no-scroll-animation
-dom/events/scrolling/scrollend-event-fired-to-window.html	(harness)	no-scroll-animation
 dom/events/scrolling/scrollend-event-fired-to-window.html	testing, vertical	no-scroll-animation
 dom/events/scrolling/scrollend-event-fires-for-repeat-key-ending-after-scroll-container-end-is-reached.html	scrollend event is fired after repeated Page Down key presses reach the end of the scroll region.	no-scroll-animation
 dom/events/scrolling/scrollend-event-fires-on-visual-viewport.html	(harness)	no-scroll-animation
@@ -483,7 +472,9 @@ dom/events/handler-count.html	(harness)	no-user-input-channel
 dom/events/Event-dispatch-on-disabled-elements.html	glob:CSS Transitions*	no-animation-timeline
 dom/events/Event-dispatch-on-disabled-elements.html	glob:CSS Animation*	no-animation-timeline
 dom/events/Event-dispatch-on-disabled-elements.html	glob:Real clicks on disabled*	no-user-input-channel
-dom/events/scrolling/scrollend-event-fired-for-scrollIntoView.html	glob:Tests scrollend event for*	no-scroll-animation
+dom/events/scrolling/scrollend-event-fired-for-scrollIntoView.html	Tests scrollend event for scrollIntoView with behavior 'auto' on root.	no-scroll-animation
+dom/events/scrolling/scrollend-event-fired-for-scrollIntoView.html	Tests scrollend event for scrollIntoView with behavior 'smooth' on root.	no-scroll-animation
+dom/events/scrolling/scrollend-event-fired-for-scrollIntoView.html	Tests scrollend event for nested scrollIntoView.	no-scroll-animation
 url/historical.any.js	(harness)	no-browsing-context
 url/idlharness.any.js	(harness)	no-idlharness
 url/url-constructor.any.js	(harness)	variant-not-run

@@ -35,9 +35,12 @@ delivery instead of inherited from a discarded context.
   `NetworkError` (*"… Document is already detached."*) and leaves the object
   DONE, and a request in flight when the frame went fires nothing and stays
   OPENED — measured, and identical to Chromium 158.0.0 on every line.
-- A plain `EventTarget` of a detached realm (an `AbortSignal`'s own
-  `addEventListener`, a `MessagePort` used as an event target by the page) —
-  Phase 1111 lists it as unmeasured.
+- **A plain `EventTarget` of a detached realm, done in Phase 1803**
+  ([phase](../phases/1803-a-plain-eventtarget-of-a-detached-realm-runs-no-listener.md),
+  [finding](../findings/1803-a-plain-eventtarget-of-a-detached-realm.md)): any
+  target of that realm — an `EventTarget`, an `AbortSignal`, a `MessagePort` —
+  takes a dispatch and runs no listener, whichever realm the listener was made
+  in, and eight listed `dom/events` subtests pass with it.
 - The canvas context-loss, the interface-object hiding (`frame.contentWindow.Event`
   is not `undefined` where a browser's removed frame has no such object) and
   the 32-realm cap — the rest of row 1111.

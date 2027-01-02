@@ -79,7 +79,7 @@
    "note": "the web-platform-tests url resources in tests/url: 904 parsing cases and 284 setter cases; re-measured 3 December 2026 on the tree of Phase 722 (#732): 1,188 of 1,188, unchanged"
   },
   "wpt": {
-   "pass": 20336,
+   "pass": 20339,
    "of": 20856,
    "command": "make wpt",
    "date": "2026-12-31",

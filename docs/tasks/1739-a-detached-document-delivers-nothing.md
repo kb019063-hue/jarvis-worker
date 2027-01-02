@@ -41,6 +41,10 @@ delivery instead of inherited from a discarded context.
   target of that realm — an `EventTarget`, an `AbortSignal`, a `MessagePort` —
   takes a dispatch and runs no listener, whichever realm the listener was made
   in, and eight listed `dom/events` subtests pass with it.
+  Phase [1816](../phases/1816-a-dispatch-is-re-judged-as-it-is-walked.md)
+  asks the same question again at every listener, so the one that removes the
+  frame takes the listeners after it with it, on the target and on the rest of
+  the path — three more `dom/events` subtests ([finding 1816](../findings/1816-a-dispatch-is-re-judged-as-it-is-walked.md)).
 - The canvas context-loss, the interface-object hiding (`frame.contentWindow.Event`
   is not `undefined` where a browser's removed frame has no such object) and
   the 32-realm cap — the rest of row 1111.

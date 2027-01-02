@@ -29,7 +29,7 @@ tree or a claim that assistive technology can read the page.
   mutation invalidation, measured by 95 Chromium snapshots (0 lost).
 - Remaining `ElementInternals` members: array-valued ARIA defaults,
   form association/values/validity/labels and custom states. The single-element
-  `ariaActiveDescendantElement` stored default is being added in
+  `ariaActiveDescendantElement` stored default is provided by
   [Phase 1804](../phases/1804-internals-active-descendant-default.md): a branded,
   nullable Element setter and weak relationship independent of host attributes.
   Its measured Chromium getter is unfiltered across tree/document moves;

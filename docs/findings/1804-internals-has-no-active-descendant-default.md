@@ -10,8 +10,13 @@ Phase 1804 adds that single typed stored default, with weak target ownership,
 correctly named branded accessors and atomic nullable Element conversion.
 The independent Chromium 158 trial reports 105 snapshots, 95 mended and
 zero lost. The new native suite and 1511/1605/1638 regressions pass, including
-weak-target expiry and host/self-cycle collection. Broader verification is
-still in progress; no ready handoff is claimed.
+weak-target expiry and host/self-cycle collection. After reconciliation with
+main `6fe8e8b`, these checks pass again, along with 1810/906 and all eight
+ordinary corpus/differential targets. The full local native run fails a
+different unchanged browser-server history assertion near sandbox headroom;
+one isolated pass is not a causal explanation. The separate discovery task
+retains that failed-run evidence. Final normal CI and full landing coverage
+remain gates, not implied passes from the feature's focused checks.
 
 Scope semantics are not presented as standards agreement: Chromium's getter
 returns the assigned private default across documents and disconnected or

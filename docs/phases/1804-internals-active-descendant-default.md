@@ -308,3 +308,56 @@ normal test binary
 `3d743594a72c295eeff8f43cba520d17b8ab72c045f95b94f97c343c8cf0e786`.
 Genuine passing normal CI and full sanitizer/deep landing coverage remain
 required; isolated checks or older-revision fuzz do not replace them.
+
+### Fresh browser, ordinary differential and cost evidence on merged code
+
+Reconciled code `edd18bdeb` (evidence-only checkpoint `9d0b7bf8f`), fresh
+Chromium 158 rather than inherited output files: actual separate-main
+three-way trial **105 lines, 95 mended, LOST 0**, branch differs on zero.
+Older 1511/1533/1577/1605/1638 pages again match on both binaries in all
+**1633 snapshots**, no lost or mended old line. Original string-reflection
+page again matches **238/238** with freshly installed jsdom 31.0.0. jsdom's
+unsupported new-member behavior is not used as corroboration.
+
+All eight original normal targets run sequentially and exit 0:
+
+| Target | Reconciled-tree actual result | Seconds |
+| --- | --- | ---: |
+| conformance | 1973/1973 HTML trees | 6.023 |
+| js-conformance | 1203/1203; everyday 90/90 | 13.706 |
+| dom-conformance | 678/678; everyday 68/68 | 2.507 |
+| url-conformance | 1188/1188 | 0.140 |
+| xml-conformance | 1718/1718 counted; 2585 documents, 261 canonical forms | 4.155 |
+| wpt | 20336/20856; 520 listed failures, zero unlisted, 521 files | 21.366 |
+| diff-trees | Four 1500-page corrected-parse5 sets, zero differences | 30.598 |
+| diff-xml | 4000 documents, zero agreement-rule differences; 3000 round trips | 8.312 |
+
+This phase does not claim the gain from inherited main changes as its own.
+No new floor/corpus/ledger/count change accompanies these results.
+
+Cost is measured again, with all other checks stopped, three 2000-pair batches
+and explicit GC between batches, using two identical fresh-main binaries:
+
+| Workload median ms | Main copy 1 | Main copy 2 | Reconciled implementation |
+| --- | ---: | ---: | ---: |
+| Internals default write/read | 0.935 | 0.930 | 1.495 |
+| Existing Element reference control | 2.155 | 2.100 | 2.085 |
+| Existing internals string control | 1.425 | 1.445 | 1.395 |
+
+The added work remains about 0.56 ms per 2000 pairs against an untyped
+expando, **not equivalent native work or a performance improvement**. Old
+controls move by a few percent and support no broad performance guarantee.
+
+No fresh local sanitizer-unit or deep run is attempted. The seven sanitizer
+CLI fuzz parts and 105-snapshot sanitizer CLI pass earlier in this document
+belong to **pre-reconciliation production code `14738ba`**, not the merged
+tree; they must not be relabelled as fresh. Main's landed combined tree passed
+full run 53296192491, but that does not verify this added feature. Passing
+normal final-head CI and full changed-tree landing-lot coverage, including
+unit/sanitizer/deep/fuzz, remain mandatory. Known native-TU headroom and the
+new near-limit whole-normal observation are not bypassed with a manual
+harness, environment override, unsafe repeated compile/run, or altered test.
+
+The final non-skip verification push is prepared only after source/doc/suite
+checks and latest PR comments are read. The PR remains draft/WIP until its
+own genuine normal CI completes green; no self merge at any point.

@@ -327,6 +327,8 @@ void setup_mutation_observer(Iface& I) {
 struct InternalsState : JsExotic {
     JsValue target;
     std::unordered_map<std::string, std::string> defaults;
+    // Explicit ARIA element relationships do not own detached targets.
+    std::weak_ptr<Element> active_descendant_default;
     void trace(Heap& heap) override { heap.mark_value(target); }
 };
 
@@ -343,6 +345,31 @@ struct InternalsRoots {
 };
 
 void setup_element_internals(Iface& I) {
+    define_accessor_value(I.proto, "ariaActiveDescendantElement",
+        make_function(I.realm, "get ariaActiveDescendantElement", 0, [](Realm& r, Args) {
+            const auto& state = this_state<InternalsState>("ElementInternals");
+            // Internals defaults are private stored relationships, not the
+            // host Element's attribute/explicit-reference state. Chromium
+            // returns the assigned default across scope changes; HTML's
+            // unsettled scope-policy discrepancy is recorded in Phase 1804.
+            return wrap(r, state.active_descendant_default.lock());
+        }),
+        make_function(I.realm, "set ariaActiveDescendantElement", 1, [](Realm&, Args args) {
+            const JsValue& value = js_arg(args, 0);
+            const JsValue receiver = JsValue::current_this();
+            InternalsRoots roots{&receiver, &value};
+            auto& state = this_state<InternalsState>("ElementInternals");
+            if (value.is_nullish()) {
+                state.active_descendant_default.reset();
+                return undefined();
+            }
+            Node* element = node_ptr(value);
+            if (!element || !element->is_element()) {
+                js_throw_type_error("ariaActiveDescendantElement must be an Element or null.");
+            }
+            state.active_descendant_default = std::static_pointer_cast<Element>(element->shared_from_this());
+            return undefined();
+        }));
     I.getter("shadowRoot", [](Realm& r) {
         const auto& state = this_state<InternalsState>("ElementInternals");
         Node* target = node_ptr(state.target);

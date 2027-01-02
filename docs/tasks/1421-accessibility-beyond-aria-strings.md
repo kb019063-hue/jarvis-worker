@@ -27,14 +27,20 @@ tree or a claim that assistive technology can read the page.
   [Phase 1511](../phases/1511-element-active-descendant-reference.md): ID lookup,
   explicit weak references, current tree-scope checks and null-namespace
   mutation invalidation, measured by 95 Chromium snapshots (0 lost).
-- Remaining `ElementInternals` members: Element/array-valued ARIA defaults,
-  form association/values/validity/labels and custom states.
+- Remaining `ElementInternals` members: array-valued ARIA defaults,
+  form association/values/validity/labels and custom states. The single-element
+  `ariaActiveDescendantElement` stored default is provided by
+  [Phase 1804](../phases/1804-internals-active-descendant-default.md): a branded,
+  nullable Element setter and weak relationship independent of host attributes.
+  Its measured Chromium getter is unfiltered across tree/document moves;
+  convergence with HTML's shared scope algorithm and open proposal 8932 is
+  unresolved, not claimed as completed normative reference reflection.
   [Phase 1638](../phases/1638-element-internals-shadow-root.md) adds read-only
   shadow-root access with creation-time availability gating, including eligible
-  closed roots without changing the host's public getter. Verification is
-  blocked by a full-suite worker assertion reproduced on a clean base control
-  ([task](1638-worker-startup-fails-after-the-full-suite.md)); the PR remains
-  draft/WIP. Declarative shadow parsing remains open.
+  closed roots without changing the host's public getter. It landed after full
+  landing-lot CI passed all 22 jobs, including both sanitizer-unit halves;
+  historical runtime/headroom causal tasks remain open. Declarative shadow
+  parsing remains open.
   [Phase 1605](../phases/1605-element-internals-aria-string-defaults.md) adds
   eligible autonomous custom-element attachment and the 44 nullable raw-string
   defaults (`role` plus string ARIAMixin members), independent of host content

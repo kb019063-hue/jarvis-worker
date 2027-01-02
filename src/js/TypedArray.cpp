@@ -1894,6 +1894,206 @@ void install_shared_array_buffer(JsIntrinsics& intrinsics, JsEnvironment& global
 }
 
 // ---------------------------------------------------------------------------
+// Atomics
+// ---------------------------------------------------------------------------
+// §25.4 The Atomics object: the shared-memory read-modify-write operations on
+// the integer elements of a typed array backed by a SharedArrayBuffer. It is a
+// plain object, not a constructor.
+//
+// The index argument is ToInteger plus a range check against the view's own
+// length, not ToIndex: a fractional or non-numeric index truncates or becomes
+// 0, and only a negative or too-large one is a RangeError. The arithmetic
+// runs in the element's own width -- the integer element types compute in
+// 32-bit and store through the element's conversion (so Int8 `add` of 100 +
+// 100 stores -56 and returns 100), and the BigInt element types compute on the
+// raw 64-bit limbs and return the old value as a BigInt. Every modify operation
+// returns the value the cell held before the write.
+
+/// Validates the receiver of an Atomics operation and returns its view. The
+/// buffer must be shared and the element type an integer one; a non-typed-array
+/// receiver, a detached or out-of-bounds view, a non-shared buffer, or a float
+/// element type is a TypeError, matching ValidateAtomicAccess (§25.4.1).
+std::shared_ptr<TypedArrayData> validate_atomic_view(const JsValue& value) {
+    auto data = view_of(value);
+    if (!data)
+        js_throw_type_error("Atomics: receiver is not a typed array");
+    if (is_out_of_bounds(*data))
+        js_throw_type_error("Atomics: the buffer was detached or resized out of bounds");
+    if (!data->buffer || !data->buffer->shared)
+        js_throw_type_error("Atomics: typed array is not backed by a shared array buffer");
+    if (data->type == ElementType::Float32 || data->type == ElementType::Float64)
+        js_throw_type_error("Atomics: typed array element type is not an integer");
+    return data;
+}
+
+/// ToInteger plus a range check against the view's own length. The view's
+/// length, not the buffer's, is what bounds the index: a two-element subarray
+/// rejects index 2 even though the buffer holds more bytes.
+std::size_t atomic_index(const std::shared_ptr<TypedArrayData>& view, const JsValue& value) {
+    const double index = js_to_integer(js_to_number(value));
+    const double length = static_cast<double>(effective_length(*view));
+    if (index < 0 || index >= length)
+        js_throw_range_error("Atomics: index is out of range");
+    return static_cast<std::size_t>(index);
+}
+
+/// The byte address of element `index` of `view`.
+uint8_t* atomic_base(const std::shared_ptr<TypedArrayData>& view, std::size_t index) {
+    return elements_of(*view) + index * static_cast<std::size_t>(element_size(view->type));
+}
+
+/// Read-modify-write: loads the old value, computes the new value with
+/// `compute`, stores it, and returns the old value. `compute` is a generic
+/// lambda called with the raw old and coerced value -- uint32_t for the integer
+/// element types, uint64_t for the BigInt element types, both unsigned so the
+/// arithmetic wraps without the signed-overflow the standard's 32-bit
+/// arithmetic would otherwise have. The result is handed to `store_element`,
+/// whose per-type conversion applies the element's own width.
+template <typename Fn>
+JsValue atomic_modify(uint8_t* base, ElementType type, const JsValue& value, Fn compute) {
+    if (is_bigint_element(type)) {
+        std::uint64_t old_raw = load_bigint_raw(base);
+        std::uint64_t val_raw = bigint_to_uint64(to_bigint_element(value));
+        std::uint64_t new_raw = compute(old_raw, val_raw);
+        store_bigint_raw(base, new_raw);
+        return raw_to_bigint_js(old_raw, type == ElementType::BigInt64);
+    }
+    const double old_loaded = load_element(base, type);
+    const std::uint32_t old_u32 = static_cast<std::uint32_t>(to_int32(old_loaded));
+    const std::uint32_t val_u32 = static_cast<std::uint32_t>(to_int32(js_to_number(value)));
+    const std::uint32_t new_u32 = compute(old_u32, val_u32);
+    store_element(base, type, static_cast<double>(new_u32));
+    return JsValue::make_number(old_loaded);
+}
+
+void install_atomics(JsIntrinsics& intrinsics, JsEnvironment& global) {
+    (void)intrinsics;  // the object's prototype comes from make_object's realm
+    JsValue atomics = JsValue::make_object();
+    auto def = [&](const char* name, JsValue fn) {
+        atomics.define_property(name, fn, PropertyMap::Hidden);
+    };
+
+    def("load", js_make_method("load", 2, [](Args args) {
+        auto view = validate_atomic_view(js_arg(args, 0));
+        std::size_t index = atomic_index(view, js_arg(args, 1));
+        return load_element_value(atomic_base(view, index), view->type);
+    }));
+    def("store", js_make_method("store", 3, [](Args args) {
+        auto view = validate_atomic_view(js_arg(args, 0));
+        std::size_t index = atomic_index(view, js_arg(args, 1));
+        uint8_t* base = atomic_base(view, index);
+        CoercedElement coerced = coerce_element(view->type, js_arg(args, 2));
+        store_coerced_element(base, view->type, coerced);
+        return JsValue::make_undefined();
+    }));
+    def("add", js_make_method("add", 3, [](Args args) {
+        auto view = validate_atomic_view(js_arg(args, 0));
+        std::size_t index = atomic_index(view, js_arg(args, 1));
+        return atomic_modify(atomic_base(view, index), view->type, js_arg(args, 2),
+                             [](auto a, auto b) { return a + b; });
+    }));
+    def("sub", js_make_method("sub", 3, [](Args args) {
+        auto view = validate_atomic_view(js_arg(args, 0));
+        std::size_t index = atomic_index(view, js_arg(args, 1));
+        return atomic_modify(atomic_base(view, index), view->type, js_arg(args, 2),
+                             [](auto a, auto b) { return a - b; });
+    }));
+    def("and", js_make_method("and", 3, [](Args args) {
+        auto view = validate_atomic_view(js_arg(args, 0));
+        std::size_t index = atomic_index(view, js_arg(args, 1));
+        return atomic_modify(atomic_base(view, index), view->type, js_arg(args, 2),
+                             [](auto a, auto b) { return a & b; });
+    }));
+    def("or", js_make_method("or", 3, [](Args args) {
+        auto view = validate_atomic_view(js_arg(args, 0));
+        std::size_t index = atomic_index(view, js_arg(args, 1));
+        return atomic_modify(atomic_base(view, index), view->type, js_arg(args, 2),
+                             [](auto a, auto b) { return a | b; });
+    }));
+    def("xor", js_make_method("xor", 3, [](Args args) {
+        auto view = validate_atomic_view(js_arg(args, 0));
+        std::size_t index = atomic_index(view, js_arg(args, 1));
+        return atomic_modify(atomic_base(view, index), view->type, js_arg(args, 2),
+                             [](auto a, auto b) { return a ^ b; });
+    }));
+    def("exchange", js_make_method("exchange", 3, [](Args args) {
+        auto view = validate_atomic_view(js_arg(args, 0));
+        std::size_t index = atomic_index(view, js_arg(args, 1));
+        return atomic_modify(atomic_base(view, index), view->type, js_arg(args, 2),
+                             [](auto, auto b) { return b; });
+    }));
+    def("compareExchange", js_make_method("compareExchange", 4, [](Args args) {
+        auto view = validate_atomic_view(js_arg(args, 0));
+        std::size_t index = atomic_index(view, js_arg(args, 1));
+        uint8_t* base = atomic_base(view, index);
+        const JsValue& expected = js_arg(args, 2);
+        const JsValue& value = js_arg(args, 3);
+        if (is_bigint_element(view->type)) {
+            std::uint64_t old_raw = load_bigint_raw(base);
+            std::uint64_t expected_raw = bigint_to_uint64(to_bigint_element(expected));
+            if (old_raw == expected_raw)
+                store_bigint_raw(base, bigint_to_uint64(to_bigint_element(value)));
+            return raw_to_bigint_js(old_raw, view->type == ElementType::BigInt64);
+        }
+        const double old_loaded = load_element(base, view->type);
+        if (to_int32(old_loaded) == to_int32(js_to_number(expected)))
+            store_element(base, view->type, js_to_number(value));
+        return JsValue::make_number(old_loaded);
+    }));
+    def("isLockFree", js_make_method("isLockFree", 1, [](Args args) {
+        const double n = js_to_number(js_arg(args, 0));
+        return JsValue::make_boolean(n == 1 || n == 2 || n == 4 || n == 8);
+    }));
+    def("wait", js_make_method("wait", 4, [](Args args) {
+        auto view = validate_atomic_view(js_arg(args, 0));
+        std::size_t index = atomic_index(view, js_arg(args, 1));
+        uint8_t* base = atomic_base(view, index);
+        // Compare the cell with the expected value; a mismatch returns
+        // "not-equal" without waiting.
+        bool equal;
+        if (is_bigint_element(view->type)) {
+            std::uint64_t old_raw = load_bigint_raw(base);
+            equal = old_raw == bigint_to_uint64(to_bigint_element(js_arg(args, 2)));
+        } else {
+            equal = to_int32(load_element(base, view->type)) == to_int32(js_to_number(js_arg(args, 2)));
+        }
+        if (!equal) return JsValue::make_string("not-equal");
+        // A real wait blocks until another agent notifies the cell or the
+        // timeout expires. This engine keeps no agent/waiter list, so it can
+        // only report the timeout rather than block the interpreter.
+        return JsValue::make_string("timed-out");
+    }));
+    def("waitAsync", js_make_method("waitAsync", 4, [](Args args) {
+        auto view = validate_atomic_view(js_arg(args, 0));
+        std::size_t index = atomic_index(view, js_arg(args, 1));
+        uint8_t* base = atomic_base(view, index);
+        bool equal;
+        if (is_bigint_element(view->type)) {
+            std::uint64_t old_raw = load_bigint_raw(base);
+            equal = old_raw == bigint_to_uint64(to_bigint_element(js_arg(args, 2)));
+        } else {
+            equal = to_int32(load_element(base, view->type)) == to_int32(js_to_number(js_arg(args, 2)));
+        }
+        JsValue result = JsValue::make_object();
+        result.define_property("async", JsValue::make_boolean(false), PropertyMap::Default);
+        result.define_property("value", JsValue::make_string(equal ? "timed-out" : "not-equal"),
+                               PropertyMap::Default);
+        return result;
+    }));
+    def("notify", js_make_method("notify", 3, [](Args args) {
+        auto view = validate_atomic_view(js_arg(args, 0));
+        atomic_index(view, js_arg(args, 1));
+        // No agent is ever registered as a waiter -- wait and waitAsync do not
+        // block -- so the count of waiters woken is always zero.
+        return JsValue::make_number(0);
+    }));
+
+    atomics.define_property("@@\x01toStringTag", JsValue::make_string("Atomics"),
+                            PropertyMap::Configurable);
+    global.define("Atomics", atomics);
+}
+
+// ---------------------------------------------------------------------------
 // %TypedArray%.from and %TypedArray%.of
 // ---------------------------------------------------------------------------
 
@@ -3627,6 +3827,7 @@ void install_typed_array_builtins(JsEnvironment& global) {
     JsIntrinsics& intrinsics = JsIntrinsics::get();
     install_array_buffer(intrinsics, global);
     install_shared_array_buffer(intrinsics, global);
+    install_atomics(intrinsics, global);
     install_data_view(intrinsics, global);
     install_typed_array_prototype(intrinsics, global);
     install_one(global, ElementType::Int8);

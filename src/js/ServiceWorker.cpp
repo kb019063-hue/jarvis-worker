@@ -1496,6 +1496,13 @@ void sw_thread_main(std::shared_ptr<SWWorkerRecord> worker,
                 make_worker_redundant(worker, record);
                 return;
             }
+            // State before publication: the slots are read from page
+            // threads under this record's mutex and the state under the
+            // worker's, in separate JS reads, so publishing first would
+            // let a reader see the active slot holding a worker still
+            // "activating". Set the state first and the active slot
+            // never holds a worker that is not activated.
+            set_worker_state(worker, "activated");
             std::shared_ptr<SWWorkerRecord> previous;
             std::shared_ptr<SWWorkerRecord> replaced_waiting;
             {
@@ -1507,7 +1514,6 @@ void sw_thread_main(std::shared_ptr<SWWorkerRecord> worker,
                 record->waiting = nullptr;
                 record->installing = nullptr;
             }
-            set_worker_state(worker, "activated");
             persist_origin_registrations(record->origin_key);
             resolve_skip_promises(worker);
             if (previous && previous != worker) {
@@ -1718,6 +1724,10 @@ void sw_thread_main(std::shared_ptr<SWWorkerRecord> worker,
                 activate_now = true;
             }
             std::shared_ptr<SWWorkerRecord> replaced_waiting;
+            // As in the activation settle above: state before
+            // publication, so the waiting slot never holds a worker
+            // whose state is not yet "installed".
+            if (!activate_now) set_worker_state(worker, "installed");
             {
                 std::lock_guard<std::mutex> lock(record->mutex);
                 if (activate_now) {
@@ -1738,8 +1748,6 @@ void sw_thread_main(std::shared_ptr<SWWorkerRecord> worker,
                 make_worker_redundant(replaced_waiting, record);
             if (activate_now) {
                 begin_activation();
-            } else {
-                set_worker_state(worker, "installed");
             }
         };
         dispatch_to_script("install", ev);

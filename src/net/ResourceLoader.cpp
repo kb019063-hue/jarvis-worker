@@ -7,6 +7,7 @@
 #include "litebird/net/Brotli.hpp"
 #include "litebird/net/DataUrl.hpp"
 #include "litebird/net/Deflate.hpp"
+#include "litebird/net/ObjectUrl.hpp"
 #include "litebird/net/UrlParser.hpp"
 
 #include <algorithm>
@@ -3901,6 +3902,34 @@ ResourceResponse ResourceLoader::load_for_page(
         resp.content_type = type.serialize();
         resp.headers["content-type"] = resp.content_type;
         resp.header_list.emplace_back("content-type", resp.content_type);
+        return resp;
+    }
+
+    // blob: names bytes an object-URL store entry holds (Phase 1797, File API
+    // §"The object URL store"): `URL.createObjectURL(blob)` wrote them there
+    // and `URL.revokeObjectURL` takes them out. Like data:, a blob: URL holds
+    // its own bytes and needs neither disk nor network, and the answer is the
+    // same whatever origin the requester has — Chromium 158 lets a page at one
+    // origin fetch a blob: URL another origin made, and answers 200 whose
+    // `content-type` is the blob's `type` (the empty string for an untyped
+    // blob when it has one, not absent). A URL nobody made, or one revoked,
+    // fails like a network error: `fetch()` rejects with a TypeError.
+    if (target.scheme == "blob") {
+        ObjectUrlEntry entry;
+        if (!ObjectUrlStore::instance().lookup(address, entry)) {
+            denied.error_message = "Failed to fetch";
+            return denied;
+        }
+        ResourceResponse resp;
+        resp.success = true;
+        resp.network_ok = true;
+        resp.status_code = 200;
+        resp.status_text = "OK";
+        resp.url = address;
+        resp.body = std::move(entry.bytes);
+        resp.content_type = entry.type;
+        resp.headers["content-type"] = entry.type;
+        resp.header_list.emplace_back("content-type", entry.type);
         return resp;
     }
 

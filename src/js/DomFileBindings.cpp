@@ -267,6 +267,13 @@ bool blob_bytes(const JsValue& value, std::string& out) {
     return true;
 }
 
+bool blob_type(const JsValue& value, std::string& out) {
+    const BlobState* state = state_of<BlobState>(value);
+    if (!state) return false;
+    out = state->type;
+    return true;
+}
+
 JsValue make_blob(Realm& realm, const std::string& bytes, const std::string& type) {
     auto state = std::make_shared<BlobState>();
     state->bytes = bytes;

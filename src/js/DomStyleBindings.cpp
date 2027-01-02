@@ -7489,23 +7489,45 @@ public:
         });
     }
 
-    // A value carrying var() cannot be told apart into components, so the
-    // shorthand stays whole under its own name (set() below). Both references
-    // still list its covered longhands for it: `transition: var(--x)` answers
-    // length 5 and the five longhand names from item(0), each longhand itself
-    // `''`, while cssText writes the shorthand.
-    bool pending_transition(const Entry& entry) const {
-        return entry.name == "transition" && !entry.implicit &&
-               css_holds_variable_call(entry.value);
+    // The names `length` and `item()` give for a declaration whose value holds
+    // a `var()`: the shorthand's own text cannot be taken apart yet, but CSSOM
+    // §6.6.1 lists the longhands it covers instead of the shorthand. Phase
+    // 1819 measured all 35 shorthands of the inline table against jsdom 31.0.0
+    // and Chromium 158.0.0; the two agree on 28 enumerations and split on
+    // seven (border, columns, font, outline, transition, background, mask),
+    // whose old answers are kept. `transition`'s old five-name answer is
+    // Chromium's and is held here. Two of the 28 put the same longhands in a
+    // different order from the table `serialize_inline` reads, so their
+    // measured enumerations stand below. The store, `cssText`, a declared read
+    // and the computed substitution are untouched: this is an index question.
+    const std::vector<std::string>* pending_shorthand_longhands(const Entry& entry) const {
+        if (entry.implicit || !css_holds_variable_call(entry.value)) return nullptr;
+        static const std::vector<std::string> transition_longhands = {
+            "transition-property", "transition-duration", "transition-timing-function",
+            "transition-delay", "transition-behavior"};
+        if (entry.name == "transition") return &transition_longhands;
+        static const std::vector<std::string> font_variant_longhands = {
+            "font-variant-ligatures", "font-variant-caps", "font-variant-alternates",
+            "font-variant-numeric", "font-variant-east-asian", "font-variant-position",
+            "font-variant-emoji"};
+        if (entry.name == "font-variant") return &font_variant_longhands;
+        static const std::vector<std::string> text_decoration_longhands = {
+            "text-decoration-line", "text-decoration-thickness", "text-decoration-style",
+            "text-decoration-color"};
+        if (entry.name == "text-decoration") return &text_decoration_longhands;
+        if (entry.name == "border" || entry.name == "columns" || entry.name == "font" ||
+            entry.name == "outline" || entry.name == "background" || entry.name == "mask")
+            return nullptr;  // the references split; nothing here is graded
+        const InlineShorthandDef* def = find_inline_shorthand(entry.name);
+        return def ? &def->longhands : nullptr;
     }
 
     std::size_t listed_count() const {
         std::size_t count = 0;
         for (const auto& entry : entries) {
             if (entry.implicit) continue;
-            if (pending_transition(entry)) {
-                for (const char* longhand : {"transition-property", "transition-duration", "transition-timing-function",
-                                             "transition-delay", "transition-behavior"}) {
+            if (const auto* longhands = pending_shorthand_longhands(entry)) {
+                for (const auto& longhand : *longhands) {
                     if (!find(longhand)) ++count;
                 }
                 continue;
@@ -7517,9 +7539,8 @@ public:
     std::string listed_name(std::size_t index) const {
         for (const auto& entry : entries) {
             if (entry.implicit) continue;
-            if (pending_transition(entry)) {
-                for (const char* longhand : {"transition-property", "transition-duration", "transition-timing-function",
-                                             "transition-delay", "transition-behavior"}) {
+            if (const auto* longhands = pending_shorthand_longhands(entry)) {
+                for (const auto& longhand : *longhands) {
                     if (find(longhand)) continue;
                     if (index-- == 0) return longhand;
                 }

@@ -42,10 +42,31 @@ decided when a parse completes and frozen: a script write afterwards replaces in
 place or appends at the end. The phase's six probe pages — 61 lines — agree with
 Chromium 158, 31 of which had differed.
 
-**Still open:** pending-substitution shorthand indexing. A pending `margin: var(--x)` is still listed as
-`margin` here rather than its four covered longhands, including when duplicated; that is a
-representation gap, not repaired by ordering concrete entries. The row therefore stays open.
-`word-wrap`/`overflow-wrap` name aliasing, also found by the probe, is tracked in
+**Mended in Phase 1819**
+([phase](../phases/1819-a-pending-shorthand-lists-its-covered-longhands.md),
+[finding](../findings/1819-only-one-pending-shorthand-was-listed.md)):
+pending-substitution shorthand indexing. A declaration whose value holds a
+`var()` stays whole under the shorthand's name in the store, but `length` and
+`item()` now name the longhands it covers, as CSSOM §6.6.1 and both references
+ask: `margin: var(--x)` answers length 4 and
+`margin-top,margin-right,margin-bottom,margin-left`, each read empty, while
+`cssText` still writes `margin: var(--x);`. `Block` had this as one special
+case (`pending_transition`, five names hard-coded in `listed_count` and
+`listed_name`); Phase 1819 generalises it to the 28 shorthands of the inline
+table whose enumeration jsdom 31.0.0 and Chromium 158.0.0 agree on, plus the
+two measured orders (`font-variant`, `text-decoration`) where the browser's
+listing is not the serialization table's. The seven shorthands where the
+references split keep their old answer. Duplicated pending shorthands,
+`!important`, `setProperty`, the style attribute and a sheet rule's style are
+held in the phase's 196-answer suite, which prints 67 differing lines on
+`main`; the 35-shorthand table went from 28 agreed enumerations differing to
+none. `make diff-style-api`, `diff-declarations` and `diff-vars` stay exact.
+
+**Still open:** the one shape the phase's trial found and left — a longhand
+written *after* a pending shorthand leaves an empty declaration block. It is
+now [its own row](1819-a-longhand-written-after-a-pending-shorthand.md), and
+this row's own work is finished. `word-wrap`/`overflow-wrap` name aliasing,
+also found by the probe, is tracked in
 [its own task](1278-word-wrap-and-overflow-wrap-have-separate-slots.md).
 
 ## Files

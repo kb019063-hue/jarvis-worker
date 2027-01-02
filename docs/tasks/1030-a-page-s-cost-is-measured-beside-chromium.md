@@ -28,8 +28,8 @@ a stop for a page that never yields)
 | `hextris` | 11,710 B | 295.3 ms | 1,019.0 ms | 0.29× | 602.1 ms |
 | `punycode` | 992 B | 63.1 ms | 356.4 ms | 0.18× | 131.6 ms |
 
-The table above is the Phase 1030 record. The default set now also includes
-`pep-0257`, another article already named in `tools/real_pages/pages.json`.
+The table above is the Phase 1030 record. Since #1822, the default set also
+includes `pep-0257`, another article already named in `tools/real_pages/pages.json`.
 On benchmark commit `7fedec9b8`, three runs gave **140.7 ms** for the
 engine, **526.7 ms** for Chromium cold and **170.5 ms** for Chromium warm;
 the ratio was **0.267×**, with all three Chromium samples complete. Its HTML is

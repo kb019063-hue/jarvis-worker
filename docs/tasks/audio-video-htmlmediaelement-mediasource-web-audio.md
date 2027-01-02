@@ -65,8 +65,8 @@ PTS/DTS stamps, padding counted and skipped
 ([`docs/phases/1591-mpeg-program-stream-demux.md`](docs/phases/1591-mpeg-program-stream-demux.md),
 [finding 1591](docs/findings/1591-the-reference-packet-is-not-the-pes-packet.md));
 every compressed codec stays refused at decode. Unbounded PES
-packets (length 0, split across packs) are refused with their
-reason, the PSM's CRC is read past unchecked as FFmpeg's demuxer
+packets (length 0, split across packs) are one sample across their
+packs since #1814, the PSM's CRC is read past unchecked as FFmpeg's demuxer
 does, and no oracle manifest or `media_check` probe grades this
 container yet — two real ffmpeg-muxed first-pack fixtures (one per
 pack dialect, graded against FFmpeg's own reported offsets and
@@ -110,9 +110,8 @@ oracle's demux half gains an independent PS parser and grows to
 [finding 1699](docs/findings/1699-the-merged-tree-is-not-the-tree.md)).
 One absence is recorded there: #1636's unbounded-PES spanning merged
 in the morning lot and was taken back when the watch reverted that
-lot at midday, so main refuses an unbounded PES again today and the
-oracle records that refusal; the spanning grading joins the manifest
-when #1636 re-lands.
+lot at midday, so main refused an unbounded PES again until #1814
+re-landed the spanning and the spanning grading joined the manifest.
 **#1704** (31 December 2026) lands the low-sampling-frequency
 extension's tables #1567 recorded as their own piece: the Layers
 I/II decoder reads MPEG-2 and MPEG-2.5 headers with the extension's
@@ -182,6 +181,17 @@ and the stale "layer III stays refused" comments go
 ([`docs/phases/1806-the-extensions-layer-iii-loads-in-the-element.md`](docs/phases/1806-the-extensions-layer-iii-loads-in-the-element.md),
 [finding 1806](docs/findings/1806-the-element-kept-the-decoders-refusal.md)).
 The compressed codecs themselves stay open.
+**#1814** (1 January 2027) re-lands the unbounded PES spanning #1636
+landed and the same day's lot revert took back: a length-0 PES packet
+is one sample across its packs (segments bounded by pack headers,
+`Sample.unbounded`), ported from the recovered #1636 tree onto
+today's parser; the oracle's refusal fixture becomes a spanning
+fixture graded by the engine, the independent parser and the
+manifest (demux 814/814), suites 1591 and 1699 flip their refusal
+subcases, and the element refuses an unbounded audio PES by name —
+its payload is chapters across packs, not one contiguous slice
+([`docs/phases/1814-unbounded-pes-across-packs.md`](docs/phases/1814-unbounded-pes-across-packs.md),
+[finding 1814](docs/findings/1814-the-merged-tree-is-not-the-tree-reland.md)).
 
 ## Files
 

@@ -158,18 +158,6 @@
       }
     },
     {
-      "name": "refused_unbounded.ps",
-      "path": "tests/media/ps/refused_unbounded.ps",
-      "kind": "ps",
-      "made_by": "hand-built: a video PES packet whose length is 0 (unbounded)",
-      "pyav_opens": false,
-      "expect": {
-        "container": "mpegps",
-        "status": "Unsupported",
-        "reason_contains": "unbounded"
-      }
-    },
-    {
       "name": "refused_pes_overrun.ps",
       "path": "tests/media/ps/refused_pes_overrun.ps",
       "kind": "ps",
@@ -179,6 +167,49 @@
         "container": "mpegps",
         "status": "Malformed",
         "reason_contains": "runs past the file"
+      }
+    },
+    {
+      "name": "unbounded_spanning.ps",
+      "path": "tests/media/ps/unbounded_spanning.ps",
+      "kind": "ps",
+      "made_by": "hand-built (ISO/IEC 13818-1 \u00a72.4.3.6, \u00a72.5): an unbounded MPEG-2 video PES (PTS=DTS=180000) spanning three packs, ending at the pack before a bounded audio PES; segment bytes carry start-code-like payload",
+      "pyav_opens": false,
+      "expect": {
+        "container": "mpegps",
+        "status": "Ok",
+        "packs": 3,
+        "packs_mpeg1": 0,
+        "packs_mpeg2": 3,
+        "mux_rate": 100000,
+        "first_scr": 90000,
+        "last_scr": 270000,
+        "system_headers": 0,
+        "rate_bound": 0,
+        "audio_bound": 0,
+        "video_bound": 0,
+        "padding_bytes": 0,
+        "has_psm": 0,
+        "psm_version": -1,
+        "tracks": 2,
+        "track0_stream_id": 224,
+        "track0_kind": "video",
+        "track0_codec": "video stream",
+        "track0_samples": 1,
+        "sample0_offset": 14,
+        "sample0_pes_size": 62,
+        "sample0_payload_size": 26,
+        "sample0_unbounded": 1,
+        "sample0_has_pts": 1,
+        "sample0_pts": 180000,
+        "sample0_has_dts": 1,
+        "sample0_dts": 180000,
+        "sampleN_pts": 1,
+        "sampleN_pts_value": 180000,
+        "decode": {
+          "pcm_written": false,
+          "reason_contains": "compressed codec"
+        }
       }
     }
   ]

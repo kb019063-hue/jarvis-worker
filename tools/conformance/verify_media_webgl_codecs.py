@@ -953,8 +953,9 @@ def parse_ps_independently(data: bytes) -> dict:
     read past, not checked, as ffmpeg's demuxer does), and PES
     packets located by their lengths — stuffing skipped, the MPEG-2
     header and the MPEG-1 buffer/stamp header decoded, the PTS/DTS
-    stamps read. A PES packet whose length is 0 is refused
-    Unsupported, as the engine refuses it."""
+    stamps read. A PES packet whose length is 0 is one unbounded
+    sample across the pack headers inside its span, as the engine
+    reads it."""
     out: dict = {"status": "Ok", "error": "", "packs": 0, "packs_mpeg1": 0,
                  "packs_mpeg2": 0, "mux_rate": 0, "first_scr": 0, "last_scr": 0,
                  "system_headers": 0, "rate_bound": 0, "audio_bound": 0,
@@ -1012,59 +1013,86 @@ def parse_ps_independently(data: bytes) -> dict:
 
     total_len = len(data)
     pos = 0
+
+    pack_error = [""]
+
+    def read_pack_header(at):
+        """Parses one pack header at `at`, records it in the census and
+        returns its total size including stuffing; None on error (its
+        reason in pack_error). Shared by the main loop and by an
+        unbounded PES packet, whose payload continues across the pack
+        headers inside its span."""
+        pack_error[0] = ""
+        if total_len - at < 5:
+            pack_error[0] = f"a pack header at offset {at} is truncated"
+            return None
+        discriminator = data[at + 4]
+        is_mpeg2 = (discriminator & 0xC0) == 0x40
+        if not is_mpeg2 and (discriminator & 0xF0) != 0x20:
+            pack_error[0] = (f"the pack header at offset {at} opens with neither an "
+                             "MPEG-2 nor an MPEG-1 identifier")
+            return None
+        fixed = 14 if is_mpeg2 else 12
+        if total_len - at < fixed:
+            pack_error[0] = f"a pack header at offset {at} is truncated"
+            return None
+        bits = Bits(data[at + 4:at + fixed])
+        if is_mpeg2:
+            bits.get(2)
+            scr_top = bits.get(3)
+            ok = bits.marker()
+            scr_mid = bits.get(15)
+            ok = ok and bits.marker()
+            scr_low = bits.get(15)
+            ok = ok and bits.marker()
+            bits.get(9)
+            ok = ok and bits.marker()
+            mux_rate = bits.get(22)
+            ok = ok and bits.marker() and bits.marker()
+            bits.get(5)
+            stuffing = bits.get(3)
+        else:
+            bits.get(4)
+            scr_top = bits.get(3)
+            ok = bits.marker()
+            scr_mid = bits.get(15)
+            ok = ok and bits.marker()
+            scr_low = bits.get(15)
+            ok = ok and bits.marker() and bits.marker()
+            mux_rate = bits.get(22)
+            ok = ok and bits.marker()
+            stuffing = 0
+        if not ok or None in (scr_top, scr_mid, scr_low, mux_rate, stuffing):
+            pack_error[0] = f"a pack header marker bit is not set at offset {at}"
+            return None
+        header_size = fixed + stuffing
+        if at + header_size > total_len:
+            pack_error[0] = f"a pack header and its stuffing at offset {at} run past the file"
+            return None
+        scr = (scr_top << 30) | (scr_mid << 15) | scr_low
+        if out["packs"] == 0:
+            out["first_scr"] = scr
+            out["mux_rate"] = mux_rate
+        out["last_scr"] = scr
+        out["packs"] += 1
+        out["packs_mpeg2" if is_mpeg2 else "packs_mpeg1"] += 1
+        return header_size
+
+    def is_top_level(code_byte):
+        """A start code that opens a top-level multiplex item (a PES
+        packet, a system header, the program stream map, padding,
+        private stream 2, or the program end code), as opposed to a
+        pack header or a start code inside coded payload."""
+        return code_byte in (0xB9, 0xBB, 0xBC, 0xBD, 0xBE, 0xBF, 0xFD) or 0xC0 <= code_byte <= 0xEF
+
     while pos < total_len:
         if total_len - pos < 4 or data[pos:pos + 3] != b"\x00\x00\x01":
             return malformed(f"expected a start code at offset {pos}")
         code = data[pos + 3]
         if code == 0xBA:
-            if total_len - pos < 5:
-                return malformed(f"a pack header at offset {pos} is truncated")
-            discriminator = data[pos + 4]
-            is_mpeg2 = (discriminator & 0xC0) == 0x40
-            if not is_mpeg2 and (discriminator & 0xF0) != 0x20:
-                return malformed(f"the pack header at offset {pos} opens with neither an "
-                                 "MPEG-2 nor an MPEG-1 identifier")
-            fixed = 14 if is_mpeg2 else 12
-            if total_len - pos < fixed:
-                return malformed(f"a pack header at offset {pos} is truncated")
-            bits = Bits(data[pos + 4:pos + fixed])
-            if is_mpeg2:
-                bits.get(2)
-                scr_top = bits.get(3)
-                ok = bits.marker()
-                scr_mid = bits.get(15)
-                ok = ok and bits.marker()
-                scr_low = bits.get(15)
-                ok = ok and bits.marker()
-                bits.get(9)
-                ok = ok and bits.marker()
-                mux_rate = bits.get(22)
-                ok = ok and bits.marker() and bits.marker()
-                bits.get(5)
-                stuffing = bits.get(3)
-            else:
-                bits.get(4)
-                scr_top = bits.get(3)
-                ok = bits.marker()
-                scr_mid = bits.get(15)
-                ok = ok and bits.marker()
-                scr_low = bits.get(15)
-                ok = ok and bits.marker() and bits.marker()
-                mux_rate = bits.get(22)
-                ok = ok and bits.marker()
-                stuffing = 0
-            if not ok or None in (scr_top, scr_mid, scr_low, mux_rate, stuffing):
-                return malformed(f"a pack header marker bit is not set at offset {pos}")
-            header_size = fixed + stuffing
-            if pos + header_size > total_len:
-                return malformed(f"a pack header and its stuffing at offset {pos} run past the file")
-            scr = (scr_top << 30) | (scr_mid << 15) | scr_low
-            if out["packs"] == 0:
-                out["first_scr"] = scr
-                out["mux_rate"] = mux_rate
-            out["last_scr"] = scr
-            out["packs"] += 1
-            out["packs_mpeg2" if is_mpeg2 else "packs_mpeg1"] += 1
+            header_size = read_pack_header(pos)
+            if header_size is None:
+                return malformed(pack_error[0])
             pos += header_size
             continue
         if code == 0xBB:
@@ -1153,20 +1181,19 @@ def parse_ps_independently(data: bytes) -> dict:
         if total_len - pos < 6:
             return malformed(f"a PES packet at offset {pos} is truncated")
         pes_length = int.from_bytes(data[pos + 4:pos + 6], "big")
-        if pes_length == 0:
-            out["status"] = "Unsupported"
-            out["error"] = (f"a PES packet on stream 0x{code:02x} at offset {pos} "
-                            "has an unbounded length (0)")
-            return out
-        end = pos + 6 + pes_length
-        if end > total_len:
-            return malformed(f"a PES packet on stream 0x{code:02x} at offset {pos} runs past the file")
+        unbounded = pes_length == 0
+        end = total_len
+        if not unbounded:
+            end = pos + 6 + pes_length
+            if end > total_len:
+                return malformed(f"a PES packet on stream 0x{code:02x} at offset {pos} runs past the file")
         p = pos + 6
         while p < end and data[p] == 0xFF:
             p += 1
         if p >= end:
             return malformed(f"a PES header on stream 0x{code:02x} at offset {pos} is all stuffing bytes")
-        sample = {"offset": pos, "pes_size": 6 + pes_length}
+        sample = {"offset": pos}
+        payload_begin = end
         header_byte = data[p]
         if (header_byte & 0xC0) == 0x80:
             if end - p < 3:
@@ -1190,7 +1217,7 @@ def parse_ps_independently(data: bytes) -> dict:
                     if value is None:
                         return malformed(f"a DTS stamp on stream 0x{code:02x} is not a stamp")
                     sample["dts"] = value
-            sample["payload_size"] = end - header_end
+            payload_begin = header_end
         else:
             if (header_byte & 0xC0) == 0x40:
                 if end - p < 2:
@@ -1220,9 +1247,59 @@ def parse_ps_independently(data: bytes) -> dict:
             else:
                 return malformed(f"a PES header on stream 0x{code:02x} at offset {pos} "
                                  "does not open with a recognised header byte")
-            sample["payload_size"] = end - p
-        track_for(code)["samples"].append(sample)
-        pos = end
+            payload_begin = p
+        if not unbounded:
+            sample["pes_size"] = end - pos
+            sample["payload_size"] = end - payload_begin
+            track_for(code)["samples"].append(sample)
+            pos = end
+        else:
+            # The payload continues across pack headers: each segment
+            # runs to the next pack header whose identifier byte opens
+            # a pack, and after that pack header the payload goes on
+            # unless a new top-level item opens there, which ends
+            # this PES packet at that pack header.
+            payload_total = 0
+            cursor = payload_begin
+            pes_end = total_len
+            while True:
+                pack_at = total_len
+                i = cursor
+                while i + 4 <= total_len:
+                    if data[i] == 0 and data[i + 1] == 0 and data[i + 2] == 1 and data[i + 3] == 0xBA:
+                        if i + 4 >= total_len:
+                            pack_at = i
+                            break
+                        nxt = data[i + 4]
+                        if (nxt & 0xC0) == 0x40 or (nxt & 0xF0) == 0x20:
+                            pack_at = i
+                            break
+                    i += 1
+                if pack_at == total_len:
+                    payload_total += total_len - cursor
+                    pes_end = total_len
+                    cursor = total_len
+                    break
+                payload_total += pack_at - cursor
+                pack_size = read_pack_header(pack_at)
+                if pack_size is None:
+                    return malformed(pack_error[0])
+                after = pack_at + pack_size
+                if after >= total_len:
+                    pes_end = pack_at
+                    cursor = after
+                    break
+                if after + 3 < total_len and data[after] == 0 and data[after + 1] == 0 \
+                        and data[after + 2] == 1 and is_top_level(data[after + 3]):
+                    pes_end = pack_at
+                    cursor = after
+                    break
+                cursor = after
+            sample["unbounded"] = True
+            sample["pes_size"] = pes_end - pos
+            sample["payload_size"] = payload_total
+            track_for(code)["samples"].append(sample)
+            pos = cursor
     for track in tracks.values():
         if track["stream_id"] in bounds:
             track["buffer"] = bounds[track["stream_id"]]
@@ -1730,6 +1807,13 @@ def verify_demux(binary: Path, corpus: dict, quiet: bool = False) -> tuple[int, 
                 check(f"{fx['name']} independent sample0 payload size",
                       trk["samples"][0]["payload_size"] == exp["sample0_payload_size"],
                       f"independent parser {trk['samples'][0]['payload_size']} vs manifest {exp['sample0_payload_size']}")
+            if "sample0_unbounded" in exp:
+                check(f"{fx['name']} engine sample0 unbounded",
+                      kv.get("track0_sample0_unbounded") == str(exp["sample0_unbounded"]),
+                      f"probe {kv.get('track0_sample0_unbounded')} vs manifest {exp['sample0_unbounded']}")
+                check(f"{fx['name']} independent sample0 unbounded",
+                      (1 if trk["samples"][0].get("unbounded") else 0) == exp["sample0_unbounded"],
+                      f"independent parser {trk['samples'][0].get('unbounded')} vs manifest {exp['sample0_unbounded']}")
             if "sample0_pts" in exp:
                 check(f"{fx['name']} engine sample0 has pts",
                       kv.get("track0_sample0_has_pts") == str(exp["sample0_has_pts"]),

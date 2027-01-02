@@ -46,13 +46,18 @@ namespace litebird {
 /// wrong at a hostile file's hand, and it is worth testing on its own
 /// before anything codes samples.
 ///
-/// Bounded as written: a PES packet whose length is 0 — the unbounded
-/// video PES a muxer splits across packs, pack headers inside it — is
-/// refused Unsupported with its reason, so a PES sample here is one
-/// whole PES packet between two start codes a length named, never a
-/// scan for the next start code through coded bytes. The PSM's CRC is
-/// read past, not checked: FFmpeg's demuxer does the same, and this
-/// parser's copies of the map agree with its bytes either way.
+/// A PES packet whose length is 0 is the unbounded form: its header
+/// sits in one pack and its coded payload continues across the pack
+/// headers that follow, so the sample is reassembled across packs —
+/// `payload_size` counts coded bytes only (the pack headers inside
+/// the span and their stuffing are not payload), while `pes_size`
+/// spans from the PES start code to the pack header that ends it.
+/// The format gives pack boundaries as the only signal: a segment
+/// runs to the next pack header (or the file's end), and after a
+/// pack header the payload continues unless a new top-level item
+/// opens there. The PSM's CRC is read past, not checked: FFmpeg's
+/// demuxer does the same, and this parser's copies of the map agree
+/// with its bytes either way.
 class MpegPsContainer {
 public:
     /// What `parse` concluded.
@@ -81,6 +86,7 @@ public:
         uint32_t pes_size = 0;      ///< start code + length + header + coded payload
         uint32_t payload_size = 0;  ///< coded payload only (after the PES header)
         uint8_t stream_id = 0;      ///< `0xC0`.. audio, `0xE0`.. video, `0xBD` private 1
+        bool unbounded = false;     ///< PES_packet_length was 0: payload spans packs
         bool has_pts = false;
         uint64_t pts = 0;           ///< in 90 kHz units, when `has_pts`
         bool has_dts = false;

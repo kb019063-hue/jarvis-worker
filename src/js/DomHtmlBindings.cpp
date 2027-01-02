@@ -422,6 +422,14 @@ MediaLoadAnswer media_load_data_media(const uint8_t* data, std::size_t size) {
                 if (mpeg_audio) {
                     std::string why_not;
                     const auto& s = t.samples.front();
+                    if (s.unbounded) {
+                        // The payload chapters across pack headers, so
+                        // it is not the one contiguous slice the
+                        // identity check below parses.
+                        refuse("an unbounded PES payload is split across packs "
+                               "and is not decoded");
+                        return ans;
+                    }
                     if (!ts_ps_audio_decodable(data + s.offset + (s.pes_size - s.payload_size),
                                                s.payload_size, why_not)) {
                         refuse(why_not);

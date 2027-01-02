@@ -457,14 +457,18 @@ TEST(the_mpeg_program_stream_demuxes_to_packs_streams_and_pes_samples) {
         assert(parsed.error.find("truncated") != std::string::npos);
     }
 
-    // An unbounded PES (length 0): Unsupported, with its reason.
+    // An unbounded PES (length 0) at the file's end: one sample, the
+    // header alone (Phase 1814 reads the spanning form).
     {
         PsBytes unbounded = pack_mpeg2_ps(90000, 0, 100000, 0);
         const PsBytes pes = {0x00, 0x00, 0x01, 0xE0, 0x00, 0x00, 0x80, 0x00, 0x00};
         unbounded.insert(unbounded.end(), pes.begin(), pes.end());
         const auto parsed = MpegPsContainer::parse(unbounded.data(), unbounded.size());
-        assert(parsed.status == MpegPsContainer::Status::Unsupported);
-        assert(parsed.error.find("unbounded") != std::string::npos);
+        assert(parsed.status == MpegPsContainer::Status::Ok);
+        assert(parsed.tracks.size() == 1 && parsed.tracks[0].samples.size() == 1);
+        const auto& sample = parsed.tracks[0].samples[0];
+        assert(sample.unbounded && sample.offset == 14);
+        assert(sample.pes_size == 9 && sample.payload_size == 0);
     }
 
     // A PES cut past the file: Malformed.

@@ -1947,6 +1947,59 @@ def build_ps_muxed(tmpdir):
     }
 
 
+def build_ps_unbounded():
+    """A hand-built unbounded (length 0) video PES spanning packs: its
+    header in the first pack, coded segments across two more pack
+    headers (one carrying stuffing), ending at the pack whose next
+    item is a bounded audio PES. The first segment carries
+    start-code-like payload bytes - a picture start, a pack start
+    code whose identifier byte opens no pack, a video stream id -
+    because a segment runs to the next pack header, not to the next
+    start code of any kind. FFmpeg's demuxer does not read the form
+    (Phase 1636), so no ffmpeg arm grades it; the engine, this
+    builder's arithmetic and the verifier's independent parser do."""
+    pack1 = pack_mpeg2_ps(90000, 0, 100000, 0)
+    stamps = pes_stamp(0x3, 180000) + pes_stamp(0x1, 180000)
+    header = bytearray([0x00, 0x00, 0x01, 0xE0])
+    header += struct.pack(">H", 0)
+    header += bytes([0x80, 0xC0, len(stamps)]) + stamps
+    seg1 = bytes([0x11, 0x00, 0x00, 0x01, 0x00, 0x22, 0x00, 0x00, 0x01, 0xBA,
+                  0x00, 0x33, 0x00, 0x00, 0x01, 0xE0, 0x44, 0x55, 0x66, 0x77])
+    pack2 = pack_mpeg2_ps(180000, 0, 100000, 3)
+    seg2 = bytes([0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF])
+    pack3 = pack_mpeg2_ps(270000, 0, 100000, 0)
+    audio = pes_mpeg2_ps(0xC0, b"\x42" * 4, True, 270000)
+    video_offset = len(pack1)
+    pes_end = video_offset + len(header) + len(seg1) + len(pack2) + len(seg2)
+    stream = (pack1 + bytes(header) + seg1 + pack2 + seg2 + pack3 + audio
+              + bytes([0x00, 0x00, 0x01, 0xB9]))
+    dest = os.path.join(ROOT, "tests", "media", "ps", "unbounded_spanning.ps")
+    open(dest, "wb").write(stream)
+    return {"name": "unbounded_spanning.ps", "path": "tests/media/ps/unbounded_spanning.ps",
+            "kind": "ps",
+            "made_by": "hand-built (ISO/IEC 13818-1 \u00a72.4.3.6, \u00a72.5): an unbounded MPEG-2 video PES "
+                       "(PTS=DTS=180000) spanning three packs, ending at the pack before a bounded "
+                       "audio PES; segment bytes carry start-code-like payload",
+            "pyav_opens": False,
+            "expect": {"container": "mpegps", "status": "Ok",
+                       "packs": 3, "packs_mpeg1": 0, "packs_mpeg2": 3,
+                       "mux_rate": 100000, "first_scr": 90000, "last_scr": 270000,
+                       "system_headers": 0, "rate_bound": 0, "audio_bound": 0,
+                       "video_bound": 0, "padding_bytes": 0,
+                       "has_psm": 0, "psm_version": -1, "tracks": 2,
+                       "track0_stream_id": 224, "track0_kind": "video",
+                       "track0_codec": "video stream", "track0_samples": 1,
+                       "sample0_offset": video_offset,
+                       "sample0_pes_size": pes_end - video_offset,
+                       "sample0_payload_size": len(seg1) + len(seg2),
+                       "sample0_unbounded": 1,
+                       "sample0_has_pts": 1, "sample0_pts": 180000,
+                       "sample0_has_dts": 1, "sample0_dts": 180000,
+                       "sampleN_pts": 1, "sampleN_pts_value": 180000,
+                       "decode": {"pcm_written": False,
+                                  "reason_contains": "compressed codec"}}}
+
+
 def build_ps_refusals():
     """The PS refusals, each broken one named way."""
     out = []
@@ -1969,18 +2022,7 @@ def build_ps_refusals():
                 "pyav_opens": False,
                 "expect": {"container": "mpegps", "status": "Malformed",
                            "reason_contains": "truncated"}})
-    # 3. an unbounded PES packet (length 0): the parser refuses it
-    # Unsupported with its reason, as Phase 1591 recorded.
-    stream = bytearray(pack_mpeg2_ps(90000, 0, 100000, 0))
-    stream += bytes([0x00, 0x00, 0x01, 0xE0, 0x00, 0x00, 0x80, 0x00, 0x00])
-    dest = os.path.join(ROOT, "tests", "media", "ps", "refused_unbounded.ps")
-    open(dest, "wb").write(bytes(stream))
-    out.append({"name": "refused_unbounded.ps", "path": "tests/media/ps/refused_unbounded.ps",
-                "kind": "ps", "made_by": "hand-built: a video PES packet whose length is 0 (unbounded)",
-                "pyav_opens": False,
-                "expect": {"container": "mpegps", "status": "Unsupported",
-                           "reason_contains": "unbounded"}})
-    # 4. a PES packet cut past the file.
+    # 3. a PES packet cut past the file.
     stream = bytearray(pack_mpeg2_ps(90000, 0, 100000, 0))
     stream += pes_mpeg2_ps(0xE0, b"\xab" * 40, True, 1, False, 0)[:-3]
     dest = os.path.join(ROOT, "tests", "media", "ps", "refused_pes_overrun.ps")
@@ -2280,6 +2322,7 @@ def main() -> int:
             fixtures.append(build_ps_mpeg1_hand(tmpdir))
             fixtures.append(build_ps_muxed(tmpdir))
             fixtures.extend(build_ps_refusals())
+            fixtures.append(build_ps_unbounded())
         with open(PS_JSON, "w") as f:
             json.dump({
                 "schema": "litebird.ps_demux_fixtures.v1",

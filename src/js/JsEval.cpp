@@ -2199,7 +2199,7 @@ JsValue JsInterpreter::make_arguments_object(const FunctionNode& node, const JsV
             callee_entry.second = callee;
             callee_entry.flags = PropertyMap::Writable | PropertyMap::Configurable;
         }
-        if (!node.is_arrow && !node.is_method && !node.is_generator && !node.is_async) {
+        if (!node.is_arrow && !node.is_method) {
             // §10.4.4.7 CreateMappedArgumentsObject steps 17–21: walk formals
             // from right to left so only the last occurrence of a duplicate
             // parameter name can map, and only when an argument was passed at

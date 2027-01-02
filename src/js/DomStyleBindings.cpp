@@ -461,7 +461,7 @@ std::string format_number(double value) {
 
 bool is_length_unit(const std::string& unit) {
     static const char* const kUnits[] = {"px", "em", "rem", "%", "vh", "vw", "vmin", "vmax", "pt", "pc", "in", "cm",
-                                         "mm", "ex", "ch", "q", "fr", "dvh", "dvw", "svh", "svw", "lvh", "lvw"};
+                                         "mm", "ex", "ch", "lh", "q", "fr", "dvh", "dvw", "svh", "svw", "lvh", "lvw"};
     for (const char* known : kUnits) {
         if (unit == known) return true;
     }
@@ -3654,6 +3654,18 @@ std::string content_with_spaced_slash(const std::string& value) {
 class Block;
 std::string px_text(double value);
 bool length_px(Realm& realm, const Element& from, const std::string& lower, double& px, const Block* own);
+double font_size_px(Realm& realm, const Element& element, const Block* own);
+double font_weight_of(Realm& realm, const Element& element, const Block* own);
+std::string computed_value(Realm& realm, const Element& element, const Block& block,
+                           const std::string& name, int depth);
+struct PositionFontMetrics {
+    double ch{0.0}, ex{0.0}, lh{0.0};
+};
+PositionFontMetrics position_font_metrics(Realm& realm, const Element& from, const Block& block);
+void compute_block(Realm& realm, const Element& element, Block& block, const Node* root,
+                   std::string_view pseudo_element, const Element* tree_host, bool tree_host_known);
+const Element* parent_element_of(const Element& element, std::shared_ptr<Node>& keep);
+std::string user_agent_value(const Element& element, const std::string& name);
 
 // Phase 1552. `object-position` is one `<position>` (CSS Images 3 §4.3) and it
 // was read back as the text that was written: `center` where Chromium 158
@@ -4656,6 +4668,22 @@ std::string position_resolved(const std::string& text, Realm& realm, const Eleme
         else return false;
         return true;
     };
+    // Font-relative units need the face and the used line height, not just
+    // the font size. The helper is defined after Block so it can read the
+    // cascade's origin as well as its computed values.
+    bool metrics_ready = false;
+    PositionFontMetrics metrics{};
+    const auto font_metric_px = [&](const std::string& unit, double& px) -> bool {
+        if (unit != "ch" && unit != "ex" && unit != "lh") return false;
+        if (!metrics_ready) {
+            metrics_ready = true;
+            metrics = position_font_metrics(realm, from, block);
+        }
+        if (unit == "ch") px = metrics.ch;
+        else if (unit == "ex") px = metrics.ex;
+        else px = metrics.lh;
+        return px >= 0.0 && std::isfinite(px);
+    };
     bool math = false;
     for (const char* fn : {"calc", "min", "max", "clamp", "abs", "sign"}) {
         if (is_function_value(lower, fn)) { math = true; break; }
@@ -4670,7 +4698,7 @@ std::string position_resolved(const std::string& text, Realm& realm, const Eleme
         const auto replace = [&](auto& self, litebird::CalcNode& node) -> void {
             if (node.kind == litebird::CalcNode::Dimension) {
                 double factor = 0.0;
-                if (viewport_unit_px(node.unit, factor)) {
+                if (viewport_unit_px(node.unit, factor) || font_metric_px(node.unit, factor)) {
                     node.number *= factor;
                     node.unit = "px";
                 }
@@ -4690,7 +4718,8 @@ std::string position_resolved(const std::string& text, Realm& realm, const Eleme
     if (!lower.empty() && lower.back() == '%') return text;
     std::size_t at = 0;
     double number = 0.0, factor = 0.0, px = 0.0;
-    if (parse_css_number(lower, at, number) && viewport_unit_px(lower.substr(at), factor))
+    if (parse_css_number(lower, at, number) &&
+        (viewport_unit_px(lower.substr(at), factor) || font_metric_px(lower.substr(at), factor)))
         return px_text(number * factor);
     if (length_px(realm, from, lower, px, &block)) return px_text(px);
     return text;
@@ -8984,6 +9013,57 @@ private:
         return false;
     }
 };
+
+PositionFontMetrics position_font_metrics(Realm& realm, const Element& from, const Block& block) {
+    PositionFontMetrics out;
+    const double size = font_size_px(realm, from, &block);
+    const int weight = static_cast<int>(std::lround(font_weight_of(realm, from, &block)));
+    // An unstyled element uses the renderer's default face, not the generic
+    // `serif` keyword that the script cascade reports as its initial family.
+    // An author declaration (including one inherited from an ancestor) wins;
+    // otherwise a UA family such as monospace on `pre`/`code` is retained.
+    bool author_family = false;
+    std::string ua_family;
+    std::shared_ptr<Node> keep;
+    for (const Element* at = &from; at; at = parent_element_of(*at, keep)) {
+        Block above;
+        compute_block(realm, *at, above, nullptr, {}, nullptr, false);
+        for (const auto& entry : above.entries) {
+            if (entry.name == "font-family" || entry.name == "font") author_family = true;
+        }
+        if (ua_family.empty()) ua_family = user_agent_value(*at, "font-family");
+    }
+    std::string family;
+    if (author_family) family = computed_value(realm, from, block, "font-family", 1);
+    else if (!ua_family.empty()) family = ua_family;
+    const std::string style = computed_value(realm, from, block, "font-style", 1);
+    const bool italic = style.find("italic") != std::string::npos ||
+                        style.find("oblique") != std::string::npos;
+    auto& fonts = FontRenderer::instance();
+    out.ch = fonts.glyph_advance_px('0', static_cast<float>(size), weight, family, italic);
+    if (!italic && size >= 6.0 && size <= 160.0 && fonts.font_family_resolves(family)) {
+        out.ex = fonts.decoration_lines(static_cast<float>(size), weight, family, italic).first;
+    } else {
+        out.ex = fonts.glyph_ink_top_px('x', static_cast<float>(size), weight, family, italic);
+    }
+    const std::string line = computed_value(realm, from, block, "line-height", 1);
+    const std::string line_lower = ascii_lower(line);
+    if (line.empty() || line_lower == "normal") {
+        out.lh = fonts.normal_line_height(static_cast<float>(size), weight, family, italic);
+    } else {
+        std::size_t at = 0;
+        double number = 0.0;
+        if (parse_css_number(line_lower, at, number) && at == line_lower.size()) {
+            out.lh = number * size;
+        } else if (line_lower.back() == '%' &&
+                   parse_css_number(line_lower, at, number) && at + 1 == line_lower.size()) {
+            out.lh = number / 100.0 * size;
+        } else if (!length_px(realm, from, line_lower, out.lh, &block)) {
+            out.lh = -1.0;
+        }
+    }
+    return out;
+}
 
 // The composition of a computed `background`; defined below, after
 // `computed_longhand` and the helpers it reads.

@@ -1,5 +1,12 @@
 # The declaration door refuses a `url()` token that holds an escape, where Chromium accepts it
 
+**Done in Phase 1827** ([phase](../phases/1827-an-escaped-url-address-survives-the-setter.md),
+[finding](../findings/1827-the-setter-decoded-the-address-before-checking-it.md)): `set_value`
+decoded a declaration's escapes for the whole value before asking whether it held a
+`<bad-url-token>`, so `url(a\ b.png)` became a url with a raw space and was refused; it now decodes
+outside a url only, and all five url properties measured keep the declaration and compute
+Chromium's answer. What the row asked for, and what the phase left, is as below.
+
 **Found by Phase 1760** while mending its sendback from the 09:00 lot of 31 December 2026: the lot's combined
 tree failed `tests/suites/1760-content-url-escaping.cpp` at its first assertion, and the cause is not that
 phase but this one. Measured on `main` at `e2a0fe6c2` — which holds Phase 1752 (`6e49c0458`) — against

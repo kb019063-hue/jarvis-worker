@@ -19055,10 +19055,16 @@ struct StyleState : JsExotic {
         std::string margin_source;
         const std::string& source = name == "margin" && margin_comment_separators(raw, margin_source)
                                         ? margin_source : raw;
+        // An escape inside a url's address is part of the address (CSS Syntax 3
+        // §4.3.6), not a character of the value around it: decoding it here
+        // would turn `url(a\ b.png)` into a url holding a space, which §4.3.6
+        // calls a bad url token and the check below refuses. So the escapes are
+        // decoded outside a url only, as a stylesheet's own parse does, and the
+        // url's serializer decodes and quotes the address it is handed.
         const std::string text = (is_grid_property(name) || css_is_custom_name(name) ||
                                   (eof_length_math_property(name) && unclosed_calc_source(raw) &&
                                    !eof_existing_var_path(raw)))
-                                     ? source : css_decode_escapes(source);
+                                     ? source : css_decode_escapes_outside_urls(source);
         const bool blank = trim(raw).empty();
         if (font_face()) {
             std::string before = block_text();

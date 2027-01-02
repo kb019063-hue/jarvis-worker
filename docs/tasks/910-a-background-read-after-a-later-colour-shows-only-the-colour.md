@@ -42,3 +42,9 @@ general treatment.
 Originally identified in Phase 910: `docs/phases/910-a-shorthand-read-back-answers-for-its-longhands.md`, section 4.
 
 From the row of `AGENTS.md`, moved into this file by the landing session on 18 December 2026: answered: every longhand composed, lists cut to the image count, and a cut list computes like one value; 873 answers the base got wrong now agree with Chromium 158 and 0 it got right disagree
+
+Phase 1779 (claiming this row to re-measure the Phase 963 residual above):
+the multi-layer computed shorthand text is whole on current main — the
+layered form with absolute urls, pinned in suite 1779 beside the mask fix
+that PR actually landed ([phase](../phases/1779-a-computed-mask-url-is-made-absolute.md)).
+The CSS-wide shorthand inheritance and `var()` remainder below stays open.
